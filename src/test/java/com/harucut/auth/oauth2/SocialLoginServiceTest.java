@@ -205,6 +205,52 @@ class SocialLoginServiceTest {
         }
     }
 
+    @Nested
+    @DisplayName("옛 로그인 앱으로 가입해 회원 번호가 바뀐 사용자")
+    class ChangedProviderId {
+
+        @Test
+        @DisplayName("같은 제공자·이메일 계정에 새 회원 번호를 잇고 그 계정으로 로그인한다")
+        void relinksExistingAccount() {
+            User existing = User.socialUser(Provider.KAKAO, "old-app-sub", "user@kakao.com", "하루컷");
+            givenNoKakaoUser();
+            given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com"))
+                    .willReturn(Optional.of(existing));
+
+            AuthenticatedUser result = service.resolve("kakao", kakaoAttributes());
+
+            assertThat(result.publicId()).isEqualTo(existing.getPublicId());
+            assertThat(existing.getProviderId()).isEqualTo("kakao-sub-1");
+        }
+
+        @Test
+        @DisplayName("새로 가입시키지 않고 가입 이벤트도 내지 않는다")
+        void doesNotRegister() {
+            givenNoKakaoUser();
+            given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com"))
+                    .willReturn(Optional.of(User.socialUser(Provider.KAKAO, "old-app-sub", "user@kakao.com", "하루컷")));
+
+            service.resolve("kakao", kakaoAttributes());
+
+            then(userRepository).should(never()).save(any(User.class));
+            then(eventPublisher).should(never()).publishEvent(any());
+        }
+
+        @Test
+        @DisplayName("제공자가 이메일을 인증하지 않았다고 하면 잇지 않는다")
+        void unverifiedEmailIsNotLinked() {
+            Map<String, Object> attributes = kakaoAttributes();
+            attributes.put("email_verified", false);
+            givenNoKakaoUser();
+            givenSaveReturnsArgument();
+
+            service.resolve("kakao", attributes);
+
+            then(userRepository).should(never()).findByProviderAndEmail(any(), any());
+            then(userRepository).should().save(any(User.class));
+        }
+    }
+
     private void givenNoKakaoUser() {
         given(userRepository.findByProviderAndProviderId(Provider.KAKAO, "kakao-sub-1"))
                 .willReturn(Optional.empty());

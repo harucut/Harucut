@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Map;
+import java.util.Optional;
 
 @Slf4j
 @Service
@@ -25,6 +26,7 @@ public class SocialLoginService {
 
     private static final String MISSING_USER_INFO = "missing_required_user_info";
     private static final String CONCURRENT_REGISTRATION = "concurrent_registration";
+    private static final String EMAIL_VERIFIED = "email_verified";
 
     private final UserRepository userRepository;
     private final ApplicationEventPublisher eventPublisher;
@@ -37,6 +39,7 @@ public class SocialLoginService {
         requireIdentity(providerUser);
 
         User user = userRepository.findByProviderAndProviderId(provider, providerUser.providerId())
+                .or(() -> relinkByEmail(providerUser, attributes))
                 .orElseGet(() -> register(providerUser));
 
         return new AuthenticatedUser(user.getPublicId(), user.getUserRole(), user.getUserStatus());
@@ -46,6 +49,26 @@ public class SocialLoginService {
         if (providerUser.providerId() == null) {
             throw missing(providerUser, "제공자 식별자(providerId)가 없다");
         }
+    }
+
+    /**
+     * 같은 제공자·같은 이메일로 이미 가입한 사람이 다른 회원 번호로 들어온 경우 — 그 계정에 새 번호를 잇는다.
+     *
+     * 카카오·네이버의 회원 번호는 개발자 앱마다 다르다. 2026-11-22 로그인 앱을 하루컷 소유로 새로 만들면서
+     * 옛 앱으로 가입한 사람이 새 번호로 들어오게 됐고, 새로 가입하려다 uk_users_provider_email 에 걸려 로그인이 막혔다.
+     * 제공자가 이메일을 인증하지 않았다고 밝히면(email_verified=false) 잇지 않는다 — 남의 이메일로 계정을 가로챌 수 있다.
+     */
+    private Optional<User> relinkByEmail(ProviderUser providerUser, Map<String, Object> attributes) {
+        if (providerUser.email() == null || Boolean.FALSE.equals(attributes.get(EMAIL_VERIFIED))) {
+            return Optional.empty();
+        }
+        return userRepository.findByProviderAndEmail(providerUser.provider(), providerUser.email())
+                .map(user -> {
+                    log.info("[social-login] 회원 번호가 바뀐 계정을 잇는다. provider={}, userId={}",
+                            providerUser.provider(), user.getId());
+                    user.relinkProviderId(providerUser.providerId());
+                    return user;
+                });
     }
 
     private User register(ProviderUser providerUser) {

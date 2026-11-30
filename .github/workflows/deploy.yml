@@ -6,6 +6,7 @@
 #   EC2_HOST     서버 IP 또는 도메인
 #   EC2_USER     ubuntu
 #   EC2_SSH_KEY  pem 파일 내용 전체
+#   EC2_HOST_FINGERPRINT  서버 ECDSA 호스트 키 SHA256 지문(아래 deploy 잡 설명)
 # GHCR 은 GITHUB_TOKEN 으로 push·pull 한다. 첫 push 가 harucut 조직에 패키지를 만든다
 name: Deploy
 
@@ -69,14 +70,25 @@ jobs:
       # .env 는 보내지 않는다 — 시크릿은 서버에만 있다
       # 운영 SSH 키를 받는 외부 액션은 태그가 아니라 커밋으로 고정한다(2026-11-30 보안 점검) — 옮길 수 있는 태그를
       # 누가 바꾸면 다음 main 배포에서 그 코드가 키를 받는다. 올릴 때는 새 릴리스의 커밋을 보고 바꾼다.
-      # 서버 호스트 키 고정(fingerprint)은 아직이다 — 빈 값이면 검사하지 않아 넣은 척만 된다(Codex 리뷰 #78). 믿을 수 있는 길
-      # (EC2 Instance Connect)로 키를 받아 시크릿과 함께 따로 넣는다.
+      # 서버 호스트 키를 고정한다(fingerprint). 값은 EC2 Instance Connect 로 서버의 /etc/ssh/ssh_host_ecdsa_key.pub 를
+      # `ssh-keygen -lf` 로 읽은 SHA256:… 이다 — 이 액션들의 Go SSH 는 ECDSA 를 먼저 고른다(2026-11-30). 서버를 새로 만들면 바꾼다.
+      # 빈 값이면 액션이 검사를 건너뛰므로(easyssh-proxy) 비어 있으면 여기서 멈춘다.
+      - name: Require host key fingerprint
+        env:
+          FINGERPRINT: ${{ secrets.EC2_HOST_FINGERPRINT }}
+        run: |
+          if [ -z "$FINGERPRINT" ]; then
+            echo "::error::EC2_HOST_FINGERPRINT 시크릿이 비어 있다 — 서버 확인 없이 키를 보내지 않는다"
+            exit 1
+          fi
+
       - name: Copy compose.yml
         uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }}
+          fingerprint: ${{ secrets.EC2_HOST_FINGERPRINT }}
           source: deploy/prod/compose.yml
           target: /home/ubuntu/harucut
           strip_components: 2
@@ -91,6 +103,7 @@ jobs:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }}
+          fingerprint: ${{ secrets.EC2_HOST_FINGERPRINT }}
           envs: IMAGE_TAG,GHCR_USER,GHCR_TOKEN
           script: |
             set -euo pipefail

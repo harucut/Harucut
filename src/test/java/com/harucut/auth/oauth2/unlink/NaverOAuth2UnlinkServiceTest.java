@@ -52,6 +52,27 @@ class NaverOAuth2UnlinkServiceTest {
     }
 
     // 2026-11-30 보안 점검 — 늦게 온 중복·재전송 통보가 다시 연결한 계정을 또 탈퇴로 돌리던 일
+    // Codex 리뷰 #78 — 밀리초를 초로 읽으면 먼 미래가 되어 옛 통보도 새것으로 보였다
+    @Test
+    @DisplayName("밀리초 시각도 읽는다 — 한 시간 지난 밀리초 통보와 먼 미래 시각은 처리하지 않고, 방금 것은 처리한다")
+    void readsMillisecondTimestamps() {
+        long now = 1755450000L;
+        NaverUnlinkRequest oldMillis = new NaverUnlinkRequest("client-id", "encrypted", String.valueOf((now - 2 * 3600) * 1000), "signature");
+        NaverUnlinkRequest future = new NaverUnlinkRequest("client-id", "encrypted", String.valueOf((now + 3600) * 1000), "signature");
+        NaverUnlinkRequest freshMillis = new NaverUnlinkRequest("client-id", "encrypted", String.valueOf((now - 30) * 1000), "signature");
+        given(decryptor.verifyAndDecrypt(org.mockito.ArgumentMatchers.any())).willReturn("naver-123");
+        User user = UserFixtures.socialUser("naver@harucut.com", Provider.NAVER, "naver-123");
+        given(userRepository.findByProviderAndProviderId(Provider.NAVER, "naver-123")).willReturn(Optional.of(user));
+        NaverOAuth2UnlinkService at = new NaverOAuth2UnlinkService(decryptor, userRepository, userExitService, clockAt(now));
+
+        at.unlink(oldMillis);
+        at.unlink(future);
+        then(userExitService).shouldHaveNoInteractions();
+
+        at.unlink(freshMillis);
+        then(userExitService).should().requestExit(user.getPublicId());
+    }
+
     @Test
     @DisplayName("한 시간보다 오래된 통보는 받기만 하고 탈퇴로 돌리지 않는다")
     void ignoresStaleNotification() {

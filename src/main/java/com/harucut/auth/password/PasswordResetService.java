@@ -50,10 +50,23 @@ public class PasswordResetService {
         User user = userRepository.findByProviderAndEmail(Provider.HARUCUT, email)
                 .orElseThrow(() -> new BusinessException(AuthErrorCode.USER_NOT_FOUND));
         String registered = user.getEmail();
+        // 쿨다운도 계정 주소로 건다 — 입력 주소로만 걸면 모양만 바꾼 주소로 갈아 가며 같은 사람에게 메일을 퍼붓고
+        // 이미 보낸 코드를 덮어쓸 수 있다(Codex 리뷰 #78).
+        boolean lookalike = !registered.equalsIgnoreCase(email);
+        if (lookalike && !emailRateLimit.tryAcquireCooldown(registered)) {
+            emailRateLimit.releaseCooldown(email);
+            throw new BusinessException(AuthErrorCode.TOO_MANY_REQUESTS);
+        }
+        Runnable releaseCooldowns = () -> {
+            emailRateLimit.releaseCooldown(email);
+            if (lookalike) {
+                emailRateLimit.releaseCooldown(registered);
+            }
+        };
 
         // 코드를 바꾸기 전에 본다 — 상한에 걸려 메일을 못 보내면서 이미 보낸 유효 코드를 덮어쓰지 않게
         if (emailRateLimit.dailySendLimitExceeded()) {
-            emailRateLimit.releaseCooldown(email);
+            releaseCooldowns.run();
             throw new BusinessException(GlobalErrorCode.TOO_MANY_REQUESTS);
         }
 
@@ -65,7 +78,7 @@ public class PasswordResetService {
         try {
             mailService.sendHtml(registered, SUBJECT, html);
         } catch (MailException e) {
-            emailRateLimit.releaseCooldown(email);
+            releaseCooldowns.run();
             throw new BusinessException(AuthErrorCode.EMAIL_SEND_FAILED);
         }
     }

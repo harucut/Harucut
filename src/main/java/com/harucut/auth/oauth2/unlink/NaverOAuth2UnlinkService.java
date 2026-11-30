@@ -49,11 +49,22 @@ public class NaverOAuth2UnlinkService {
         userExitService.requestExit(user.getPublicId());
     }
 
+    /** 시각보다 이만큼 앞선(미래) 통보도 받지 않는다 — 서버 시계 차이만 봐준다. */
+    static final Duration MAX_CLOCK_SKEW = Duration.ofMinutes(5);
+    /** 이보다 크면 밀리초다. 초 단위 epoch 는 서기 5000년대에야 이 값에 닿는다. */
+    private static final long MILLIS_THRESHOLD = 100_000_000_000L;
+
+    /*
+     * 요청 DTO 는 밀리초라고 적었고, 예전 시험 값은 초 단위다 — 둘 다 받는다(Codex 리뷰 #78: 밀리초를 초로 읽으면 먼 미래가 돼
+     * 옛 통보도 새것으로 보였다). 범위를 벗어나거나 숫자가 아니면 오래된 것과 같이 처리하지 않는다.
+     */
     private boolean stale(String timestamp) {
         try {
-            Instant sent = Instant.ofEpochSecond(Long.parseLong(timestamp.trim()));
-            return sent.isBefore(clock.instant().minus(MAX_AGE));
-        } catch (NumberFormatException e) {
+            long value = Long.parseLong(timestamp.trim());
+            Instant sent = value > MILLIS_THRESHOLD ? Instant.ofEpochMilli(value) : Instant.ofEpochSecond(value);
+            Instant now = clock.instant();
+            return sent.isBefore(now.minus(MAX_AGE)) || sent.isAfter(now.plus(MAX_CLOCK_SKEW));
+        } catch (NumberFormatException | java.time.DateTimeException e) {
             return true;
         }
     }

@@ -141,6 +141,7 @@ class PasswordResetServiceTest {
         void sendsOnlyToRegisteredAddress() {
             String lookalike = "user@harucüt.com";
             given(emailRateLimit.tryAcquireCooldown(lookalike)).willReturn(true);
+            given(emailRateLimit.tryAcquireCooldown(EMAIL)).willReturn(true);
             given(userRepository.findByProviderAndEmail(Provider.HARUCUT, lookalike))
                     .willReturn(Optional.of(UserFixtures.localUser(EMAIL, "$2a$04$hash")));
             given(generator.generate()).willReturn(CODE);
@@ -150,6 +151,25 @@ class PasswordResetServiceTest {
             then(mailService).should().sendHtml(eq(EMAIL), any(), contains(CODE));
             then(mailService).should(never()).sendHtml(eq(lookalike), any(), any());
             then(repository).should().saveCode(EMAIL, CODE);
+        }
+
+        // Codex 리뷰 #78 — 입력 주소로만 쿨다운을 걸면 모양만 바꾼 주소로 갈아 가며 같은 사람에게 메일을 퍼부을 수 있었다
+        @Test
+        @DisplayName("모양만 바꾼 주소로 다시 요청해도 계정 주소의 쿨다운에 걸린다")
+        void cooldownFollowsRegisteredAddress() {
+            String lookalike = "user@harucüt.com";
+            given(emailRateLimit.tryAcquireCooldown(lookalike)).willReturn(true);
+            given(emailRateLimit.tryAcquireCooldown(EMAIL)).willReturn(false);
+            given(userRepository.findByProviderAndEmail(Provider.HARUCUT, lookalike))
+                    .willReturn(Optional.of(UserFixtures.localUser(EMAIL, "$2a$04$hash")));
+
+            assertThatThrownBy(() -> service.sendResetCode(lookalike))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(AuthErrorCode.TOO_MANY_REQUESTS);
+            then(emailRateLimit).should().releaseCooldown(lookalike);
+            then(repository).shouldHaveNoInteractions();
+            then(mailService).shouldHaveNoInteractions();
         }
 
         @Test

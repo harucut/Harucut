@@ -179,6 +179,13 @@ class FileStorageServiceTest {
             assertThat(response.uploadUrl()).contains(BUCKET).contains(response.key());
         }
 
+        // Codex 리뷰 #78 — 업로드 수명을 줄이며 조회 주소까지 15분이 되던 일. 조회는 그대로 24시간이다
+        @Test
+        @DisplayName("조회 서명 주소는 업로드와 달리 24시간이다")
+        void readUrlKeeps24Hours() {
+            assertThat(service.generatePresignedGetUrl("uploads/users/u/a.png")).contains("X-Amz-Expires=86400");
+        }
+
         private PresignedUploadResponse upload(UploadType type, String filename, ContentType contentType) {
             return service.generatePresignedUploadUrl(type, filename, contentType, 123456L, PUBLIC_ID);
         }

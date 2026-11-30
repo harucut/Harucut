@@ -39,7 +39,9 @@ public class FileStorageService {
      * 덮어쓸 수 있다 — 24시간이던 때는 검증·발행이 끝난 프레임 자산을 하루 동안 다른 그림으로 바꿔 칠 수 있었다(2026-11-30
      * 보안 점검). 웹은 주소를 받자마자 올린다(60초 상한, apps/web/lib/presignedUploadApi.ts).
      */
-    static final Duration EXPIRY = Duration.ofMinutes(15);
+    static final Duration UPLOAD_EXPIRY = Duration.ofMinutes(15);
+    /** 조회·다운로드 서명 주소의 기본 수명 — 업로드 주소와 따로다(화면이 캐시해 두고 쓰는 사진 주소, Codex 리뷰 #78). */
+    private static final Duration EXPIRY = Duration.ofHours(24);
     /** 합성에 쓰이지 않은 원본을 남겨 두는 시간 — 합성은 최대 90초라 하루면 넉넉하다. */
     static final Duration SOURCE_RETENTION = Duration.ofHours(24);
     private static final String IF_NONE_MATCH = "If-None-Match";
@@ -75,12 +77,12 @@ public class FileStorageService {
                 .build();
 
         String url = s3Presigner.presignPutObject(PutObjectPresignRequest.builder()
-                        .signatureDuration(EXPIRY)
+                        .signatureDuration(UPLOAD_EXPIRY)
                         .putObjectRequest(putObjectRequest)
                         .build())
                 .url().toString();
 
-        return new PresignedUploadResponse(key, url, contentType.getMimeType(), EXPIRY);
+        return new PresignedUploadResponse(key, url, contentType.getMimeType(), UPLOAD_EXPIRY);
     }
 
     public String generatePresignedGetUrl(String key) {

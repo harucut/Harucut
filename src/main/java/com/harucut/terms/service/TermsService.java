@@ -64,23 +64,32 @@ public class TermsService {
     public void agree(String publicId, List<AgreementItem> items) {
         /*
          * 같은 약관을 여러 번 넣거나 목록을 길게 보내면 한 요청이 항목마다 조회·이력 저장을 되풀이해 긴 트랜잭션과 이력 행을
-         * 만들었다(2026-11-30 보안 점검). 항목 수를 묶고 같은 코드는 한 번만 받는다.
+         * 만들었다(2026-11-30 보안 점검). 항목 수를 묶고, 같은 약관은 한 번만 받는다.
          */
-        // terms.code 는 대소문자를 가리지 않는 콜레이션이라 `tos`·`TOS` 가 같은 약관이다 — 같은 규칙으로 견준다(Codex 리뷰 #78)
-        if (items.size() > MAX_AGREEMENT_ITEMS
-                || items.stream().map(item -> item.code() == null ? null : item.code().toLowerCase(java.util.Locale.ROOT))
-                        .distinct().count() != items.size()) {
+        if (items.size() > MAX_AGREEMENT_ITEMS) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE);
         }
         Long userId = getUserId(publicId);
 
-        for(AgreementItem item : items) {
+        // 먼저 전부 찾고 검사한 뒤 쓴다. 같은 약관인지는 코드 글자가 아니라 찾아낸 약관 id 로 본다 — terms.code 콜레이션은
+        // 대소문자·악센트를 가리지 않아 `tos`·`TOS`·`tós` 가 같은 약관이다(Codex 리뷰 #78).
+        List<Terms> resolved = new java.util.ArrayList<>();
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        for (AgreementItem item : items) {
             Terms terms = termsRepository.findByCodeAndActiveTrue(item.code())
                     .orElseThrow(() -> new BusinessException(TermsErrorCode.TERMS_NOT_FOUND));
-
-            if(!item.agreed() && terms.isRequired()) {
+            if (!seen.add(terms.getId())) {
+                throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE);
+            }
+            if (!item.agreed() && terms.isRequired()) {
                 throw new BusinessException(TermsErrorCode.REQUIRED_TERMS_CANNOT_WITHDRAW);
             }
+            resolved.add(terms);
+        }
+
+        for (int i = 0; i < items.size(); i++) {
+            AgreementItem item = items.get(i);
+            Terms terms = resolved.get(i);
 
             int currentVersion = currentTermsVersionRepository.findByTermsId(terms.getId())
                     .orElseThrow(() -> new BusinessException(TermsErrorCode.TERMS_NOT_FOUND))

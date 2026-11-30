@@ -208,20 +208,34 @@ class TermsServiceTest {
 
         // 2026-11-30 보안 점검 — 한 요청이 항목마다 조회·이력 저장을 되풀이하던 증폭
         @Test
-        @DisplayName("같은 약관 코드가 두 번 있거나 항목이 너무 많으면 GEN-002 이고 아무것도 읽거나 저장하지 않는다")
-        void rejectsDuplicateOrTooManyItems() {
-            List<AgreementItem> duplicated = List.of(new AgreementItem("tos", true), new AgreementItem("tos", true));
-            List<AgreementItem> caseDuplicated = List.of(new AgreementItem("tos", true), new AgreementItem("TOS", true));
+        @DisplayName("항목이 너무 많으면 GEN-002 이고 아무것도 읽거나 저장하지 않는다")
+        void rejectsTooManyItems() {
             List<AgreementItem> tooMany = java.util.stream.IntStream.rangeClosed(0, TermsService.MAX_AGREEMENT_ITEMS)
                     .mapToObj(i -> new AgreementItem("code-" + i, true)).toList();
 
-            for (List<AgreementItem> items : List.of(duplicated, caseDuplicated, tooMany)) {
-                assertThatThrownBy(() -> termsService.agree(PUBLIC_ID, items))
-                        .isInstanceOf(BusinessException.class)
-                        .extracting("errorCode")
-                        .isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
-            }
+            assertThatThrownBy(() -> termsService.agree(PUBLIC_ID, tooMany))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
             then(termsRepository).shouldHaveNoInteractions();
+            then(termsAgreementHistoryRepository).shouldHaveNoInteractions();
+        }
+
+        // Codex 리뷰 #78 — 콜레이션이 같다고 보는 코드(대소문자·악센트)는 같은 약관이다. 글자가 아니라 찾아낸 약관으로 견준다
+        @Test
+        @DisplayName("다른 글자의 코드라도 같은 약관으로 찾아지면 GEN-002 이고 아무것도 저장하지 않는다")
+        void rejectsCodesResolvingToSameTerms() {
+            stubUser();
+            Terms tos = TermsFixtures.terms(1L, "tos", true);
+            given(termsRepository.findByCodeAndActiveTrue("tos")).willReturn(Optional.of(tos));
+            given(termsRepository.findByCodeAndActiveTrue("TÓS")).willReturn(Optional.of(tos));
+
+            assertThatThrownBy(() -> termsService.agree(PUBLIC_ID,
+                    List.of(new AgreementItem("tos", true), new AgreementItem("TÓS", true))))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+            then(termsAgreementRepository).shouldHaveNoInteractions();
             then(termsAgreementHistoryRepository).shouldHaveNoInteractions();
         }
 

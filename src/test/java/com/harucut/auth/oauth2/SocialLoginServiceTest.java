@@ -232,6 +232,21 @@ class SocialLoginServiceTest {
             assertThat(recent.getProviderId()).isEqualTo("other-sub");
         }
 
+        // Codex 리뷰 #78 — 한 번 이은 계정은 다시 잇지 않는다. 나중에 그 이메일을 넘겨받은 사람이 새 카카오 계정으로 들어오는 길
+        @Test
+        @DisplayName("이미 한 번 이은 옛 앱 계정은 다른 회원 번호로 다시 잇지 않는다")
+        void relinksOnlyOnce() {
+            User existing = oldAppUser("user@kakao.com");
+            existing.relinkProviderId("first-new-sub", SocialLoginService.RELINK_CUTOFF.plusDays(1));
+            givenNoKakaoUser();
+            given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com")).willReturn(Optional.of(existing));
+            givenSaveReturnsArgument();
+
+            service.resolve("kakao", kakaoAttributes(), () -> true);
+
+            assertThat(existing.getProviderId()).isEqualTo("first-new-sub");
+        }
+
         // DB 콜레이션은 악센트를 가리지 않아 모양만 비슷한 주소로도 계정이 찾아진다.
         @Test
         @DisplayName("DB 가 같다고 본 주소라도 글자가 다르면 잇지 않는다")
@@ -258,6 +273,7 @@ class SocialLoginServiceTest {
 
             assertThat(result.publicId()).isEqualTo(existing.getPublicId());
             assertThat(existing.getProviderId()).isEqualTo("kakao-sub-1");
+            assertThat(existing.wasProviderRelinked()).isTrue();
         }
 
         @Test

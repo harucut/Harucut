@@ -55,6 +55,25 @@ class RefreshTokenRepositoryTest {
         return repository.rotate("p", "s", "presented", CANDIDATE);
     }
 
+    // 2026-11-30 보안 점검·Codex 리뷰 #78 — 전체 로그아웃은 살아 있는 세션의 토큰(회전 직후 유예 중인 바로 앞 토큰 포함)만 받는다
+    @Test
+    @DisplayName("isCurrent: 지금 토큰과 유예 중인 앞 토큰은 살아 있고, 끊긴 세션·다른 토큰은 아니다")
+    void isCurrent() {
+        @SuppressWarnings("unchecked")
+        org.springframework.data.redis.core.ValueOperations<String, String> values =
+                org.mockito.Mockito.mock(org.springframework.data.redis.core.ValueOperations.class);
+        given(redisTemplate.opsForValue()).willReturn(values);
+        given(values.get("REFRESH_TOKEN:USER:p:s")).willReturn("current");
+        given(values.get("REFRESH_TOKEN:USER:p:gone")).willReturn(null);
+        given(redisTemplate.hasKey("REFRESH_GRACE:previous")).willReturn(true);
+        given(redisTemplate.hasKey("REFRESH_GRACE:stolen")).willReturn(false);
+
+        org.assertj.core.api.Assertions.assertThat(repository.isCurrent("p", "s", "current")).isTrue();
+        org.assertj.core.api.Assertions.assertThat(repository.isCurrent("p", "s", "previous")).isTrue();
+        org.assertj.core.api.Assertions.assertThat(repository.isCurrent("p", "s", "stolen")).isFalse();
+        org.assertj.core.api.Assertions.assertThat(repository.isCurrent("p", "gone", "current")).isFalse();
+    }
+
     @Test
     @DisplayName("ROTATED 면 스크립트가 저장한 새 토큰, GRACE 면 현재 토큰을 준다")
     void tokens() {

@@ -126,15 +126,29 @@ class ComposeServiceTest {
         @Test
         @DisplayName("10분 상한을 넘은 새 접수는 GEN-061 이고 작업을 만들지 않는다")
         void rejectsWhenOverUserLimit() {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(java.util.Optional.of(user));
+            givenUser();
+            Frame frame = frame();
+            given(frameService.getComposableFrame(user, FRAME_ID)).willReturn(frame);
+            given(composeSpecAssembler.assemble(frame, null)).willReturn(spec());
             given(composeRateLimit.tryAcquire(PUBLIC_ID)).willReturn(false);
 
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> composeService.requestCompose(PUBLIC_ID,
-                            new ComposeRequest(1L, java.util.List.of("uploads/users/" + PUBLIC_ID + "/a.jpg"), "idem-limit", null)))
-                    .isInstanceOf(com.harucut.common.exception.BusinessException.class)
+            assertThatThrownBy(() -> composeService.requestCompose(PUBLIC_ID, request(SOURCE_KEYS)))
+                    .isInstanceOf(BusinessException.class)
                     .extracting("errorCode")
                     .isEqualTo(com.harucut.common.exception.GlobalErrorCode.TOO_MANY_REQUESTS);
             then(composeJobRepository).should(org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
+        }
+
+        // Codex 리뷰 #78 — 잘못된 요청(남의 원본·없는 프레임)이 한도를 써 버리면 뒤의 정상 접수가 429 를 받았다
+        @Test
+        @DisplayName("검사에 걸린 요청은 합성 한도를 쓰지 않는다")
+        void invalidRequestDoesNotConsumeLimit() {
+            givenUser();
+
+            assertThatThrownBy(() -> composeService.requestCompose(PUBLIC_ID,
+                    request(List.of("uploads/users/someone-else/fourcuts/sources/a.png"))))
+                    .isInstanceOf(BusinessException.class);
+            then(composeRateLimit).shouldHaveNoInteractions();
         }
 
         @Test

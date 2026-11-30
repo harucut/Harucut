@@ -96,16 +96,16 @@ public class ComposeService {
             return replay(existing.get(), request, sourceKeys);
         }
 
-        // 새 접수만 센다 — 위 멱등 재생은 지나갔다(ComposeRateLimit)
-        if (!composeRateLimit.tryAcquire(publicId)) {
-            throw new BusinessException(GlobalErrorCode.TOO_MANY_REQUESTS);
-        }
-
         validateSourceOwnership(publicId, sourceKeys);
 
         Frame frame = frameService.getComposableFrame(user, request.frameId());
         freeCellsGate.requireRenderable(frame);   // 자유 사진 칸 — 렌더 스위치 전에는 409 FRAME-008
         ComposeSpec spec = composeSpecAssembler.assemble(frame, request.backgroundColor());
+
+        // 검사를 다 통과한 새 접수만 센다 — 멱등 재생과 잘못된 요청은 한도를 쓰지 않는다(ComposeRateLimit, Codex 리뷰 #78)
+        if (!composeRateLimit.tryAcquire(publicId)) {
+            throw new BusinessException(GlobalErrorCode.TOO_MANY_REQUESTS);
+        }
 
         ComposeJob job = accept(ComposeJob.create(user, frame.getId(), request.idempotencyKey(), sourceKeys, spec));
         // 업로드 발급 때 남긴 "24시간 뒤 원본 삭제" 책임을 작업이 가져간다 — 이제 성공·최종 실패가 원본을 지운다

@@ -32,8 +32,9 @@ public class PasswordResetRepository {
         redisTemplate.delete(codeKey(email));
     }
 
-    public void saveToken(String token, String email) {
-        redisTemplate.opsForValue().set(TOKEN_PREFIX + token, email, TOKEN_TTL);
+    /** 증표 → 계정 publicId. 주소가 아니라 바뀌지 않는 계정 id 에 묶는다(PasswordResetService). */
+    public void saveToken(String token, String publicId) {
+        redisTemplate.opsForValue().set(TOKEN_PREFIX + token, publicId, TOKEN_TTL);
     }
 
     public Optional<String> consumeToken(String token) {

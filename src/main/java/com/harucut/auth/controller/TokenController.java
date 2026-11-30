@@ -92,9 +92,15 @@ public class TokenController {
             @AuthenticationPrincipal AuthenticatedUser principal,
             @CookieValue(value = CookieManager.REFRESH_TOKEN, required = false) String refreshToken
     ) {
+        /*
+         * refresh 로 정할 때는 지금 살아 있는 세션의 토큰이어야 한다(2026-11-30 보안 점검). 서명만 보면 이미 끊긴 옛 토큰
+         * (로그아웃·회전·유출 뒤 회수)으로도 새로 로그인한 기기까지 몇 번이고 끊을 수 있었다.
+         */
         Optional<String> publicId = principal != null
                 ? Optional.of(principal.publicId())
-                : refreshClaims(refreshToken).map(JwtClaims::publicId);
+                : refreshClaims(refreshToken)
+                        .filter(claims -> currentSession(claims, refreshToken))
+                        .map(JwtClaims::publicId);
         publicId.ifPresent(id -> quietly(id, () -> refreshTokenService.revokeAll(id)));
         return expiredCookies();
     }
@@ -104,6 +110,15 @@ public class TokenController {
                 .header(HttpHeaders.SET_COOKIE, expired(CookieManager.ACCESS_TOKEN))
                 .header(HttpHeaders.SET_COOKIE, expired(CookieManager.REFRESH_TOKEN))
                 .body(Response.ok());
+    }
+
+    private boolean currentSession(JwtClaims claims, String refreshToken) {
+        try {
+            return refreshTokenService.isCurrent(claims, refreshToken);
+        } catch (RuntimeException e) {
+            log.warn("[logout] refresh 세션 확인 실패. 끊지 않고 쿠키만 지운다. publicId={}", claims.publicId(), e);
+            return false;
+        }
     }
 
     private void quietly(String publicId, Runnable revoke) {

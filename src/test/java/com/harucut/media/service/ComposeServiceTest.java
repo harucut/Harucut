@@ -95,6 +95,9 @@ class ComposeServiceTest {
     @Mock
     private EntitlementService entitlementService;
 
+    @Mock
+    private ComposeRateLimit composeRateLimit;
+
     private ComposeService composeService;
     private User user;
 
@@ -106,7 +109,9 @@ class ComposeServiceTest {
                 userMediaRepository, frameService, composeSpecAssembler, new FreeCellsGate(false, JsonMapper.builder().build()), s3Deleter,
                 eventPublisher, new ComposeMetrics(new SimpleMeterRegistry()), fixed, JsonMapper.builder().build(),
                 entitlementService, new ComposeOutputPolicy(1),
-                new com.harucut.media.compose.ComposeRetryPolicy(4, java.time.Duration.ofMinutes(90), java.time.Duration.ofMinutes(10), java.time.Duration.ofMinutes(30)));
+                new com.harucut.media.compose.ComposeRetryPolicy(4, java.time.Duration.ofMinutes(90), java.time.Duration.ofMinutes(10), java.time.Duration.ofMinutes(30)),
+                composeRateLimit);
+        org.mockito.Mockito.lenient().when(composeRateLimit.tryAcquire(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
         user = User.localUser("owner@harucut.com", "encoded", "소유자");
         ReflectionTestUtils.setField(user, "id", 1L);
         // 결과 key 는 작업이 생성 때 고정한 storage_root(= 사용자 폴더)에서 나온다
@@ -116,6 +121,35 @@ class ComposeServiceTest {
     @Nested
     @DisplayName("requestCompose — 접수")
     class RequestCompose {
+
+        // 2026-11-30 보안 점검 — 한 계정의 반복 접수가 Lambda 비용·대기열을 끝없이 늘리던 일
+        @Test
+        @DisplayName("10분 상한을 넘은 새 접수는 GEN-061 이고 작업을 만들지 않는다")
+        void rejectsWhenOverUserLimit() {
+            givenUser();
+            Frame frame = frame();
+            given(frameService.getComposableFrame(user, FRAME_ID)).willReturn(frame);
+            given(composeSpecAssembler.assemble(frame, null)).willReturn(spec());
+            given(composeRateLimit.tryAcquire(PUBLIC_ID)).willReturn(false);
+
+            assertThatThrownBy(() -> composeService.requestCompose(PUBLIC_ID, request(SOURCE_KEYS)))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(com.harucut.common.exception.GlobalErrorCode.TOO_MANY_REQUESTS);
+            then(composeJobRepository).should(org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
+        }
+
+        // Codex 리뷰 #78 — 잘못된 요청(남의 원본·없는 프레임)이 한도를 써 버리면 뒤의 정상 접수가 429 를 받았다
+        @Test
+        @DisplayName("검사에 걸린 요청은 합성 한도를 쓰지 않는다")
+        void invalidRequestDoesNotConsumeLimit() {
+            givenUser();
+
+            assertThatThrownBy(() -> composeService.requestCompose(PUBLIC_ID,
+                    request(List.of("uploads/users/someone-else/fourcuts/sources/a.png"))))
+                    .isInstanceOf(BusinessException.class);
+            then(composeRateLimit).shouldHaveNoInteractions();
+        }
 
         @Test
         @DisplayName("정상 접수: Job을 저장하고 커밋 후 실행할 이벤트를 발행한다")

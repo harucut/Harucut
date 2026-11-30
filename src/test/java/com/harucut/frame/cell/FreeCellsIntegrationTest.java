@@ -87,6 +87,8 @@ class FreeCellsIntegrationTest {
 
     @BeforeEach
     void setUp() throws IOException {
+        // 빈도 제한기는 가짜다 — 기본값(false)이면 개인 합성 상한(ComposeRateLimit)에 걸려 429 가 난다. 이 시험은 제한을 보지 않는다
+        given(rateLimiter.tryAcquire(anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt(), any())).willReturn(true);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(64, 64, BufferedImage.TYPE_INT_RGB), "png", out);
         byte[] png = out.toByteArray();

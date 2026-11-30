@@ -165,17 +165,25 @@ class FileStorageServiceTest {
             assertThat(response.uploadUrl())
                     .contains("X-Amz-SignedHeaders=")
                     .contains("content-length")
-                    .contains("X-Amz-Expires=86400");
+                    .contains("X-Amz-Expires=900");
         }
 
         @Test
-        @DisplayName("응답에 실제 MIME과 PT24H 만료, 버킷·key가 담긴 URL이 들어간다")
+        @DisplayName("응답에 실제 MIME과 15분 만료, 버킷·key가 담긴 URL이 들어간다")
         void responseMetadata() {
             PresignedUploadResponse response = upload(UploadType.PROFILE, "profile.png", ContentType.PNG);
 
             assertThat(response.contentType()).isEqualTo("image/png");
-            assertThat(response.expiresIn()).isEqualTo(Duration.ofHours(24));
+            // 덮어쓰기 창을 줄인다 — 이 주소는 조건부 쓰기가 아니다(2026-11-30 보안 점검)
+            assertThat(response.expiresIn()).isEqualTo(Duration.ofMinutes(15));
             assertThat(response.uploadUrl()).contains(BUCKET).contains(response.key());
+        }
+
+        // Codex 리뷰 #78 — 업로드 수명을 줄이며 조회 주소까지 15분이 되던 일. 조회는 그대로 24시간이다
+        @Test
+        @DisplayName("조회 서명 주소는 업로드와 달리 24시간이다")
+        void readUrlKeeps24Hours() {
+            assertThat(service.generatePresignedGetUrl("uploads/users/u/a.png")).contains("X-Amz-Expires=86400");
         }
 
         private PresignedUploadResponse upload(UploadType type, String filename, ContentType contentType) {

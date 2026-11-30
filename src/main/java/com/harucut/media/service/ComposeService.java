@@ -67,6 +67,7 @@ public class ComposeService {
     private final EntitlementService entitlementService;
     private final ComposeOutputPolicy outputPolicy;
     private final ComposeRetryPolicy retryPolicy;
+    private final ComposeRateLimit composeRateLimit;
 
     // 최종 실패한 작업의 결과·썸네일 자리를 다시 지우기까지 — 늦게 도착한 실행(AWS 비동기 큐 최대 6시간 + 실행 시간)이
     // 그 자리에 쓸 수 있는 동안. 실패 확정 때 한 번, 이 시간 뒤 한 번 더 지운다(R5 D09 지연 재삭제)
@@ -100,6 +101,11 @@ public class ComposeService {
         Frame frame = frameService.getComposableFrame(user, request.frameId());
         freeCellsGate.requireRenderable(frame);   // 자유 사진 칸 — 렌더 스위치 전에는 409 FRAME-008
         ComposeSpec spec = composeSpecAssembler.assemble(frame, request.backgroundColor());
+
+        // 검사를 다 통과한 새 접수만 센다 — 멱등 재생과 잘못된 요청은 한도를 쓰지 않는다(ComposeRateLimit, Codex 리뷰 #78)
+        if (!composeRateLimit.tryAcquire(publicId)) {
+            throw new BusinessException(GlobalErrorCode.TOO_MANY_REQUESTS);
+        }
 
         ComposeJob job = accept(ComposeJob.create(user, frame.getId(), request.idempotencyKey(), sourceKeys, spec));
         // 업로드 발급 때 남긴 "24시간 뒤 원본 삭제" 책임을 작업이 가져간다 — 이제 성공·최종 실패가 원본을 지운다

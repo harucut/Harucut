@@ -23,7 +23,7 @@ public record PresignedUploadResponse(
                 example = "image/png")
         String contentType,
 
-        @Schema(description = "URL 유효 기간. ISO-8601 기간 문자열이다 (`PT24H` = 24시간)", example = "PT24H")
+        @Schema(description = "URL 유효 기간. ISO-8601 기간 문자열이다 (`PT15M` = 15분)", example = "PT15M")
         Duration expiresIn
 ) {
 }

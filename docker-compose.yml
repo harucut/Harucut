@@ -4,7 +4,7 @@ services:
     container_name: harucut-mysql
     restart: unless-stopped
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: ${MYSQL_DATABASE}
@@ -25,7 +25,7 @@ services:
     container_name: harucut-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -37,8 +37,8 @@ services:
     container_name: harucut-mailpit
     restart: unless-stopped
     ports:
-      - "1025:1025"   # SMTP — application.yaml의 MAIL_PORT 기본값과 일치
-      - "8025:8025"   # Web UI
+      - "127.0.0.1:1025:1025"   # SMTP — application.yaml의 MAIL_PORT 기본값과 일치
+      - "127.0.0.1:8025:8025"   # Web UI
 
   # ── 아래 셋은 부하 테스트용이다 ────────────────────────────────
   # profiles 를 달아서 평소 `docker compose up` 은 인프라만 띄우던 그대로 둔다.
@@ -93,7 +93,7 @@ services:
     container_name: harucut-prometheus
     restart: unless-stopped
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - harucut-prometheus-data:/prometheus
@@ -110,7 +110,7 @@ services:
     ports:
       # Grafana 기본 포트는 3000 인데, SecurityConfig 의 CORS 목록에 localhost:3000 이
       # 있는 걸 보면 프론트가 그 포트를 쓴다. 충돌을 피해 3001 로 연다.
-      - "3001:3000"
+      - "127.0.0.1:3001:3000"
     environment:
       # 로컬 전용. 매번 로그인하지 않으려고 익명 접속을 연다.
       # 이 compose 를 외부에 노출되는 곳에서 쓰면 안 되는 이유이기도 하다.

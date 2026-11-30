@@ -74,6 +74,9 @@ public class User extends BaseEntity {
     @Column(name = "blocked_at")
     private LocalDateTime blockedAt;
 
+    @Column(name = "provider_relinked_at")
+    private LocalDateTime providerRelinkedAt;
+
     private User(Provider provider, String providerId, String email,
                  String password, String username) {
         this.publicId = PublicIds.generate();
@@ -96,8 +99,14 @@ public class User extends BaseEntity {
     }
 
     /** 소셜 제공자가 같은 사람에게 준 회원 번호가 바뀌었을 때(개발자 앱 교체) 새 번호로 잇는다. */
-    public void relinkProviderId(String providerId) {
+    public void relinkProviderId(String providerId, LocalDateTime now) {
         this.providerId = providerId;
+        this.providerRelinkedAt = now;
+    }
+
+    /** 옛 로그인 앱 가입자를 새 회원 번호에 이은 적이 있는가 — 한 번뿐이다(V40, SocialLoginService). */
+    public boolean wasProviderRelinked() {
+        return providerRelinkedAt != null;
     }
 
     public void changePassword(String encodedPassword) {

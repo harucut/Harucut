@@ -174,7 +174,15 @@ public class BoothService {
 
     /** 결과 토큰 재발급 — 명시적으로 부를 때만(폴링으로 토큰 행이 쌓이지 않게). 원문은 해시로만 남아 다시 보여 줄 수 없다 */
     public ResultTokenResponse resultAccess(BoothPrincipal principal, String captureRunId, int stateVersion) {
+        device(principal);
         CaptureRun run = ownRun(principal, captureRunId, stateVersion);
+        /*
+         * 지금 손님의 열린 회차에만 준다(2026-11-30 보안 점검). 닫은 회차도 version 만 맞으면 받을 수 있어서, 같은 공용 부스
+         * 기기를 만지는 다음 사람이 앞 손님 사진의 수령 토큰을 새로 받을 수 있었다. 닫힌 회차는 없는 회차와 같이 답한다.
+         */
+        if (!run.activeAt(now())) {
+            throw new BusinessException(GlobalErrorCode.NOT_FOUND);
+        }
         ComposeJob job = composeJobRepository.findFirstByCaptureRunIdOrderByIdDesc(run.getId())
                 .orElseThrow(() -> new BusinessException(ResultErrorCode.NOT_READY));
         Event event = eventRepository.findById(run.getEventId()).orElseThrow();

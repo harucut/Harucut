@@ -56,6 +56,18 @@ public class RefreshTokenRepository {
         redisTemplate.opsForZSet().remove(sessionsKey(publicId), sessionId);
     }
 
+    /**
+     * 이 기기 세션에 지금 걸린 토큰이 이것인가. 회전 직후 유예(GRACE_TTL) 중인 바로 앞 토큰도 살아 있는 것으로 본다 — 재발급
+     * 응답을 놓친 화면이 그 쿠키로 전체 로그아웃을 부를 수 있다(Codex 리뷰 #78). 로그아웃·재사용으로 끊긴 토큰이면 false.
+     */
+    public boolean isCurrent(String publicId, String sessionId, String presented) {
+        String current = redisTemplate.opsForValue().get(sessionKey(publicId, sessionId));
+        if (current == null) {
+            return false;
+        }
+        return presented.equals(current) || Boolean.TRUE.equals(redisTemplate.hasKey(GRACE_PREFIX + presented));
+    }
+
     public void deleteAll(String publicId) {
         redisTemplate.execute(refreshRevokeAllScript,
                 List.of(sessionsKey(publicId)),

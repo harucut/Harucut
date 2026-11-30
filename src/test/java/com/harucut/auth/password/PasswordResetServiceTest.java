@@ -132,6 +132,46 @@ class PasswordResetServiceTest {
             then(mailService).shouldHaveNoInteractions();
         }
 
+        /*
+         * users.email 은 악센트를 가리지 않는 콜레이션이라 모양만 비슷한 주소로도 계정이 찾아진다(2026-11-30 보안 점검).
+         * 코드는 입력한 주소가 아니라 계정에 저장된 주소로만 간다 — 비슷한 모양의 다른 메일함이 코드를 받지 못한다.
+         */
+        @Test
+        @DisplayName("모양만 비슷한 주소로 요청해도 코드는 계정에 저장된 주소로만 보내고 그 주소를 열쇠로 둔다")
+        void sendsOnlyToRegisteredAddress() {
+            String lookalike = "user@harucüt.com";
+            given(emailRateLimit.tryAcquireCooldown(lookalike)).willReturn(true);
+            given(emailRateLimit.tryAcquireCooldown(EMAIL)).willReturn(true);
+            given(userRepository.findByProviderAndEmail(Provider.HARUCUT, lookalike))
+                    .willReturn(Optional.of(UserFixtures.localUser(EMAIL, "$2a$04$hash")));
+            given(generator.generate()).willReturn(CODE);
+
+            service.sendResetCode(lookalike);
+
+            then(mailService).should().sendHtml(eq(EMAIL), any(), contains(CODE));
+            then(mailService).should(never()).sendHtml(eq(lookalike), any(), any());
+            then(repository).should().saveCode(EMAIL, CODE);
+        }
+
+        // Codex 리뷰 #78 — 입력 주소로만 쿨다운을 걸면 모양만 바꾼 주소로 갈아 가며 같은 사람에게 메일을 퍼부을 수 있었다
+        @Test
+        @DisplayName("모양만 바꾼 주소로 다시 요청해도 계정 주소의 쿨다운에 걸린다")
+        void cooldownFollowsRegisteredAddress() {
+            String lookalike = "user@harucüt.com";
+            given(emailRateLimit.tryAcquireCooldown(lookalike)).willReturn(true);
+            given(emailRateLimit.tryAcquireCooldown(EMAIL)).willReturn(false);
+            given(userRepository.findByProviderAndEmail(Provider.HARUCUT, lookalike))
+                    .willReturn(Optional.of(UserFixtures.localUser(EMAIL, "$2a$04$hash")));
+
+            assertThatThrownBy(() -> service.sendResetCode(lookalike))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(AuthErrorCode.TOO_MANY_REQUESTS);
+            then(emailRateLimit).should().releaseCooldown(lookalike);
+            then(repository).shouldHaveNoInteractions();
+            then(mailService).shouldHaveNoInteractions();
+        }
+
         @Test
         @DisplayName("SMTP 전송이 실패하면 AUTH-090으로 감싸고 쿨다운을 푼다")
         void releasesCooldownOnMailFailure() {
@@ -155,19 +195,46 @@ class PasswordResetServiceTest {
     class VerifyResetCode {
 
         @Test
-        @DisplayName("코드가 맞으면 code를 지우고 리셋 토큰을 email에 10분 TTL로 매핑한다")
-        void issuesTokenMappedToEmail() {
+        @DisplayName("코드가 맞으면 code를 지우고 리셋 토큰을 주소가 아니라 계정 id 에 매핑한다")
+        void issuesTokenMappedToAccount() {
+            User user = givenUser();
             given(repository.findCode(EMAIL)).willReturn(Optional.of(CODE));
 
             String token = service.verifyResetCode(EMAIL, CODE);
 
             then(repository).should().removeCode(EMAIL);
-            then(repository).should().saveToken(token, EMAIL);
+            then(repository).should().saveToken(token, user.getPublicId());
+        }
+
+        @Test
+        @DisplayName("모양만 비슷한 주소로 확인해도 계정 주소의 코드 하나만 본다")
+        void verifiesAgainstRegisteredAddress() {
+            String lookalike = "user@harucüt.com";
+            given(userRepository.findByProviderAndEmail(Provider.HARUCUT, lookalike))
+                    .willReturn(Optional.of(UserFixtures.localUser(EMAIL, "$2a$04$hash")));
+            given(repository.findCode(EMAIL)).willReturn(Optional.of(CODE));
+
+            service.verifyResetCode(lookalike, CODE);
+
+            then(repository).should(never()).findCode(lookalike);
+        }
+
+        @Test
+        @DisplayName("계정이 없는 주소면 코드가 틀린 것과 같이 AUTH-003")
+        void unknownAddressLooksLikeWrongCode() {
+            given(userRepository.findByProviderAndEmail(Provider.HARUCUT, EMAIL)).willReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.verifyResetCode(EMAIL, CODE))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(AuthErrorCode.INVALID_VERIFICATION_CODE);
+            then(repository).shouldHaveNoInteractions();
         }
 
         @Test
         @DisplayName("소문자로 입력해도 검증에 성공한다")
         void verifiesIgnoringCase() {
+            givenUser();
             given(repository.findCode(EMAIL)).willReturn(Optional.of(CODE.toLowerCase()));
 
             String token = service.verifyResetCode(EMAIL, CODE);
@@ -178,6 +245,7 @@ class PasswordResetServiceTest {
         @Test
         @DisplayName("코드가 틀리면 AUTH-003을 던지되 재시도할 수 있게 code를 남긴다")
         void wrongCodeKeepsCodeForRetry() {
+            givenUser();
             given(repository.findCode(EMAIL)).willReturn(Optional.empty());
 
             assertThatThrownBy(() -> service.verifyResetCode(EMAIL, CODE))
@@ -232,10 +300,10 @@ class PasswordResetServiceTest {
         }
 
         @Test
-        @DisplayName("매핑된 이메일의 로컬 계정이 없으면 AUTH-020을 던진다")
+        @DisplayName("매핑된 계정이 없으면 AUTH-020을 던진다")
         void rejectsMissingUser() {
-            given(repository.consumeToken(TOKEN)).willReturn(Optional.of(EMAIL));
-            given(userRepository.findByProviderAndEmail(Provider.HARUCUT, EMAIL)).willReturn(Optional.empty());
+            given(repository.consumeToken(TOKEN)).willReturn(Optional.of("gone"));
+            given(userRepository.findByPublicId("gone")).willReturn(Optional.empty());
 
             assertThatThrownBy(() -> service.resetPassword(TOKEN, RAW_PASSWORD))
                     .isInstanceOf(BusinessException.class)
@@ -247,8 +315,8 @@ class PasswordResetServiceTest {
 
         private User givenTokenMapsToUser() {
             User user = UserFixtures.localUser(EMAIL, "$2a$04$oldhasholdhasholdhash");
-            given(repository.consumeToken(TOKEN)).willReturn(Optional.of(EMAIL));
-            given(userRepository.findByProviderAndEmail(Provider.HARUCUT, EMAIL)).willReturn(Optional.of(user));
+            given(repository.consumeToken(TOKEN)).willReturn(Optional.of(user.getPublicId()));
+            given(userRepository.findByPublicId(user.getPublicId())).willReturn(Optional.of(user));
             return user;
         }
     }
@@ -258,12 +326,21 @@ class PasswordResetServiceTest {
     }
 
     private void givenRegistered(boolean registered) {
-        given(userRepository.existsByProviderAndEmail(Provider.HARUCUT, EMAIL)).willReturn(registered);
+        given(userRepository.findByProviderAndEmail(Provider.HARUCUT, EMAIL))
+                .willReturn(registered ? Optional.of(UserFixtures.localUser(EMAIL, "$2a$04$hash")) : Optional.empty());
+    }
+
+    private User givenUser() {
+        User user = UserFixtures.localUser(EMAIL, "$2a$04$hash");
+        given(userRepository.findByProviderAndEmail(Provider.HARUCUT, EMAIL)).willReturn(Optional.of(user));
+        return user;
     }
 
     @Test
     @DisplayName("재설정 코드를 틀린 횟수가 상한을 넘으면 코드를 지우고 AUTH-040 — 대입으로 계정을 뺏지 못한다")
     void removesResetCodeWhenMissesExceeded() {
+        org.mockito.BDDMockito.given(userRepository.findByProviderAndEmail(com.harucut.user.enums.Provider.HARUCUT, "a@b.c"))
+                .willReturn(java.util.Optional.of(UserFixtures.localUser("a@b.c", "$2a$04$hash")));
         org.mockito.BDDMockito.given(repository.findCode("a@b.c")).willReturn(java.util.Optional.of("ABCDEF"));
         org.mockito.BDDMockito.given(emailRateLimit.codeAttemptsExceeded("a@b.c")).willReturn(true);
 
@@ -278,7 +355,8 @@ class PasswordResetServiceTest {
     @DisplayName("일일 발송 상한을 넘으면 이미 보낸 재설정 코드를 덮어쓰지 않고 GEN-061")
     void dailyLimitKeepsExistingResetCode() {
         org.mockito.BDDMockito.given(emailRateLimit.tryAcquireCooldown("a@b.c")).willReturn(true);
-        org.mockito.BDDMockito.given(userRepository.existsByProviderAndEmail(com.harucut.user.enums.Provider.HARUCUT, "a@b.c")).willReturn(true);
+        org.mockito.BDDMockito.given(userRepository.findByProviderAndEmail(com.harucut.user.enums.Provider.HARUCUT, "a@b.c"))
+                .willReturn(java.util.Optional.of(UserFixtures.localUser("a@b.c", "$2a$04$hash")));
         org.mockito.BDDMockito.given(emailRateLimit.dailySendLimitExceeded()).willReturn(true);
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.sendResetCode("a@b.c"))

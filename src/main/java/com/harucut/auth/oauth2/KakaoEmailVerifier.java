@@ -3,10 +3,13 @@ package com.harucut.auth.oauth2;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
+import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.Map;
 
 /**
@@ -24,8 +27,18 @@ public class KakaoEmailVerifier {
 
     private final RestClient restClient;
 
+    /*
+     * 이 호출은 로그인 트랜잭션 안에서 일어난다(SocialLoginService.resolve). 카카오가 늦으면 DB 연결을 쥔 채
+     * 기다리게 되므로 짧게 끊는다. 끊기면 잇지 않고 기존처럼 가입 경로로 간다.
+     */
+    static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(2);
+    static final Duration READ_TIMEOUT = Duration.ofSeconds(3);
+
     public KakaoEmailVerifier(RestClient.Builder restClientBuilder) {
-        this.restClient = restClientBuilder.build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(
+                HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build());
+        requestFactory.setReadTimeout(READ_TIMEOUT);
+        this.restClient = restClientBuilder.requestFactory(requestFactory).build();
     }
 
     public boolean isVerified(String accessToken, String email) {

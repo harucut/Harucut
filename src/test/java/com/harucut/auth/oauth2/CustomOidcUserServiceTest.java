@@ -147,6 +147,23 @@ class CustomOidcUserServiceTest {
         assertThat(result.getIdToken().getTokenValue()).isEqualTo("id-token-value");
     }
 
+    @Test
+    @DisplayName("카카오가 아닌 제공자(구글)는 이메일로 잇지 않는다 — 인증 확인을 묻지도 않는다")
+    void nonKakaoNeverRelinks() {
+        OidcUserRequest google = new OidcUserRequest(clientRegistration("google"), accessToken(), idToken());
+        given(delegate.loadUser(google)).willReturn(
+                new DefaultOidcUser(List.of(new SimpleGrantedAuthority("PROVIDER")), idToken()));
+        given(socialLoginService.resolve(eq("google"), eq(CLAIMS), any(BooleanSupplier.class)))
+                .willReturn(new AuthenticatedUser(PUBLIC_ID, UserRole.ROLE_USER, UserStatus.ACTIVE));
+
+        service.loadUser(google);
+
+        ArgumentCaptor<BooleanSupplier> verified = ArgumentCaptor.forClass(BooleanSupplier.class);
+        then(socialLoginService).should().resolve(eq("google"), eq(CLAIMS), verified.capture());
+        assertThat(verified.getValue().getAsBoolean()).isFalse();
+        then(kakaoEmailVerifier).shouldHaveNoInteractions();
+    }
+
     private void givenDelegateReturnsOidcUser() {
         given(delegate.loadUser(request)).willReturn(
                 new DefaultOidcUser(List.of(new SimpleGrantedAuthority("PROVIDER")), idToken()));
@@ -166,7 +183,11 @@ class CustomOidcUserServiceTest {
     }
 
     private static ClientRegistration clientRegistration() {
-        return ClientRegistration.withRegistrationId("kakao")
+        return clientRegistration("kakao");
+    }
+
+    private static ClientRegistration clientRegistration(String registrationId) {
+        return ClientRegistration.withRegistrationId(registrationId)
                 .clientId("client-id")
                 .clientSecret("client-secret")
                 .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)

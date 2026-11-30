@@ -9,6 +9,7 @@ import com.harucut.user.enums.Provider;
 import com.harucut.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -34,12 +35,19 @@ public class NaverOAuth2UnlinkService {
     private final UserRepository userRepository;
     private final UserExitService userExitService;
     private final Clock clock;
+    private final StringRedisTemplate redisTemplate;
+
+    private static final String SEEN_PREFIX = "naver-unlink:seen:";
 
     public void unlink(NaverUnlinkRequest request) {
         String providerId = decryptor.verifyAndDecrypt(request);
         if (stale(request.timestamp())) {
             // 실패로 답하면 네이버가 다시 보낸다. 받았다고만 답하고 손대지 않는다.
             log.info("[naver-unlink] 오래된 통보라 처리하지 않는다. timestamp={}", request.timestamp());
+            return;
+        }
+        if (alreadyHandled(request.signature())) {
+            log.info("[naver-unlink] 이미 처리한 통보라 받기만 한다.");
             return;
         }
 
@@ -58,6 +66,22 @@ public class NaverOAuth2UnlinkService {
      * 요청 DTO 는 밀리초라고 적었고, 예전 시험 값은 초 단위다 — 둘 다 받는다(Codex 리뷰 #78: 밀리초를 초로 읽으면 먼 미래가 돼
      * 옛 통보도 새것으로 보였다). 범위를 벗어나거나 숫자가 아니면 오래된 것과 같이 처리하지 않는다.
      */
+    /**
+     * 받아들이는 창(1시간) 안에 같은 서명 통보가 다시 오면 받기만 한다(Codex 리뷰 #78). 그사이 다시 연결·복구한 계정을 또
+     * 탈퇴로 돌리지 않게. 서명은 시각까지 묶으므로 통보마다 다르다. Redis 가 죽으면 처음 받은 것으로 본다 — 해제 통보를 놓치는
+     * 쪽이 더 나쁘다.
+     */
+    private boolean alreadyHandled(String signature) {
+        try {
+            Boolean first = redisTemplate.opsForValue()
+                    .setIfAbsent(SEEN_PREFIX + signature, "1", MAX_AGE.plus(MAX_CLOCK_SKEW));
+            return Boolean.FALSE.equals(first);
+        } catch (RuntimeException e) {
+            log.warn("[naver-unlink] 중복 확인 실패 — 처리한다", e);
+            return false;
+        }
+    }
+
     private boolean stale(String timestamp) {
         try {
             long value = Long.parseLong(timestamp.trim());

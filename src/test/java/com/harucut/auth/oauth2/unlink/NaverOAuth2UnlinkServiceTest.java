@@ -40,11 +40,18 @@ class NaverOAuth2UnlinkServiceTest {
     @Mock
     private UserExitService userExitService;
 
+    @Mock(answer = org.mockito.Answers.RETURNS_DEEP_STUBS)
+    private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+
     private NaverOAuth2UnlinkService service;
 
     @BeforeEach
     void setUp() {
-        service = new NaverOAuth2UnlinkService(decryptor, userRepository, userExitService, clockAt(1755450000L + 60));
+        // 기본은 처음 보는 통보다
+        org.mockito.Mockito.lenient().when(redisTemplate.opsForValue().setIfAbsent(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(java.time.Duration.class))).thenReturn(true);
+        service = new NaverOAuth2UnlinkService(decryptor, userRepository, userExitService, clockAt(1755450000L + 60), redisTemplate);
     }
 
     private static Clock clockAt(long epochSecond) {
@@ -63,7 +70,7 @@ class NaverOAuth2UnlinkServiceTest {
         given(decryptor.verifyAndDecrypt(org.mockito.ArgumentMatchers.any())).willReturn("naver-123");
         User user = UserFixtures.socialUser("naver@harucut.com", Provider.NAVER, "naver-123");
         given(userRepository.findByProviderAndProviderId(Provider.NAVER, "naver-123")).willReturn(Optional.of(user));
-        NaverOAuth2UnlinkService at = new NaverOAuth2UnlinkService(decryptor, userRepository, userExitService, clockAt(now));
+        NaverOAuth2UnlinkService at = new NaverOAuth2UnlinkService(decryptor, userRepository, userExitService, clockAt(now), redisTemplate);
 
         at.unlink(oldMillis);
         at.unlink(future);
@@ -73,12 +80,27 @@ class NaverOAuth2UnlinkServiceTest {
         then(userExitService).should().requestExit(user.getPublicId());
     }
 
+    // Codex 리뷰 #78 — 받아들이는 창 안에서 같은 서명 통보가 다시 오면 다시 연결한 계정을 또 탈퇴로 돌렸다
+    @Test
+    @DisplayName("이미 처리한 통보(같은 서명)가 다시 오면 받기만 하고 탈퇴로 돌리지 않는다")
+    void ignoresDuplicateNotification() {
+        given(decryptor.verifyAndDecrypt(REQUEST)).willReturn("naver-123");
+        given(redisTemplate.opsForValue().setIfAbsent(
+                org.mockito.ArgumentMatchers.eq("naver-unlink:seen:signature"), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(java.time.Duration.class))).willReturn(false);
+
+        service.unlink(REQUEST);
+
+        then(userRepository).shouldHaveNoInteractions();
+        then(userExitService).shouldHaveNoInteractions();
+    }
+
     @Test
     @DisplayName("한 시간보다 오래된 통보는 받기만 하고 탈퇴로 돌리지 않는다")
     void ignoresStaleNotification() {
         given(decryptor.verifyAndDecrypt(REQUEST)).willReturn("naver-123");
         NaverOAuth2UnlinkService later = new NaverOAuth2UnlinkService(
-                decryptor, userRepository, userExitService, clockAt(1755450000L + 2 * 3600));
+                decryptor, userRepository, userExitService, clockAt(1755450000L + 2 * 3600), redisTemplate);
 
         later.unlink(REQUEST);
 

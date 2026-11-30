@@ -95,6 +95,11 @@ public class User extends BaseEntity {
         return new User(provider, providerId, email, null, username);
     }
 
+    /** 소셜 제공자가 같은 사람에게 준 회원 번호가 바뀌었을 때(개발자 앱 교체) 새 번호로 잇는다. */
+    public void relinkProviderId(String providerId) {
+        this.providerId = providerId;
+    }
+
     public void changePassword(String encodedPassword) {
         this.password = encodedPassword;
     }

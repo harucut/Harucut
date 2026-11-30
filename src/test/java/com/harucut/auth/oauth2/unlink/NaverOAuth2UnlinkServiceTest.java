@@ -95,6 +95,21 @@ class NaverOAuth2UnlinkServiceTest {
         then(userExitService).shouldHaveNoInteractions();
     }
 
+    // Codex 리뷰 #78 — 처리하다 실패해도 표식이 남아, 네이버가 다시 보낸 통보를 중복으로 보고 버렸다
+    @Test
+    @DisplayName("처리하다 실패하면 처리 표식을 거둬 다시 온 통보를 처리할 수 있게 한다")
+    void forgetsMarkerWhenHandlingFails() {
+        given(decryptor.verifyAndDecrypt(REQUEST)).willReturn("naver-123");
+        given(userRepository.findByProviderAndProviderId(Provider.NAVER, "naver-123"))
+                .willThrow(new org.springframework.dao.TransientDataAccessResourceException("db down"));
+
+        assertThatThrownBy(() -> service.unlink(REQUEST))
+                .isInstanceOf(org.springframework.dao.TransientDataAccessResourceException.class);
+
+        then(redisTemplate).should().delete("naver-unlink:seen:signature");
+        then(userExitService).shouldHaveNoInteractions();
+    }
+
     @Test
     @DisplayName("한 시간보다 오래된 통보는 받기만 하고 탈퇴로 돌리지 않는다")
     void ignoresStaleNotification() {

@@ -51,10 +51,15 @@ public class NaverOAuth2UnlinkService {
             return;
         }
 
-        User user = userRepository.findByProviderAndProviderId(Provider.NAVER, providerId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-
-        userExitService.requestExit(user.getPublicId());
+        try {
+            User user = userRepository.findByProviderAndProviderId(Provider.NAVER, providerId)
+                    .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+            userExitService.requestExit(user.getPublicId());
+        } catch (RuntimeException e) {
+            // 처리하지 못했으면 표식을 거둔다 — 남겨 두면 네이버가 다시 보낸 통보를 중복으로 보고 버린다(Codex 리뷰 #78)
+            forget(request.signature());
+            throw e;
+        }
     }
 
     /** 시각보다 이만큼 앞선(미래) 통보도 받지 않는다 — 서버 시계 차이만 봐준다. */
@@ -62,10 +67,6 @@ public class NaverOAuth2UnlinkService {
     /** 이보다 크면 밀리초다. 초 단위 epoch 는 서기 5000년대에야 이 값에 닿는다. */
     private static final long MILLIS_THRESHOLD = 100_000_000_000L;
 
-    /*
-     * 요청 DTO 는 밀리초라고 적었고, 예전 시험 값은 초 단위다 — 둘 다 받는다(Codex 리뷰 #78: 밀리초를 초로 읽으면 먼 미래가 돼
-     * 옛 통보도 새것으로 보였다). 범위를 벗어나거나 숫자가 아니면 오래된 것과 같이 처리하지 않는다.
-     */
     /**
      * 받아들이는 창(1시간) 안에 같은 서명 통보가 다시 오면 받기만 한다(Codex 리뷰 #78). 그사이 다시 연결·복구한 계정을 또
      * 탈퇴로 돌리지 않게. 서명은 시각까지 묶으므로 통보마다 다르다. Redis 가 죽으면 처음 받은 것으로 본다 — 해제 통보를 놓치는
@@ -82,6 +83,18 @@ public class NaverOAuth2UnlinkService {
         }
     }
 
+    private void forget(String signature) {
+        try {
+            redisTemplate.delete(SEEN_PREFIX + signature);
+        } catch (RuntimeException e) {
+            log.warn("[naver-unlink] 표식 지우기 실패 — 창이 지나면 사라진다", e);
+        }
+    }
+
+    /*
+     * 요청 DTO 는 밀리초라고 적었고, 예전 시험 값은 초 단위다 — 둘 다 받는다(Codex 리뷰 #78: 밀리초를 초로 읽으면 먼 미래가 돼
+     * 옛 통보도 새것으로 보였다). 범위를 벗어나거나 숫자가 아니면 오래된 것과 같이 처리하지 않는다.
+     */
     private boolean stale(String timestamp) {
         try {
             long value = Long.parseLong(timestamp.trim());

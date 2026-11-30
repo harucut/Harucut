@@ -17,6 +17,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.BooleanSupplier;
 
 @Slf4j
 @Service
@@ -29,14 +31,24 @@ public class SocialLoginService {
     private final UserRepository userRepository;
     private final ApplicationEventPublisher eventPublisher;
 
+    /** 제공자가 이메일 인증을 확인해 주지 않는 경로(네이버) — 회원 번호가 바뀌어도 이메일로 잇지 않는다. */
     @Transactional
     public AuthenticatedUser resolve(String registrationId, Map<String, Object> attributes) {
+        return resolve(registrationId, attributes, () -> false);
+    }
+
+    /**
+     * @param emailVerified 제공자가 이 이메일을 인증했다고 확인해 주는가. 회원 번호로 계정을 못 찾았을 때만 부른다.
+     */
+    @Transactional
+    public AuthenticatedUser resolve(String registrationId, Map<String, Object> attributes, BooleanSupplier emailVerified) {
         Provider provider = Provider.from(registrationId);
         ProviderUser providerUser = ProviderUser.from(provider, attributes);
 
         requireIdentity(providerUser);
 
         User user = userRepository.findByProviderAndProviderId(provider, providerUser.providerId())
+                .or(() -> relinkByEmail(providerUser, emailVerified))
                 .orElseGet(() -> register(providerUser));
 
         return new AuthenticatedUser(user.getPublicId(), user.getUserRole(), user.getUserStatus());
@@ -46,6 +58,27 @@ public class SocialLoginService {
         if (providerUser.providerId() == null) {
             throw missing(providerUser, "제공자 식별자(providerId)가 없다");
         }
+    }
+
+    /**
+     * 같은 제공자·같은 이메일로 이미 가입한 사람이 다른 회원 번호로 들어온 경우 — 그 계정에 새 번호를 잇는다.
+     *
+     * 카카오·네이버의 회원 번호는 개발자 앱마다 다르다. 2026-11-22 로그인 앱을 하루컷 소유로 새로 만들면서
+     * 옛 앱으로 가입한 사람이 새 번호로 들어오게 됐고, 새로 가입하려다 uk_users_provider_email 에 걸려 로그인이 막혔다.
+     * 제공자가 이메일을 인증했다고 확인해 줄 때만 잇는다 — 인증되지 않은 이메일로는 남의 계정을 가져갈 수 있다.
+     */
+    private Optional<User> relinkByEmail(ProviderUser providerUser, BooleanSupplier emailVerified) {
+        if (providerUser.email() == null) {
+            return Optional.empty();
+        }
+        return userRepository.findByProviderAndEmail(providerUser.provider(), providerUser.email())
+                .filter(user -> emailVerified.getAsBoolean())
+                .map(user -> {
+                    log.info("[social-login] 회원 번호가 바뀐 계정을 잇는다. provider={}, userId={}",
+                            providerUser.provider(), user.getId());
+                    user.relinkProviderId(providerUser.providerId());
+                    return user;
+                });
     }
 
     private User register(ProviderUser providerUser) {

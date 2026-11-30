@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.core.GrantedAuthority;
@@ -25,8 +26,11 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 
@@ -48,12 +52,15 @@ class CustomOidcUserServiceTest {
     @Mock
     private OAuth2UserService<OidcUserRequest, OidcUser> delegate;
 
+    @Mock
+    private KakaoEmailVerifier kakaoEmailVerifier;
+
     private CustomOidcUserService service;
     private OidcUserRequest request;
 
     @BeforeEach
     void setUp() {
-        service = new CustomOidcUserService(socialLoginService);
+        service = new CustomOidcUserService(socialLoginService, kakaoEmailVerifier);
         ReflectionTestUtils.setField(service, "delegate", delegate);
         request = new OidcUserRequest(clientRegistration(), accessToken(), idToken());
     }
@@ -95,7 +102,25 @@ class CustomOidcUserServiceTest {
 
         service.loadUser(request);
 
-        then(socialLoginService).should().resolve("kakao", CLAIMS);
+        then(socialLoginService).should().resolve(eq("kakao"), eq(CLAIMS), any(BooleanSupplier.class));
+    }
+
+    /*
+     * 카카오 ID 토큰에는 email_verified 가 없다. 회원 번호가 바뀐 계정을 이을 때만 카카오 사용자 정보 API 로
+     * 이 로그인의 액세스 토큰과 이메일을 들고 가 확인한다.
+     */
+    @Test
+    @DisplayName("카카오 이메일 인증 확인은 이 로그인의 액세스 토큰과 이메일로 묻는다")
+    void kakaoVerificationUsesAccessToken() {
+        givenDelegateReturnsOidcUser();
+        givenResolved();
+        given(kakaoEmailVerifier.isVerified("access-token", "user@kakao.com")).willReturn(true);
+
+        service.loadUser(request);
+
+        ArgumentCaptor<BooleanSupplier> verified = ArgumentCaptor.forClass(BooleanSupplier.class);
+        then(socialLoginService).should().resolve(eq("kakao"), eq(CLAIMS), verified.capture());
+        assertThat(verified.getValue().getAsBoolean()).isTrue();
     }
 
     /*
@@ -122,13 +147,30 @@ class CustomOidcUserServiceTest {
         assertThat(result.getIdToken().getTokenValue()).isEqualTo("id-token-value");
     }
 
+    @Test
+    @DisplayName("카카오가 아닌 제공자(구글)는 이메일로 잇지 않는다 — 인증 확인을 묻지도 않는다")
+    void nonKakaoNeverRelinks() {
+        OidcUserRequest google = new OidcUserRequest(clientRegistration("google"), accessToken(), idToken());
+        given(delegate.loadUser(google)).willReturn(
+                new DefaultOidcUser(List.of(new SimpleGrantedAuthority("PROVIDER")), idToken()));
+        given(socialLoginService.resolve(eq("google"), eq(CLAIMS), any(BooleanSupplier.class)))
+                .willReturn(new AuthenticatedUser(PUBLIC_ID, UserRole.ROLE_USER, UserStatus.ACTIVE));
+
+        service.loadUser(google);
+
+        ArgumentCaptor<BooleanSupplier> verified = ArgumentCaptor.forClass(BooleanSupplier.class);
+        then(socialLoginService).should().resolve(eq("google"), eq(CLAIMS), verified.capture());
+        assertThat(verified.getValue().getAsBoolean()).isFalse();
+        then(kakaoEmailVerifier).shouldHaveNoInteractions();
+    }
+
     private void givenDelegateReturnsOidcUser() {
         given(delegate.loadUser(request)).willReturn(
                 new DefaultOidcUser(List.of(new SimpleGrantedAuthority("PROVIDER")), idToken()));
     }
 
     private void givenResolved() {
-        given(socialLoginService.resolve("kakao", CLAIMS))
+        given(socialLoginService.resolve(eq("kakao"), eq(CLAIMS), any(BooleanSupplier.class)))
                 .willReturn(new AuthenticatedUser(PUBLIC_ID, UserRole.ROLE_USER, UserStatus.ACTIVE));
     }
 
@@ -141,7 +183,11 @@ class CustomOidcUserServiceTest {
     }
 
     private static ClientRegistration clientRegistration() {
-        return ClientRegistration.withRegistrationId("kakao")
+        return clientRegistration("kakao");
+    }
+
+    private static ClientRegistration clientRegistration(String registrationId) {
+        return ClientRegistration.withRegistrationId(registrationId)
                 .clientId("client-id")
                 .clientSecret("client-secret")
                 .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)

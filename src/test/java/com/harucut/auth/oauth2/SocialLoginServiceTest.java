@@ -205,6 +205,80 @@ class SocialLoginServiceTest {
         }
     }
 
+    @Nested
+    @DisplayName("옛 로그인 앱으로 가입해 회원 번호가 바뀐 사용자")
+    class ChangedProviderId {
+
+        @Test
+        @DisplayName("같은 제공자·이메일 계정에 새 회원 번호를 잇고 그 계정으로 로그인한다")
+        void relinksExistingAccount() {
+            User existing = User.socialUser(Provider.KAKAO, "old-app-sub", "user@kakao.com", "하루컷");
+            givenNoKakaoUser();
+            given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com"))
+                    .willReturn(Optional.of(existing));
+
+            AuthenticatedUser result = service.resolve("kakao", kakaoAttributes(), () -> true);
+
+            assertThat(result.publicId()).isEqualTo(existing.getPublicId());
+            assertThat(existing.getProviderId()).isEqualTo("kakao-sub-1");
+        }
+
+        @Test
+        @DisplayName("새로 가입시키지 않고 가입 이벤트도 내지 않는다")
+        void doesNotRegister() {
+            givenNoKakaoUser();
+            given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com"))
+                    .willReturn(Optional.of(User.socialUser(Provider.KAKAO, "old-app-sub", "user@kakao.com", "하루컷")));
+
+            service.resolve("kakao", kakaoAttributes(), () -> true);
+
+            then(userRepository).should(never()).save(any(User.class));
+            then(eventPublisher).should(never()).publishEvent(any());
+        }
+
+        @Test
+        @DisplayName("제공자가 이메일 인증을 확인해 주지 않으면 잇지 않고 옛 계정도 바꾸지 않는다")
+        void unverifiedEmailIsNotLinked() {
+            User existing = User.socialUser(Provider.KAKAO, "old-app-sub", "user@kakao.com", "하루컷");
+            givenNoKakaoUser();
+            given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com"))
+                    .willReturn(Optional.of(existing));
+            givenSaveReturnsArgument();
+
+            service.resolve("kakao", kakaoAttributes(), () -> false);
+
+            assertThat(existing.getProviderId()).isEqualTo("old-app-sub");
+            then(userRepository).should().save(any(User.class));
+        }
+
+        @Test
+        @DisplayName("인증 여부를 주지 않는 경로(두 인자 resolve — 네이버)는 잇지 않는다")
+        void twoArgResolveDoesNotLink() {
+            User existing = User.socialUser(Provider.KAKAO, "old-app-sub", "user@kakao.com", "하루컷");
+            givenNoKakaoUser();
+            given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com"))
+                    .willReturn(Optional.of(existing));
+            givenSaveReturnsArgument();
+
+            service.resolve("kakao", kakaoAttributes());
+
+            assertThat(existing.getProviderId()).isEqualTo("old-app-sub");
+        }
+
+        @Test
+        @DisplayName("같은 이메일 계정이 없으면 인증 여부를 묻지 않는다")
+        void doesNotAskVerificationWithoutCandidate() {
+            givenNoKakaoUser();
+            givenSaveReturnsArgument();
+
+            service.resolve("kakao", kakaoAttributes(), () -> {
+                throw new AssertionError("묻지 않아야 한다");
+            });
+
+            then(userRepository).should().save(any(User.class));
+        }
+    }
+
     private void givenNoKakaoUser() {
         given(userRepository.findByProviderAndProviderId(Provider.KAKAO, "kakao-sub-1"))
                 .willReturn(Optional.empty());

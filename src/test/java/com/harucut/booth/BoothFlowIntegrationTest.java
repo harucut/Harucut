@@ -187,6 +187,9 @@ class BoothFlowIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON).content("{\"stateVersion\":1}").exchange(), 200);
         assertThat(closed.path("status").asString()).isEqualTo("CLOSED");
         assertThat(closed.path("stateVersion").asInt()).isEqualTo(2);
+        // 닫은 회차의 결과 토큰은 다시 받지 못한다 — 공용 기기의 다음 사람이 앞 손님 사진을 받는 길(2026-11-30 보안 점검)
+        assertCode(mvc.post().uri("/api/booth/capture-runs/{id}/result-access", runId).header(BOOTH, boothToken)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"stateVersion\":2}").exchange(), 404, "GEN-031");
         // 닫은 손님의 세션은 끝났다, 같은 version 으로 다시 닫으면 BOOTH-005
         assertCode(mvc.get().uri("/api/participant/session").header(PARTICIPANT, guest).exchange(), 401, "PART-001");
         assertCode(mvc.post().uri("/api/booth/capture-runs/{id}/close", runId).header(BOOTH, boothToken)

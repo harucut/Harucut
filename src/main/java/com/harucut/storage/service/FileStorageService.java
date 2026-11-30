@@ -34,7 +34,12 @@ import java.util.UUID;
 @Service
 public class FileStorageService {
 
-    private static final Duration EXPIRY = Duration.ofHours(24);
+    /**
+     * 예전 업로드(presigned-upload) 주소의 수명. 이 주소에는 「처음 쓸 때만」 조건이 없어 살아 있는 동안 같은 key 를 몇 번이고
+     * 덮어쓸 수 있다 — 24시간이던 때는 검증·발행이 끝난 프레임 자산을 하루 동안 다른 그림으로 바꿔 칠 수 있었다(2026-11-30
+     * 보안 점검). 웹은 주소를 받자마자 올린다(60초 상한, apps/web/lib/presignedUploadApi.ts).
+     */
+    static final Duration EXPIRY = Duration.ofMinutes(15);
     /** 합성에 쓰이지 않은 원본을 남겨 두는 시간 — 합성은 최대 90초라 하루면 넉넉하다. */
     static final Duration SOURCE_RETENTION = Duration.ofHours(24);
     private static final String IF_NONE_MATCH = "If-None-Match";

@@ -165,16 +165,17 @@ class FileStorageServiceTest {
             assertThat(response.uploadUrl())
                     .contains("X-Amz-SignedHeaders=")
                     .contains("content-length")
-                    .contains("X-Amz-Expires=86400");
+                    .contains("X-Amz-Expires=900");
         }
 
         @Test
-        @DisplayName("응답에 실제 MIME과 PT24H 만료, 버킷·key가 담긴 URL이 들어간다")
+        @DisplayName("응답에 실제 MIME과 15분 만료, 버킷·key가 담긴 URL이 들어간다")
         void responseMetadata() {
             PresignedUploadResponse response = upload(UploadType.PROFILE, "profile.png", ContentType.PNG);
 
             assertThat(response.contentType()).isEqualTo("image/png");
-            assertThat(response.expiresIn()).isEqualTo(Duration.ofHours(24));
+            // 덮어쓰기 창을 줄인다 — 이 주소는 조건부 쓰기가 아니다(2026-11-30 보안 점검)
+            assertThat(response.expiresIn()).isEqualTo(Duration.ofMinutes(15));
             assertThat(response.uploadUrl()).contains(BUCKET).contains(response.key());
         }
 

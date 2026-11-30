@@ -59,3 +59,8 @@ billing:
     google:
       # 테스트용 RTDN 푸시 토큰 — 컨텍스트마다 속성을 바꾸면 캐시된 컨텍스트가 늘어 테스트 JVM 메모리가 모자란다
       push-token: test-push-token
+
+# 통합 테스트는 같은 Redis 를 여러 시험이 나눠 쓰고 같은 사용자로 여러 번 합성한다 — 회원 합성 상한(ComposeRateLimit)을 풀어 둔다
+media:
+  compose:
+    per-user-per-10m: 100000

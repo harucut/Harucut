@@ -36,7 +36,9 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.*;
+import static org.mockito.Mockito.never;
 
 @WebMvcTest(TokenController.class)
 @Import({SecurityConfig.class, CustomAuthenticationEntryPoint.class, CustomAccessDeniedHandler.class,
@@ -206,10 +208,25 @@ class TokenControllerTest extends SecurityBeansMockSupport {
         @DisplayName("access 가 만료됐으면 refresh 쿠키의 사용자")
         void fromRefreshCookie() {
             String refresh = jwtTokenService.createRefreshToken("public-id-42").value();
+            given(refreshTokenService.isCurrent(any(), eq(refresh))).willReturn(true);
 
             assertThat(mockMvc.delete().uri(URI).cookie(cookie(CookieManager.REFRESH_TOKEN, refresh))).hasStatusOk();
 
             then(refreshTokenService).should().revokeAll("public-id-42");
+        }
+
+        // 2026-11-30 보안 점검 — 끊긴 옛 refresh 로 새로 로그인한 기기까지 반복해 끊던 구멍
+        @Test
+        @DisplayName("이미 끊긴 refresh 토큰이면 쿠키만 지우고 다른 기기 세션은 끊지 않는다")
+        void revokedRefreshDoesNotLogOutOthers() {
+            String refresh = jwtTokenService.createRefreshToken("public-id-42").value();
+            given(refreshTokenService.isCurrent(any(), eq(refresh))).willReturn(false);
+
+            MvcTestResult result = mockMvc.delete().uri(URI).cookie(cookie(CookieManager.REFRESH_TOKEN, refresh)).exchange();
+
+            assertThat(result).hasStatusOk();
+            then(refreshTokenService).should(never()).revokeAll(any());
+            assertExpiredCookies(result);
         }
 
         @Test
@@ -226,6 +243,7 @@ class TokenControllerTest extends SecurityBeansMockSupport {
         @DisplayName("Redis 삭제가 실패해도 200 과 만료 쿠키를 준다")
         void survivesRedisFailure() {
             String refresh = jwtTokenService.createRefreshToken("public-id-42").value();
+            given(refreshTokenService.isCurrent(any(), eq(refresh))).willReturn(true);
             willThrow(new RedisConnectionFailureException("down")).given(refreshTokenService).revokeAll("public-id-42");
 
             MvcTestResult result = mockMvc.delete().uri(URI).cookie(cookie(CookieManager.REFRESH_TOKEN, refresh)).exchange();

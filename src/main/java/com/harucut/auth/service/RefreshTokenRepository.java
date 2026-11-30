@@ -56,6 +56,11 @@ public class RefreshTokenRepository {
         redisTemplate.opsForZSet().remove(sessionsKey(publicId), sessionId);
     }
 
+    /** 이 기기 세션에 지금 걸린 토큰이 이것인가 — 회전·로그아웃으로 끊긴 옛 토큰이면 false */
+    public boolean isCurrent(String publicId, String sessionId, String presented) {
+        return presented.equals(redisTemplate.opsForValue().get(sessionKey(publicId, sessionId)));
+    }
+
     public void deleteAll(String publicId) {
         redisTemplate.execute(refreshRevokeAllScript,
                 List.of(sessionsKey(publicId)),

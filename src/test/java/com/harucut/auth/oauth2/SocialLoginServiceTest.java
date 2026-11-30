@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -209,10 +210,46 @@ class SocialLoginServiceTest {
     @DisplayName("옛 로그인 앱으로 가입해 회원 번호가 바뀐 사용자")
     class ChangedProviderId {
 
+        /** 옛 로그인 앱 시절(이전 2026-11-22)에 가입한 카카오 계정. */
+        private User oldAppUser(String email) {
+            User user = User.socialUser(Provider.KAKAO, "old-app-sub", email, "하루컷");
+            ReflectionTestUtils.setField(user, "createdAt", SocialLoginService.RELINK_CUTOFF.minusDays(30));
+            return user;
+        }
+
+        // 2026-11-30 보안 점검 — 새 앱 이후 가입한 계정은 이을 까닭이 없다. 넘겨받은 메일 주소로 남의 계정에 들어가는 길을 막는다.
+        @Test
+        @DisplayName("새 로그인 앱 이후에 가입한 계정은 이메일이 같아도 잇지 않는다")
+        void doesNotRelinkAccountsJoinedAfterCutover() {
+            User recent = User.socialUser(Provider.KAKAO, "other-sub", "user@kakao.com", "하루컷");
+            ReflectionTestUtils.setField(recent, "createdAt", SocialLoginService.RELINK_CUTOFF.plusDays(1));
+            givenNoKakaoUser();
+            given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com")).willReturn(Optional.of(recent));
+            givenSaveReturnsArgument();
+
+            service.resolve("kakao", kakaoAttributes(), () -> true);
+
+            assertThat(recent.getProviderId()).isEqualTo("other-sub");
+        }
+
+        // DB 콜레이션은 악센트를 가리지 않아 모양만 비슷한 주소로도 계정이 찾아진다.
+        @Test
+        @DisplayName("DB 가 같다고 본 주소라도 글자가 다르면 잇지 않는다")
+        void doesNotRelinkLookalikeAddress() {
+            User existing = oldAppUser("user@kakào.com");
+            givenNoKakaoUser();
+            given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com")).willReturn(Optional.of(existing));
+            givenSaveReturnsArgument();
+
+            service.resolve("kakao", kakaoAttributes(), () -> true);
+
+            assertThat(existing.getProviderId()).isEqualTo("old-app-sub");
+        }
+
         @Test
         @DisplayName("같은 제공자·이메일 계정에 새 회원 번호를 잇고 그 계정으로 로그인한다")
         void relinksExistingAccount() {
-            User existing = User.socialUser(Provider.KAKAO, "old-app-sub", "user@kakao.com", "하루컷");
+            User existing = oldAppUser("user@kakao.com");
             givenNoKakaoUser();
             given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com"))
                     .willReturn(Optional.of(existing));
@@ -228,7 +265,7 @@ class SocialLoginServiceTest {
         void doesNotRegister() {
             givenNoKakaoUser();
             given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com"))
-                    .willReturn(Optional.of(User.socialUser(Provider.KAKAO, "old-app-sub", "user@kakao.com", "하루컷")));
+                    .willReturn(Optional.of(oldAppUser("user@kakao.com")));
 
             service.resolve("kakao", kakaoAttributes(), () -> true);
 
@@ -239,7 +276,7 @@ class SocialLoginServiceTest {
         @Test
         @DisplayName("제공자가 이메일 인증을 확인해 주지 않으면 잇지 않고 옛 계정도 바꾸지 않는다")
         void unverifiedEmailIsNotLinked() {
-            User existing = User.socialUser(Provider.KAKAO, "old-app-sub", "user@kakao.com", "하루컷");
+            User existing = oldAppUser("user@kakao.com");
             givenNoKakaoUser();
             given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com"))
                     .willReturn(Optional.of(existing));
@@ -254,7 +291,7 @@ class SocialLoginServiceTest {
         @Test
         @DisplayName("인증 여부를 주지 않는 경로(두 인자 resolve — 네이버)는 잇지 않는다")
         void twoArgResolveDoesNotLink() {
-            User existing = User.socialUser(Provider.KAKAO, "old-app-sub", "user@kakao.com", "하루컷");
+            User existing = oldAppUser("user@kakao.com");
             givenNoKakaoUser();
             given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com"))
                     .willReturn(Optional.of(existing));

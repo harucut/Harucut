@@ -16,7 +16,7 @@ services:
     container_name: harucut-measure-mysql
     restart: unless-stopped
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: ${MYSQL_DATABASE}
@@ -37,7 +37,7 @@ services:
     container_name: harucut-measure-redis
     restart: unless-stopped
     ports:
-      - "6381:6379"
+      - "127.0.0.1:6381:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -49,8 +49,8 @@ services:
     container_name: harucut-measure-mailpit
     restart: unless-stopped
     ports:
-      - "1026:1025"
-      - "8026:8025"
+      - "127.0.0.1:1026:1025"
+      - "127.0.0.1:8026:8025"
 
   app:
     # harucut:before 와 harucut:after 를 이 변수로 바꿔 끼운다.
@@ -76,7 +76,7 @@ services:
       COMPOSE_POOL_MAX_SIZE: ${POOL_SIZE:-2}
       COMPOSE_POOL_QUEUE_CAPACITY: "100"
     ports:
-      - "18080:8080"
+      - "127.0.0.1:18080:8080"
       # 관리 포트는 호스트로 열지 않는다. Prometheus 가 같은 네트워크에서 app:8081 로 닿는다.
     depends_on:
       mysql:

@@ -206,6 +206,24 @@ class TermsServiceTest {
     @DisplayName("agree")
     class Agree {
 
+        // 2026-11-30 보안 점검 — 한 요청이 항목마다 조회·이력 저장을 되풀이하던 증폭
+        @Test
+        @DisplayName("같은 약관 코드가 두 번 있거나 항목이 너무 많으면 GEN-002 이고 아무것도 읽거나 저장하지 않는다")
+        void rejectsDuplicateOrTooManyItems() {
+            List<AgreementItem> duplicated = List.of(new AgreementItem("tos", true), new AgreementItem("tos", true));
+            List<AgreementItem> tooMany = java.util.stream.IntStream.rangeClosed(0, TermsService.MAX_AGREEMENT_ITEMS)
+                    .mapToObj(i -> new AgreementItem("code-" + i, true)).toList();
+
+            for (List<AgreementItem> items : List.of(duplicated, tooMany)) {
+                assertThatThrownBy(() -> termsService.agree(PUBLIC_ID, items))
+                        .isInstanceOf(BusinessException.class)
+                        .extracting("errorCode")
+                        .isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+            }
+            then(termsRepository).shouldHaveNoInteractions();
+            then(termsAgreementHistoryRepository).shouldHaveNoInteractions();
+        }
+
         @Test
         @DisplayName("없는 코드면 TERMS-001이고 아무것도 저장되지 않는다")
         void unknownCode() {

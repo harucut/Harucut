@@ -15,6 +15,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -41,7 +44,25 @@ class NaverOAuth2UnlinkServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new NaverOAuth2UnlinkService(decryptor, userRepository, userExitService);
+        service = new NaverOAuth2UnlinkService(decryptor, userRepository, userExitService, clockAt(1755450000L + 60));
+    }
+
+    private static Clock clockAt(long epochSecond) {
+        return Clock.fixed(Instant.ofEpochSecond(epochSecond), ZoneOffset.UTC);
+    }
+
+    // 2026-11-30 보안 점검 — 늦게 온 중복·재전송 통보가 다시 연결한 계정을 또 탈퇴로 돌리던 일
+    @Test
+    @DisplayName("한 시간보다 오래된 통보는 받기만 하고 탈퇴로 돌리지 않는다")
+    void ignoresStaleNotification() {
+        given(decryptor.verifyAndDecrypt(REQUEST)).willReturn("naver-123");
+        NaverOAuth2UnlinkService later = new NaverOAuth2UnlinkService(
+                decryptor, userRepository, userExitService, clockAt(1755450000L + 2 * 3600));
+
+        later.unlink(REQUEST);
+
+        then(userRepository).shouldHaveNoInteractions();
+        then(userExitService).shouldHaveNoInteractions();
     }
 
     @Test

@@ -57,8 +57,19 @@ public class TermsService {
                 .toList();
     }
 
+    /** 한 번에 받는 항목 수 상한 — 약관은 몇 개뿐이다. */
+    static final int MAX_AGREEMENT_ITEMS = 20;
+
     @Transactional
     public void agree(String publicId, List<AgreementItem> items) {
+        /*
+         * 같은 약관을 여러 번 넣거나 목록을 길게 보내면 한 요청이 항목마다 조회·이력 저장을 되풀이해 긴 트랜잭션과 이력 행을
+         * 만들었다(2026-11-30 보안 점검). 항목 수를 묶고 같은 코드는 한 번만 받는다.
+         */
+        if (items.size() > MAX_AGREEMENT_ITEMS
+                || items.stream().map(AgreementItem::code).distinct().count() != items.size()) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE);
+        }
         Long userId = getUserId(publicId);
 
         for(AgreementItem item : items) {

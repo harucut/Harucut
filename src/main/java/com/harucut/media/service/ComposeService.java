@@ -67,6 +67,7 @@ public class ComposeService {
     private final EntitlementService entitlementService;
     private final ComposeOutputPolicy outputPolicy;
     private final ComposeRetryPolicy retryPolicy;
+    private final ComposeRateLimit composeRateLimit;
 
     // 최종 실패한 작업의 결과·썸네일 자리를 다시 지우기까지 — 늦게 도착한 실행(AWS 비동기 큐 최대 6시간 + 실행 시간)이
     // 그 자리에 쓸 수 있는 동안. 실패 확정 때 한 번, 이 시간 뒤 한 번 더 지운다(R5 D09 지연 재삭제)
@@ -93,6 +94,11 @@ public class ComposeService {
                 ComposeJob.personalScope(user.getId()), request.idempotencyKey());
         if (existing.isPresent()) {
             return replay(existing.get(), request, sourceKeys);
+        }
+
+        // 새 접수만 센다 — 위 멱등 재생은 지나갔다(ComposeRateLimit)
+        if (!composeRateLimit.tryAcquire(publicId)) {
+            throw new BusinessException(GlobalErrorCode.TOO_MANY_REQUESTS);
         }
 
         validateSourceOwnership(publicId, sourceKeys);

@@ -35,14 +35,21 @@ public class PasswordResetService {
     private final RefreshTokenService refreshTokenService;
     private final MailService mailService;
 
+    /*
+     * 코드는 **계정에 저장된 주소**로만 보내고, 그 주소를 열쇠로 둔다(2026-11-30 보안 점검).
+     *
+     * users.email 은 악센트·대소문자를 가리지 않는 utf8mb4_unicode_ci 라 `victim@gmàil.com` 으로 찾아도
+     * `victim@gmail.com` 계정이 나온다. 예전에는 찾기만 그 비교로 하고 코드는 **입력한 주소**로 보냈다 — 비슷한 모양의
+     * 다른 메일함(공격자가 가진 IDN 도메인 등)이 남의 계정 재설정 코드를 받을 수 있었다. 이제 입력은 계정을 찾는 데만 쓴다.
+     */
     public void sendResetCode(String email) {
         if (!emailRateLimit.tryAcquireCooldown(email)) {
             throw new BusinessException(AuthErrorCode.TOO_MANY_REQUESTS);
         }
 
-        if (!userRepository.existsByProviderAndEmail(Provider.HARUCUT, email)) {
-            throw new BusinessException(AuthErrorCode.USER_NOT_FOUND);
-        }
+        User user = userRepository.findByProviderAndEmail(Provider.HARUCUT, email)
+                .orElseThrow(() -> new BusinessException(AuthErrorCode.USER_NOT_FOUND));
+        String registered = user.getEmail();
 
         // 코드를 바꾸기 전에 본다 — 상한에 걸려 메일을 못 보내면서 이미 보낸 유효 코드를 덮어쓰지 않게
         if (emailRateLimit.dailySendLimitExceeded()) {
@@ -51,12 +58,12 @@ public class PasswordResetService {
         }
 
         String code = generator.generate();
-        repository.saveCode(email, code);
+        repository.saveCode(registered, code);
 
         String html = MailTemplate.render(TEMPLATE, Map.of("code", code));
 
         try {
-            mailService.sendHtml(email, SUBJECT, html);
+            mailService.sendHtml(registered, SUBJECT, html);
         } catch (MailException e) {
             emailRateLimit.releaseCooldown(email);
             throw new BusinessException(AuthErrorCode.EMAIL_SEND_FAILED);
@@ -64,31 +71,37 @@ public class PasswordResetService {
     }
 
     public String verifyResetCode(String email, String code) {
-        String stored = repository.findCode(email)
+        // 보낼 때와 같이 계정의 주소를 열쇠로 쓴다. 모양만 비슷한 주소로 물어도 같은 코드 하나를 같은 시도 상한으로 본다.
+        User user = userRepository.findByProviderAndEmail(Provider.HARUCUT, email)
+                .orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_VERIFICATION_CODE));
+        String registered = user.getEmail();
+        String stored = repository.findCode(registered)
                 .orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_VERIFICATION_CODE));
 
         if (!stored.equalsIgnoreCase(code)) {
-            if (emailRateLimit.codeAttemptsExceeded(email)) {
-                repository.removeCode(email);
+            if (emailRateLimit.codeAttemptsExceeded(registered)) {
+                repository.removeCode(registered);
                 throw new BusinessException(AuthErrorCode.TOO_MANY_REQUESTS);
             }
             throw new BusinessException(AuthErrorCode.INVALID_VERIFICATION_CODE);
         }
 
-        repository.removeCode(email);
+        repository.removeCode(registered);
 
+        // 증표는 주소가 아니라 바뀌지 않는 계정 id 에 묶는다 — 쓸 때 주소 비교를 다시 거치지 않는다.
         String resetToken = UUID.randomUUID().toString();
-        repository.saveToken(resetToken, email);
+        repository.saveToken(resetToken, user.getPublicId());
 
         return resetToken;
     }
 
     @Transactional
     public void resetPassword(String resetToken, String newPassword) {
-        String email = repository.consumeToken(resetToken)
+        String publicId = repository.consumeToken(resetToken)
                 .orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_TOKEN));
 
-        User user = userRepository.findByProviderAndEmail(Provider.HARUCUT, email)
+        User user = userRepository.findByPublicId(publicId)
+                .filter(found -> found.getProvider() == Provider.HARUCUT)
                 .orElseThrow(() -> new BusinessException(AuthErrorCode.USER_NOT_FOUND));
 
         refreshTokenService.revokeAll(user.getPublicId());

@@ -18,7 +18,7 @@ public record ProviderUser(
 
     public static ProviderUser from(Provider provider, Map<String, Object> attributes) {
         return switch (provider) {
-            case GOOGLE -> new ProviderUser(provider,
+            case GOOGLE, APPLE -> new ProviderUser(provider,
                     string(attributes, "sub"),
                     string(attributes, "email"),
                     string(attributes, "name"));
@@ -36,7 +36,6 @@ public record ProviderUser(
                         string(response, "nickname"));
             }
 
-            case APPLE -> throw new IllegalArgumentException("APPLE 로그인은 아직 지원하지 않는다");
             case HARUCUT -> throw new IllegalArgumentException("HARUCUT은 소셜 제공자가 아니다");
         };
     }

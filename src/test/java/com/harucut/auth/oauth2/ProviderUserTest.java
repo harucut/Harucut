@@ -48,6 +48,18 @@ class ProviderUserTest {
             assertThat(user).isEqualTo(
                     new ProviderUser(Provider.NAVER, "naver-id-1", "user@naver.com", "하루컷"));
         }
+
+        @Test
+        @DisplayName("Apple의 sub와 email을 매핑하고, 이름이 전달되지 않으면 이메일 앞부분을 쓴다")
+        void apple() {
+            ProviderUser user = ProviderUser.from(Provider.APPLE,
+                    Map.of("sub", "apple-sub-1", "email", "relay123@privaterelay.appleid.com"));
+
+            assertThat(user.provider()).isEqualTo(Provider.APPLE);
+            assertThat(user.providerId()).isEqualTo("apple-sub-1");
+            assertThat(user.email()).isEqualTo("relay123@privaterelay.appleid.com");
+            assertThat(user.username()).isEqualTo("relay123");
+        }
     }
 
     @Nested
@@ -140,13 +152,6 @@ class ProviderUserTest {
     class UnsupportedProvider {
 
         @Test
-        @DisplayName("APPLE은 아직 지원하지 않아 예외를 던진다")
-        void apple() {
-            assertThatThrownBy(() -> ProviderUser.from(Provider.APPLE, Map.of()))
-                    .isInstanceOf(IllegalArgumentException.class);
-        }
-
-        @Test
         @DisplayName("HARUCUT은 소셜 제공자가 아니라 예외를 던진다")
         void harucut() {
             assertThatThrownBy(() -> ProviderUser.from(Provider.HARUCUT, Map.of()))
@@ -177,4 +182,5 @@ class ProviderUserTest {
         response.put("nickname", nickname);
         return Map.of("response", response);
     }
+
 }

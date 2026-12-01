@@ -10,6 +10,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserRequest;
@@ -22,6 +23,7 @@ import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.test.util.ReflectionTestUtils;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.util.List;
@@ -60,7 +62,8 @@ class CustomOidcUserServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new CustomOidcUserService(socialLoginService, kakaoEmailVerifier);
+        service = new CustomOidcUserService(socialLoginService, kakaoEmailVerifier,
+                new MockHttpServletRequest(), JsonMapper.builder().build());
         ReflectionTestUtils.setField(service, "delegate", delegate);
         request = new OidcUserRequest(clientRegistration(), accessToken(), idToken());
     }

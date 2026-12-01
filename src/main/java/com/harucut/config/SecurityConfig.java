@@ -125,6 +125,11 @@ public class SecurityConfig {
         config.setExposedHeaders(List.of("Authorization"));
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        // Apple이 브라우저를 통해 최초 인가 요청의 state와 코드를 POST한다.
+        CorsConfiguration appleCallback = new CorsConfiguration();
+        appleCallback.setAllowedOrigins(List.of("https://appleid.apple.com"));
+        appleCallback.setAllowedMethods(List.of("POST"));
+        source.registerCorsConfiguration("/login/oauth2/code/apple", appleCallback);
         source.registerCorsConfiguration("/**", config);
         return source;
     }

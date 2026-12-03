@@ -40,7 +40,7 @@ public class ComposeController {
                     1. 업로드 API 에 `type: FOURCUT_SOURCE` 로 원본 4장을 올린다 (촬영 순서 기억)
                     2. 이 API 를 호출한다 → **202** `{ jobId, status: "PENDING" }`
                     3. `GET /api/auth/user/media/compose/{jobId}` 를 1~2초 간격으로 폴링한다
-                    4. `DONE` 이면 `mediaId` 로 보관함·다운로드 API 를 쓴다
+                    4. `DONE` 이면 `viewUrl` 로 사진을 표시하고, 저장할 때 `mediaId` 로 다운로드 URL을 받는다
 
                     ⚠️ **응답 본문의 `status` 는 200 인데 HTTP 상태는 202 다.** 봉투의 `status` 는
                     성공이면 항상 200 을 담기 때문이다. "접수됐다"를 판단하려면 **HTTP 상태**를 볼 것.
@@ -89,7 +89,8 @@ public class ComposeController {
                     1~2초 간격으로 호출한다.
 
                     `PENDING` 이면 `mediaId`·`failureReason` **키가 아예 없다.**
-                    `DONE` 이면 `mediaId`, `FAILED` 면 `failureReason` 이 붙는다 —
+                    `DONE` 이면 `mediaId` 와 함께 접근 가능한 사진의 `viewUrl`·`displayName` 이 온다.
+                    `FAILED` 면 `failureReason` 이 붙는다 —
                     null 체크가 아니라 필드 존재 체크로 다룰 것.
 
                     진행률은 없다. 중간 상태(`RUNNING`)도 없다.

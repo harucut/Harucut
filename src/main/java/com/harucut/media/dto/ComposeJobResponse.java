@@ -39,10 +39,21 @@ public record ComposeJobResponse(
                 `DISPATCH_EXHAUSTED` 재접수 횟수·총 기한 초과(일시 장애가 풀리지 않음, 원본이 지워져 다시 촬영) · `UNKNOWN` 종류를 알리지 않는 실행기의 실패.
                 이 값이 생기기 전에 실패한 작업은 키가 없다.""",
                 example = "SOURCE_UNREADABLE")
-        ComposeFailureCode failureCode
+        ComposeFailureCode failureCode,
+
+        @Schema(description = "개인 합성이 DONE이고 결과 사진을 열 수 있을 때 발급하는 원본 표시용 임시 URL")
+        String viewUrl,
+
+        @Schema(description = "표시 URL과 함께 내려주는 보관함의 현재 파일명")
+        String displayName
 ) {
     public static ComposeJobResponse from(ComposeJob job) {
+        return from(job, null, null);
+    }
+
+    public static ComposeJobResponse from(ComposeJob job, String viewUrl, String displayName) {
         return new ComposeJobResponse(
-                job.getId(), job.getStatus(), job.getMediaId(), job.getFailureReason(), job.getFailureCode());
+                job.getId(), job.getStatus(), job.getMediaId(), job.getFailureReason(), job.getFailureCode(),
+                viewUrl, displayName);
     }
 }

@@ -23,12 +23,14 @@ import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.entity.UserMedia;
 import com.harucut.media.enums.ComposeStatus;
 import com.harucut.media.exception.MediaErrorCode;
+import com.harucut.media.policy.MediaSubscriptionPolicy;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.media.repository.UserMediaRepository;
 import com.harucut.media.util.DisplayNames;
 import com.harucut.push.service.PushMessage;
 import com.harucut.push.service.PushRequestedEvent;
 import com.harucut.storage.enums.UploadType;
+import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.user.entity.User;
@@ -68,6 +70,8 @@ public class ComposeService {
     private final ComposeOutputPolicy outputPolicy;
     private final ComposeRetryPolicy retryPolicy;
     private final ComposeRateLimit composeRateLimit;
+    private final MediaSubscriptionPolicy mediaSubscriptionPolicy;
+    private final FileStorageService fileStorageService;
 
     // 최종 실패한 작업의 결과·썸네일 자리를 다시 지우기까지 — 늦게 도착한 실행(AWS 비동기 큐 최대 6시간 + 실행 시간)이
     // 그 자리에 쓸 수 있는 동안. 실패 확정 때 한 번, 이 시간 뒤 한 번 더 지운다(R5 D09 지연 재삭제)
@@ -154,7 +158,7 @@ public class ComposeService {
             throw new BusinessException(MediaErrorCode.IDEMPOTENCY_KEY_REUSED);
         }
         composeMetrics.requestReplayed();
-        return ComposeJobResponse.from(job);
+        return personalJobResponse(job);
     }
 
     // 배경색은 요청에 있을 때만 비교한다. 저장된 spec 의 배경은 "덮어쓴 색"과 "프레임 원래 색"을
@@ -193,7 +197,19 @@ public class ComposeService {
         User user = getUser(publicId);
         ComposeJob job = composeJobRepository.findByIdAndUser(jobId, user)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-        return ComposeJobResponse.from(job);
+        return personalJobResponse(job);
+    }
+
+    private ComposeJobResponse personalJobResponse(ComposeJob job) {
+        if (job.getStatus() != ComposeStatus.DONE || job.getMediaId() == null) {
+            return ComposeJobResponse.from(job);
+        }
+        User owner = job.getUser();
+        return userMediaRepository.findByIdAndUser(job.getMediaId(), owner)
+                .filter(media -> mediaSubscriptionPolicy.isHistoryAccessible(owner.getId(), media.getCreatedAt()))
+                .map(media -> ComposeJobResponse.from(job,
+                        fileStorageService.generatePresignedGetUrl(media.getS3Key()), media.getDisplayName()))
+                .orElseGet(() -> ComposeJobResponse.from(job));
     }
 
     // ── 워커가 실행 결과를 기록할 때 부르는 전이 — 각자 자기 트랜잭션에서 돈다 ──

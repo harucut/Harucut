@@ -15,17 +15,22 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import software.amazon.awssdk.services.sqs.SqsClient;
 import software.amazon.awssdk.services.sqs.model.DeleteMessageRequest;
 import software.amazon.awssdk.services.sqs.model.Message;
+import software.amazon.awssdk.services.sqs.model.MessageSystemAttributeName;
 import software.amazon.awssdk.services.sqs.model.ReceiveMessageRequest;
 import software.amazon.awssdk.services.sqs.model.ReceiveMessageResponse;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -77,9 +82,66 @@ class ComposeResultConsumerTest {
     @DisplayName("큐 URL 이 비어 있으면 기동에서 죽는다 — 통지를 조용히 흘리는 것보다 낫다")
     void failsFastWithoutQueueUrl() {
         assertThatThrownBy(() -> new ComposeResultConsumer(
-                mock(SqsClient.class), objectMapper, composeService, metrics(), mock(ComposeOutputVerifier.class), properties("")))
+                mock(SqsClient.class), objectMapper, composeService, metrics(), mock(ComposeOutputVerifier.class), properties(""), 1))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("compose-result-queue-url");
+    }
+
+    @Test
+    void rejectsZeroWorkers() {
+        assertThatThrownBy(() -> new ComposeResultConsumer(mock(SqsClient.class), objectMapper,
+                composeService, metrics(), outputVerifier, properties(QUEUE_URL), 0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("compose.result-consumer.workers");
+    }
+
+    @Test
+    @DisplayName("두 소비자가 동시에 처리하던 통지는 종료 요청 후에도 각각 완료한 뒤 삭제한다")
+    void handlesTwoNotificationsConcurrently() throws Exception {
+        String first = notification("Success", "\"responsePayload\":{\"ok\":true}");
+        String second = first.replace("\"jobId\": 231", "\"jobId\": 232");
+        var pending = new ConcurrentLinkedQueue<>(List.of(
+                Message.builder().body(first).receiptHandle("receipt-231").build(),
+                Message.builder().body(second).receiptHandle("receipt-232").build()));
+        var handling = new CountDownLatch(2);
+        var allowCompletion = new CountDownLatch(1);
+        var deleted = new CountDownLatch(2);
+        sqsClient = mock(SqsClient.class);
+        given(sqsClient.receiveMessage(any(ReceiveMessageRequest.class))).willAnswer(call -> {
+            Message message = pending.poll();
+            if (message == null) {
+                Thread.sleep(20);
+                return ReceiveMessageResponse.builder().build();
+            }
+            return ReceiveMessageResponse.builder().messages(message).build();
+        });
+        given(composeService.completeJob(anyLong(), anyString(), anyString())).willAnswer(call -> {
+            handling.countDown();
+            return allowCompletion.await(10, TimeUnit.SECONDS);
+        });
+        given(sqsClient.deleteMessage(any(DeleteMessageRequest.class))).willAnswer(call -> {
+            deleted.countDown();
+            return null;
+        });
+
+        start(2);
+        CompletableFuture<Void> stopping;
+        try {
+            assertThat(handling.await(5, TimeUnit.SECONDS)).isTrue();
+            stopping = CompletableFuture.runAsync(consumer::stop);
+            await().atMost(Duration.ofSeconds(5)).until(() -> !consumer.isRunning());
+            then(sqsClient).should(never()).deleteMessage(any(DeleteMessageRequest.class));
+        } finally {
+            allowCompletion.countDown();
+        }
+        stopping.get(5, TimeUnit.SECONDS);
+        assertThat(deleted.await(5, TimeUnit.SECONDS)).isTrue();
+        then(composeService).should().completeJob(231L, RESULT_KEY, THUMB_KEY);
+        then(composeService).should().completeJob(232L, RESULT_KEY, THUMB_KEY);
+        ArgumentCaptor<DeleteMessageRequest> requests = ArgumentCaptor.forClass(DeleteMessageRequest.class);
+        then(sqsClient).should(org.mockito.Mockito.times(2)).deleteMessage(requests.capture());
+        assertThat(requests.getAllValues()).extracting(DeleteMessageRequest::receiptHandle)
+                .containsExactlyInAnyOrder("receipt-231", "receipt-232");
     }
 
     // ── 통지 처리 ──────────────────────────────
@@ -303,6 +365,7 @@ class ComposeResultConsumerTest {
             assertThat(request.waitTimeSeconds()).isEqualTo(20);
             assertThat(request.visibilityTimeout()).isEqualTo(30);
             assertThat(request.maxNumberOfMessages()).isEqualTo(10);
+            assertThat(request.messageSystemAttributeNames()).contains(MessageSystemAttributeName.SENT_TIMESTAMP);
         }
     }
 
@@ -334,8 +397,12 @@ class ComposeResultConsumerTest {
     }
 
     private void start() {
+        start(1);
+    }
+
+    private void start(int workers) {
         consumer = new ComposeResultConsumer(sqsClient, objectMapper, composeService,
-                metrics(), outputVerifier, properties(QUEUE_URL));
+                metrics(), outputVerifier, properties(QUEUE_URL), workers);
         consumer.start();
     }
 

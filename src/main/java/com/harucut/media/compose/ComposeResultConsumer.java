@@ -3,12 +3,14 @@ package com.harucut.media.compose;
 import com.harucut.media.service.ComposeService;
 import com.harucut.storage.config.AwsProperties;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.services.sqs.SqsClient;
 import software.amazon.awssdk.services.sqs.model.DeleteMessageRequest;
 import software.amazon.awssdk.services.sqs.model.Message;
+import software.amazon.awssdk.services.sqs.model.MessageSystemAttributeName;
 import software.amazon.awssdk.services.sqs.model.ReceiveMessageRequest;
 import tools.jackson.databind.ObjectMapper;
 
@@ -31,9 +33,7 @@ import java.util.concurrent.TimeUnit;
 @ConditionalOnProperty(name = "compose.result-consumer.enabled", havingValue = "true", matchIfMissing = true)
 public class ComposeResultConsumer implements SmartLifecycle {
 
-    // 롱폴링 상한값(20)이다. 더 짧게 잡을 이유가 없다 — 메시지가 도착하면 즉시 반환하므로
-    // 이 값은 통지 지연에 영향이 없고, 큐가 비어 있을 때의 유휴 호출 수만 정한다.
-    // 20초면 인스턴스당 월 13만 회라 무료 티어(100만) 안에서 7대까지 늘릴 수 있다.
+    // 큐가 비면 각 소비자가 최대 20초 동안 응답을 기다린다. 메시지가 도착하면 즉시 반환한다.
     // 거짓 빈 응답(메시지가 있는데 빈 응답이 오는 것)도 값이 낮을수록 잦아진다.
     // 대가는 종료 대기가 최악 20초로 느는 것뿐이고 stop_grace_period(60초) 안이다.
     //
@@ -47,10 +47,8 @@ public class ComposeResultConsumer implements SmartLifecycle {
     // 큐 기본값과 같은 30초다. 그래도 명시한다 — 안 주면 큐 속성을 따르게 되고,
     // 그 값은 콘솔에서 누가 바꿔도 코드 리뷰에 안 잡힌다 (WAIT_SECONDS와 같은 이유).
     //
-    // 처리 시간의 상한이기도 하다. handle()이 30초를 넘기면 같은 통지가 다시 배달되고
-    // 두 스레드가 같은 Job을 건드린다 — completeJob의 status != PENDING 조기 반환이
-    // 그걸 흡수하지만, 그건 방어선이지 설계가 아니다. 통지 처리는 DB 트랜잭션 하나라
-    // 30초는 매우 넉넉하다. 처리에 외부 호출이 붙는 날 이 값을 다시 봐야 한다
+    // 가시성 시간은 수신한 묶음 전체에서 동시에 시작된다. 마지막 메시지까지 처리·삭제하기 전에
+    // 만료되면 다른 소비자에게 재전달될 수 있다. DB는 PENDING인 행만 조건부로 완료 처리한다.
     private static final int VISIBILITY_TIMEOUT_SECONDS = 30;
     private static final long ERROR_BACKOFF_MILLIS = 5_000;
 
@@ -61,12 +59,13 @@ public class ComposeResultConsumer implements SmartLifecycle {
     private final ComposeOutputVerifier outputVerifier;
     private final String queueUrl;
 
-    private volatile boolean running;
-    private ExecutorService worker;
+    private final int workerCount;
+    private volatile ExecutorService workers;
 
     public ComposeResultConsumer(SqsClient sqsClient, ObjectMapper objectMapper,
                                  ComposeService composeService, ComposeMetrics metrics,
-                                 ComposeOutputVerifier outputVerifier, AwsProperties awsProperties) {
+                                 ComposeOutputVerifier outputVerifier, AwsProperties awsProperties,
+                                 @Value("${compose.result-consumer.workers}") int workerCount) {
         this.sqsClient = sqsClient;
         this.outputVerifier = outputVerifier;
         this.objectMapper = objectMapper;
@@ -79,51 +78,68 @@ public class ComposeResultConsumer implements SmartLifecycle {
                     "합성 결과 소비자를 켰는데 cloud.aws.sqs.compose-result-queue-url이 비어 있다");
         }
         this.queueUrl = awsProperties.sqs().composeResultQueueUrl();
+        if (workerCount < 1) {
+            throw new IllegalArgumentException("compose.result-consumer.workers must be at least 1");
+        }
+        this.workerCount = workerCount;
     }
 
     // ── 수명주기 ──────────────────────────────
 
     @Override
-    public void start() {
-        running = true;
-        worker = Executors.newSingleThreadExecutor(
-                runnable -> new Thread(runnable, "compose-result"));
-        worker.submit(this::loop);
-        log.info("[합성 통지] 소비자 시작: queue={}", queueUrl);
+    public synchronized void start() {
+        if (isRunning()) {
+            return;
+        }
+        if (workers != null && !workers.isTerminated()) {
+            throw new IllegalStateException("이전 합성 결과 소비자가 아직 종료 중입니다");
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(workerCount,
+                Thread.ofPlatform().name("compose-result-", 1).factory());
+        workers = pool;
+        for (int i = 0; i < workerCount; i++) {
+            pool.execute(() -> loop(pool));
+        }
+        log.info("[합성 통지] 소비자 시작: queue={} workers={}", queueUrl, workerCount);
     }
 
     @Override
-    public void stop() {
-        running = false;
-        if (worker == null) {
+    public synchronized void stop() {
+        if (workers == null) {
             return;
         }
-        // shutdownNow로 인터럽트를 건다. SDK의 블로킹 호출이 즉시 안 깨질 수 있지만
-        // 롱폴링이 20초라 최악도 그 안이다
-        worker.shutdownNow();
+        // 처리 중인 메시지는 DB 반영·삭제까지 끝내고, 새 메시지는 시작하지 않는다.
+        workers.shutdown();
         try {
-            if (!worker.awaitTermination(WAIT_SECONDS + 5, TimeUnit.SECONDS)) {
-                log.warn("[합성 통지] 소비자가 제때 멈추지 않았다");
+            if (!workers.awaitTermination(WAIT_SECONDS + 5, TimeUnit.SECONDS)) {
+                workers.shutdownNow();
+                if (!workers.awaitTermination(5, TimeUnit.SECONDS)) {
+                    log.warn("[합성 통지] 소비자가 제때 멈추지 않았다");
+                }
             }
         } catch (InterruptedException e) {
+            workers.shutdownNow();
             Thread.currentThread().interrupt();
         }
-        worker = null;
         log.info("[합성 통지] 소비자 정지");
     }
 
     @Override
     public boolean isRunning() {
-        return running;
+        ExecutorService pool = workers;
+        return pool != null && !pool.isShutdown();
     }
 
     // ── 수신 ──────────────────────────────
 
-    private void loop() {
-        while (running) {
+    private void loop(ExecutorService pool) {
+        while (!pool.isShutdown()) {
             try {
-                pollOnce();
+                pollOnce(pool);
             } catch (Exception e) {
+                if (pool.isShutdown()) {
+                    return;
+                }
                 // 여기서 안 잡으면 스레드가 죽고 소비가 영영 멈춘다.
                 // 자격증명 만료·네트워크 단절처럼 계속 실패하는 경우 뜨거운 루프가 되므로 쉬어 간다
                 log.error("[합성 통지] 수신 실패 — {}ms 뒤 재시도", ERROR_BACKOFF_MILLIS, e);
@@ -134,30 +150,43 @@ public class ComposeResultConsumer implements SmartLifecycle {
         }
     }
 
-    private void pollOnce() {
+    private void pollOnce(ExecutorService pool) {
         List<Message> messages = sqsClient.receiveMessage(ReceiveMessageRequest.builder()
                 .queueUrl(queueUrl)
                 .maxNumberOfMessages(MAX_MESSAGES)
                 .waitTimeSeconds(WAIT_SECONDS)
                 .visibilityTimeout(VISIBILITY_TIMEOUT_SECONDS)
+                .messageSystemAttributeNames(MessageSystemAttributeName.SENT_TIMESTAMP)
                 .build()).messages();
 
+        long receivedAtMs = System.currentTimeMillis();
         for (Message message : messages) {
-            if (!running) {
+            if (pool.isShutdown()) {
                 // 종료 중 — 안 지운 메시지는 가시성 타임아웃 뒤 다음 인스턴스에 다시 온다
                 return;
             }
-            handleQuietly(message);
+            handleQuietly(message, receivedAtMs);
         }
     }
 
-    private void handleQuietly(Message message) {
+    private void handleQuietly(Message message, long receivedAtMs) {
         try {
-            handle(objectMapper.readValue(message.body(), ComposeResultNotification.class));
+            long startedAtMs = System.currentTimeMillis();
+            long start = System.nanoTime();
+            ComposeResultNotification notification = objectMapper.readValue(message.body(), ComposeResultNotification.class);
+            handle(notification);
+            long handled = System.nanoTime();
             sqsClient.deleteMessage(DeleteMessageRequest.builder()
                     .queueUrl(queueUrl)
                     .receiptHandle(message.receiptHandle())
                     .build());
+            if (log.isDebugEnabled()) {
+                log.debug("[합성 통지] 처리 시간 jobId={} requestId={} sqsSentAtMs={} receivedAtMs={} batchWaitMs={} handleMs={} deleteMs={}",
+                        notification.jobId(), notification.requestContext() == null ? null : notification.requestContext().requestId(),
+                        message.attributes().get(MessageSystemAttributeName.SENT_TIMESTAMP), receivedAtMs,
+                        startedAtMs - receivedAtMs, TimeUnit.NANOSECONDS.toMillis(handled - start),
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - handled));
+            }
         } catch (Exception e) {
             // 일부러 지우지 않는다 — 가시성 타임아웃 뒤 재전달되고, 5회 실패하면 DLQ로 간다.
             // 지워버리면 통지가 사라지고 Job은 PENDING으로 남아 재실행 스케줄러에 떠넘겨진다

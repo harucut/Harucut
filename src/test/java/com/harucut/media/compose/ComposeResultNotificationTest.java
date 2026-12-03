@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
 // wire 검증이다. 아래 JSON은 실제 Destination 통지에서 그대로 가져온 모양이고,
-// 우리가 안 쓰는 필드(version·timestamp·requestId·functionArn·responseContext·stackTrace)를
+// 우리가 안 쓰는 필드(version·timestamp·functionArn·responseContext·stackTrace)를
 // 일부러 전부 남겨뒀다 — 그것들이 있어도 파싱이 되어야 이 설계가 성립한다.
 //
 // @JsonTest 로 스프링이 만든 ObjectMapper 를 그대로 쓴다. 소비자가 주입받는 것과 같은 매퍼여야
@@ -38,6 +38,7 @@ class ComposeResultNotificationTest {
                 ComposeResultNotification.class);
 
         assertThat(notification.condition()).isEqualTo("Success");
+        assertThat(notification.requestContext().requestId()).isEqualTo("b57694bf-8ef0-42e4-aac7-c6997d00c6c2");
         assertThat(notification.jobId()).isEqualTo(JOB_ID);
         assertThat(notification.requestPayload().resultKey()).isEqualTo(RESULT_KEY);
         assertThat(notification.requestPayload().thumbnailKey()).isEqualTo(THUMB_KEY);

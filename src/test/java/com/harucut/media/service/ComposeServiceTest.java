@@ -20,10 +20,12 @@ import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.entity.UserMedia;
 import com.harucut.media.enums.ComposeStatus;
 import com.harucut.media.exception.MediaErrorCode;
+import com.harucut.media.policy.MediaSubscriptionPolicy;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.media.repository.UserMediaRepository;
 import com.harucut.push.service.PushMessage;
 import com.harucut.push.service.PushRequestedEvent;
+import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
@@ -98,6 +100,9 @@ class ComposeServiceTest {
     @Mock
     private ComposeRateLimit composeRateLimit;
 
+    @Mock private MediaSubscriptionPolicy mediaSubscriptionPolicy;
+    @Mock private FileStorageService fileStorageService;
+
     private ComposeService composeService;
     private User user;
 
@@ -110,7 +115,7 @@ class ComposeServiceTest {
                 eventPublisher, new ComposeMetrics(new SimpleMeterRegistry()), fixed, JsonMapper.builder().build(),
                 entitlementService, new ComposeOutputPolicy(1),
                 new com.harucut.media.compose.ComposeRetryPolicy(4, java.time.Duration.ofMinutes(90), java.time.Duration.ofMinutes(10), java.time.Duration.ofMinutes(30)),
-                composeRateLimit);
+                composeRateLimit, mediaSubscriptionPolicy, fileStorageService);
         org.mockito.Mockito.lenient().when(composeRateLimit.tryAcquire(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
         user = User.localUser("owner@harucut.com", "encoded", "소유자");
         ReflectionTestUtils.setField(user, "id", 1L);
@@ -210,6 +215,7 @@ class ComposeServiceTest {
         void idempotentReplay() {
             givenUser();
             ComposeJob existing = doneJob(RESULT_KEY, 42L);
+            givenVisibleResult();
             given(composeJobRepository.findByIdempotencyScopeAndIdempotencyKey("U:1", IDEM_KEY))
                     .willReturn(Optional.of(existing));
 
@@ -218,6 +224,7 @@ class ComposeServiceTest {
 
             assertThat(response.status()).isEqualTo(ComposeStatus.DONE);
             assertThat(response.mediaId()).isEqualTo(42L);
+            assertThat(response.viewUrl()).isEqualTo("https://storage/photo.jpg");
             then(composeJobRepository).should(org.mockito.Mockito.never()).save(any());
             then(eventPublisher).shouldHaveNoInteractions();
             then(frameService).shouldHaveNoInteractions();
@@ -485,6 +492,32 @@ class ComposeServiceTest {
     class GetJob {
 
         @Test
+        void doneIncludesCurrentOwnedMedia() {
+            givenUser();
+            given(composeJobRepository.findByIdAndUser(JOB_ID, user)).willReturn(Optional.of(doneJob(RESULT_KEY, 42L)));
+            givenVisibleResult();
+
+            ComposeJobResponse response = composeService.getJob(PUBLIC_ID, JOB_ID);
+            assertThat(response.viewUrl()).isEqualTo("https://storage/photo.jpg");
+            assertThat(response.displayName()).isEqualTo("변경된 이름.jpg");
+        }
+
+        @Test
+        void expiredOrDeletedMediaKeepsDoneWithoutSigning() {
+            givenUser();
+            given(composeJobRepository.findByIdAndUser(JOB_ID, user)).willReturn(Optional.of(doneJob(RESULT_KEY, 42L)));
+            UserMedia expired = UserMedia.of(user, RESULT_KEY, "만료.jpg");
+            given(userMediaRepository.findByIdAndUser(42L, user)).willReturn(Optional.of(expired)).willReturn(Optional.empty());
+
+            ComposeJobResponse first = composeService.getJob(PUBLIC_ID, JOB_ID);
+            assertThat(first.status()).isEqualTo(ComposeStatus.DONE);
+            assertThat(first.viewUrl()).isNull();
+            assertThat(first.displayName()).isNull();
+            assertThat(composeService.getJob(PUBLIC_ID, JOB_ID).viewUrl()).isNull();
+            then(fileStorageService).shouldHaveNoInteractions();
+        }
+
+        @Test
         @DisplayName("남의/없는 Job은 404 GEN-031이다")
         void hiddenJob() {
             givenUser();
@@ -544,6 +577,15 @@ class ComposeServiceTest {
     }
 
     // ── fixtures ──────────────────────────────
+
+    private void givenVisibleResult() {
+        UserMedia media = UserMedia.of(user, RESULT_KEY, "변경된 이름.jpg");
+        var created = java.time.LocalDateTime.of(2026, 7, 20, 10, 0);
+        ReflectionTestUtils.setField(media, "createdAt", created);
+        given(userMediaRepository.findByIdAndUser(42L, user)).willReturn(Optional.of(media));
+        given(mediaSubscriptionPolicy.isHistoryAccessible(user.getId(), created)).willReturn(true);
+        given(fileStorageService.generatePresignedGetUrl(RESULT_KEY)).willReturn("https://storage/photo.jpg");
+    }
 
     private void givenUser() {
         given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));

@@ -13,12 +13,17 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -56,6 +61,9 @@ class ComposeClaimTransactionTest {
     @Autowired
     private TransactionTemplate transactionTemplate;
 
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
     // 실제 AWS 호출만 막는다. 리스너·서비스·트랜잭션은 전부 진짜다
     @MockitoBean
     private LambdaComposeExecutor composeExecutor;
@@ -81,6 +89,26 @@ class ComposeClaimTransactionTest {
                 PUBLIC_ROOT + "fourcuts/job-" + jobId + ".png",
                 PUBLIC_ROOT + "fourcuts/job-" + jobId + "-thumb.jpg",
                 ImageFormat.PNG);
+    }
+
+    @Test
+    @DisplayName("같은 작업의 성공 통지를 동시에 반영해도 보관함에는 한 장만 저장한다")
+    void concurrentCompletionsCreateOneMedia() throws Exception {
+        Long jobId = transactionTemplate.execute(status -> saveJob("two-results@harucut.com"));
+        ComposeRequestedEvent event = eventFor(jobId);
+        var ready = new CyclicBarrier(2);
+        Callable<Boolean> complete = () -> {
+            ready.await(5, TimeUnit.SECONDS);
+            return composeService.completeJob(jobId, event.resultKey(), event.thumbnailKey());
+        };
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(complete);
+            var second = pool.submit(complete);
+            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true, false);
+        }
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM user_media WHERE s3_key = ?",
+                Integer.class, event.resultKey())).isEqualTo(1);
     }
 
     @Test

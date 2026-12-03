@@ -239,3 +239,5 @@ management:
 
 compose:
   stale-after: 10m
+  result-consumer:
+    workers: ${COMPOSE_RESULT_CONSUMER_WORKERS:2}

@@ -1,7 +1,7 @@
 package com.harucut.media.compose;
 
 // Lambda Destination이 SQS로 보내는 통지. 필요한 필드만 적는다 —
-// version·timestamp·requestId·responseContext·stackTrace는 우리가 안 쓴다.
+// requestId는 완료 처리 시간을 Lambda REPORT와 연결할 때 사용한다.
 // 이게 성립하는 건 스프링이 만들어준 ObjectMapper가 모르는 필드를 무시하기 때문이다.
 // 직접 만든 매퍼(JsonMapper.builder().build())로 읽으면 깨질 수 있으므로 주입받아 쓴다
 public record ComposeResultNotification(
@@ -12,7 +12,7 @@ public record ComposeResultNotification(
 
     // condition을 enum으로 받지 않는다. AWS가 새 값을 추가해도 역직렬화가 깨지면 안 되고,
     // 모르는 값은 "건드리지 않는다"로 떨어져야 한다 (소비자의 마지막 분기)
-    public record RequestContext(String condition) {
+    public record RequestContext(String condition, String requestId) {
     }
 
     // 실패면 errorType·errorMessage, 성공이면 Lambda 응답 — 예전 계약은 {"ok":true}, 계약 2 는 두 체크섬·시도 번호(ComposeLambdaResult)

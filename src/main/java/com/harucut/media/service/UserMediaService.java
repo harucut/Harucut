@@ -25,6 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 
 @Service
@@ -41,17 +43,41 @@ public class UserMediaService {
     private final Clock clock;
 
     @Transactional(readOnly = true)
-    public PageResponse<UserMediaResponse> getMyMedia(String publicId, int page, int size) {
+    public PageResponse<UserMediaResponse> getMyMedia(String publicId, int page, int size, String month) {
         User user = getUser(publicId);
         Pageable pageable = PageRequests.of(page, size);
+        YearMonth yearMonth = parseMonth(month);
         LocalDateTime cutoff = mediaSubscriptionPolicy.resolveHistoryCutoff(user.getId());
 
-        // 페이징이라 cutoff 필터가 쿼리 안에 있어야 전체 개수가 맞는다
-        Page<UserMedia> mediaPage = cutoff == null
-                ? userMediaRepository.findAllByUserOrderByCreatedAtDesc(user, pageable)
-                : userMediaRepository.findAllByUserAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(
-                        user, cutoff, pageable);
+        // 페이징이라 cutoff·달 필터가 쿼리 안에 있어야 전체 개수가 맞는다
+        Page<UserMedia> mediaPage;
+        if (yearMonth != null) {
+            // createdAt 은 서울 시각(TZ=Asia/Seoul)이라 그 달 1일 0시 ~ 다음 달 1일 0시가 곧 KST 한 달이다
+            LocalDateTime monthStart = yearMonth.atDay(1).atStartOfDay();
+            LocalDateTime from = cutoff != null && cutoff.isAfter(monthStart) ? cutoff : monthStart;
+            mediaPage = userMediaRepository.findAllByUserAndCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(
+                    user, from, yearMonth.plusMonths(1).atDay(1).atStartOfDay(), pageable);
+        } else if (cutoff == null) {
+            mediaPage = userMediaRepository.findAllByUserOrderByCreatedAtDesc(user, pageable);
+        } else {
+            mediaPage = userMediaRepository.findAllByUserAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(user, cutoff, pageable);
+        }
         return PageResponse.from(mediaPage.map(this::toResponse));
+    }
+
+    // YYYY-MM 만 받는다(2026-1, 2026-13, 2026/12 는 GEN-002). 없으면 null = 달 제한 없음
+    static YearMonth parseMonth(String month) {
+        if (month == null) {
+            return null;
+        }
+        if (!month.matches("\\d{4}-\\d{2}")) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "month must be YYYY-MM.");
+        }
+        try {
+            return YearMonth.parse(month);
+        } catch (DateTimeParseException e) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "month must be YYYY-MM.");
+        }
     }
 
     @Transactional(readOnly = true)

@@ -25,6 +25,10 @@ public interface UserMediaRepository extends JpaRepository<UserMedia, Long> {
     Page<UserMedia> findAllByUserAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(
             User user, LocalDateTime cutoff, Pageable pageable);
 
+    // 달력 한 달 보기 — [from, to). from 은 그 달 1일과 보관 기간 cutoff 중 늦은 쪽이다
+    Page<UserMedia> findAllByUserAndCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(
+            User user, LocalDateTime from, LocalDateTime to, Pageable pageable);
+
     @Query("SELECT m.s3Key FROM UserMedia m WHERE m.user.id = :userId")
     List<String> findS3KeysByUserId(Long userId);
 

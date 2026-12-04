@@ -1,10 +1,5 @@
 package com.harucut.payment.batch;
 
-import com.harucut.coupon.entity.Coupon;
-import com.harucut.coupon.entity.UserCoupon;
-import com.harucut.coupon.enums.UserCouponStatus;
-import com.harucut.coupon.repository.CouponRepository;
-import com.harucut.coupon.repository.UserCouponRepository;
 import com.harucut.payment.entity.BillingKey;
 import com.harucut.payment.enums.BillingKeyStatus;
 import com.harucut.payment.gateway.PgProvider;
@@ -25,14 +20,16 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doThrow;
 
 /*
- * 만료 통합 검증 — 외부 의존이 없어 대역 없이 실제 빈으로 돈다. 실패 주입은 "없는 쿠폰을 예약한 구독"으로 한다.
+ * 만료 통합 검증 — 외부 의존이 없어 실제 빈으로 돈다. 실패 주입만 빌링키 저장소 스파이로 한다.
  * 유예 일수는 test 프로파일에 별도 설정이 없으므로 기본값 3일이 기준이다.
  */
 @SpringBootTest
@@ -55,14 +52,8 @@ class SubscriptionExpirationSchedulerIntegrationTest {
     @Autowired
     private PaymentRepository paymentRepository;
 
-    @Autowired
+    @MockitoSpyBean
     private BillingKeyRepository billingKeyRepository;
-
-    @Autowired
-    private CouponRepository couponRepository;
-
-    @Autowired
-    private UserCouponRepository userCouponRepository;
 
     // H2가 컨텍스트 간에 공유된다 — 다른 클래스가 남긴 만료 도래 구독이 대상에 끼어들면
     // 행 수 검증이 흔들리므로 결제·구독 테이블을 비우고 시작한다 (갱신 테스트와 동일)
@@ -71,13 +62,11 @@ class SubscriptionExpirationSchedulerIntegrationTest {
         paymentRepository.deleteAll();
         paymentOrderRepository.deleteAll();
         billingKeyRepository.deleteAll();
-        userCouponRepository.deleteAll();
-        couponRepository.deleteAll();
         userSubscriptionRepository.deleteAll();
     }
 
     @Test
-    @DisplayName("CANCELED·GRANTED는 기간 종료 즉시, PAST_DUE는 3일 유예 뒤에만 강등된다 — ACTIVE는 안 본다")
+    @DisplayName("CANCELED는 기간 종료 즉시, PAST_DUE는 3일 유예 뒤에만 강등된다 — ACTIVE는 안 본다")
     void expiresOnlyEligibleStatuses() {
         LocalDate runDate = LocalDate.of(2032, 1, 10);
         LocalDateTime base = runDate.atStartOfDay();
@@ -90,15 +79,13 @@ class SubscriptionExpirationSchedulerIntegrationTest {
         savePastDue(pastDueInGrace, base.minusDays(2));    // 2일째 — 아직 유예
         User pastDueExpired = saveUser("expire-pastdue-done@harucut.com");
         savePastDue(pastDueExpired, base.minusDays(3));    // 3일째 경계 — 유예 끝
-        User grantedDue = saveUser("expire-granted-due@harucut.com");
-        saveGranted(grantedDue, base);
         User activeDue = saveUser("expire-active-due@harucut.com");
         saveActive(activeDue, base.minusDays(1));
 
-        assertThat(scheduler.run(runDate)).isEqualTo(3);
+        assertThat(scheduler.run(runDate)).isEqualTo(2);
 
-        // 강등된 셋: BASIC/EXPIRED/주기 null
-        for (User expired : new User[]{canceledDue, pastDueExpired, grantedDue}) {
+        // 강등된 둘: BASIC/EXPIRED/주기 null
+        for (User expired : new User[]{canceledDue, pastDueExpired}) {
             UserSubscription subscription = userSubscriptionRepository.findByUserId(expired.getId()).orElseThrow();
             assertThat(subscription.getPlanTier()).isEqualTo(PlanTier.BASIC);
             assertThat(subscription.getSubscriptionStatus()).isEqualTo(SubscriptionStatus.EXPIRED);
@@ -141,40 +128,9 @@ class SubscriptionExpirationSchedulerIntegrationTest {
                 .isEqualTo(SubscriptionStatus.ACTIVE);
     }
 
-    @Test
-    @DisplayName("예약 쿠폰이 있으면 강등 대신 grant로 이어진다 — 카드는 그대로 남는다")
-    void reservedCouponConvertsToGrant() {
-        LocalDate runDate = LocalDate.of(2032, 2, 10);
-        LocalDateTime base = runDate.atStartOfDay();
-        User user = saveUser("expire-coupon@harucut.com");
-        Coupon coupon = couponRepository.save(
-                Coupon.create("만료 배치 쿠폰", "BATCH-EXPIRE-1", PlanTier.PRO, null, null));
-        UserCoupon userCoupon = userCouponRepository.save(
-                UserCoupon.reserved(coupon, user.getId(), base.minusDays(10)));
-        UserSubscription subscription = buildCanceled(user, base);
-        subscription.reserveGrant(userCoupon.getId());
-        userSubscriptionRepository.save(subscription);
-        saveBillingKey(user, "bk-keep");
-
-        scheduler.run(runDate);
-
-        UserSubscription granted = userSubscriptionRepository.findByUserId(user.getId()).orElseThrow();
-        assertThat(granted.getSubscriptionStatus()).isEqualTo(SubscriptionStatus.GRANTED);
-        assertThat(granted.getPlanTier()).isEqualTo(PlanTier.PRO);
-        assertThat(granted.getCurrentPeriodStart()).isEqualTo(base);
-        assertThat(granted.getCurrentPeriodEnd()).isEqualTo(base.plusMonths(1));
-        assertThat(granted.getReservedUserCouponId()).isNull();
-        assertThat(userCouponRepository.findById(userCoupon.getId()).orElseThrow().getStatus())
-                .isEqualTo(UserCouponStatus.REDEEMED);
-        // grant로 전환된 사용자의 카드는 해제하지 않는다 — grant가 끝나는 날 만료가 그때 정리한다
-        assertThat(billingKeyRepository.findAllByUserIdAndStatus(user.getId(), BillingKeyStatus.ACTIVE))
-                .hasSize(1);
-    }
-
     /*
-     * 실패 주입: 없는 쿠폰을 예약한 구독 — grant 개시가 COUPON_NOT_FOUND로 터진다.
-     * 대역 없이 실제 경로에서 터뜨리는 게 요점이다. 터진 건은 트랜잭션 롤백으로
-     * 원상태(CANCELED + 예약 유지)가 증명되고, 나머지는 처리된다.
+     * 실패 주입: 한 사용자의 빌링키 조회가 터진다 — 강등(expireToFree) 뒤에 터지므로
+     * 터진 건이 트랜잭션 롤백으로 원상태(CANCELED)인 것이 증명되고, 나머지는 처리된다.
      */
     @Test
     @DisplayName("1건이 터져도 나머지는 강등된다 — 터진 건은 제 트랜잭션만 롤백된다")
@@ -182,9 +138,9 @@ class SubscriptionExpirationSchedulerIntegrationTest {
         LocalDate runDate = LocalDate.of(2032, 3, 10);
         LocalDateTime base = runDate.atStartOfDay();
         User broken = saveUser("expire-broken@harucut.com");
-        UserSubscription brokenSub = buildCanceled(broken, base);
-        brokenSub.reserveGrant(999_999L);
-        userSubscriptionRepository.save(brokenSub);
+        saveCanceled(broken, base);
+        doThrow(new IllegalStateException("주입한 실패")).when(billingKeyRepository)
+                .findAllByUserIdAndStatus(broken.getId(), BillingKeyStatus.ACTIVE);
         User healthy = saveUser("expire-healthy@harucut.com");
         saveCanceled(healthy, base);
 
@@ -192,7 +148,7 @@ class SubscriptionExpirationSchedulerIntegrationTest {
 
         UserSubscription untouched = userSubscriptionRepository.findByUserId(broken.getId()).orElseThrow();
         assertThat(untouched.getSubscriptionStatus()).isEqualTo(SubscriptionStatus.CANCELED);
-        assertThat(untouched.getReservedUserCouponId()).isEqualTo(999_999L);
+        assertThat(untouched.getPlanTier()).isEqualTo(PlanTier.PLUS);
         assertThat(userSubscriptionRepository.findByUserId(healthy.getId()).orElseThrow()
                 .getSubscriptionStatus()).isEqualTo(SubscriptionStatus.EXPIRED);
     }
@@ -222,12 +178,6 @@ class SubscriptionExpirationSchedulerIntegrationTest {
         UserSubscription subscription = UserSubscription.createBasic(user.getId());
         subscription.activatePaid(PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd);
         subscription.markPastDue();
-        userSubscriptionRepository.save(subscription);
-    }
-
-    private void saveGranted(User user, LocalDateTime periodEnd) {
-        UserSubscription subscription = UserSubscription.createBasic(user.getId());
-        subscription.activateGrant(PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd);
         userSubscriptionRepository.save(subscription);
     }
 

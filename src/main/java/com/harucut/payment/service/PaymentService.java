@@ -106,7 +106,7 @@ public class PaymentService {
         userSubscriptionRepository.findByUserId(userId)
                 .filter(subscription -> subscription.effectiveTier(now) != PlanTier.BASIC)
                 .ifPresent(subscription -> {
-                    // 스토어로 구독 중이면 어디서 관리하는지 알린다(SUBS-009), 웹·쿠폰은 지금처럼 PAY-003
+                    // 스토어로 구독 중이면 어디서 관리하는지 알린다(SUBS-009), 웹은 지금처럼 PAY-003
                     SubscriptionSource source = subscription.getSource();
                     if (source == SubscriptionSource.APP_STORE || source == SubscriptionSource.PLAY_STORE) {
                         throw new BusinessException(SubscriptionErrorCode.SUBSCRIBED_ELSEWHERE, "스토어로 구독 중입니다.",

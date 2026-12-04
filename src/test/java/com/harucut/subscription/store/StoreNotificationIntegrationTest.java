@@ -9,11 +9,6 @@ import com.harucut.payment.gateway.dto.PaymentResult;
 import com.harucut.payment.repository.PaymentOrderRepository;
 import com.harucut.payment.service.PaymentTransactionService;
 import com.harucut.subscription.exception.SubscriptionErrorCode;
-import com.harucut.coupon.entity.Coupon;
-import com.harucut.coupon.entity.UserCoupon;
-import com.harucut.coupon.enums.UserCouponStatus;
-import com.harucut.coupon.repository.CouponRepository;
-import com.harucut.coupon.repository.UserCouponRepository;
 import com.harucut.subscription.entity.UserSubscription;
 import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.enums.SubscriptionSource;
@@ -68,13 +63,10 @@ class StoreNotificationIntegrationTest {
     @Autowired private UserSubscriptionRepository subscriptionRepository;
     @Autowired private StorePurchaseRepository purchaseRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
-    @Autowired private CouponRepository couponRepository;
-    @Autowired private UserCouponRepository userCouponRepository;
     @Autowired private PaymentTransactionService paymentTransactionService;
     @Autowired private PaymentOrderRepository paymentOrderRepository;
 
     private final List<Long> users = new ArrayList<>();
-    private final List<Long> coupons = new ArrayList<>();
     private User user;
     // DB 왕복에서 마이크로초가 잘리지 않게
     private final LocalDateTime later = LocalDateTime.now().plusDays(30).truncatedTo(ChronoUnit.SECONDS);
@@ -87,7 +79,6 @@ class StoreNotificationIntegrationTest {
     @AfterEach
     void cleanUp() {
         users.forEach(id -> {
-            jdbcTemplate.update("delete from user_coupon where user_id = ?", id);
             jdbcTemplate.update("delete from payment where payment_order_id in (select payment_order_id from payment_order where user_id = ?)", id);
             jdbcTemplate.update("delete from payment_order where user_id = ?", id);
             jdbcTemplate.update("delete from billing_key where user_id = ?", id);
@@ -95,7 +86,6 @@ class StoreNotificationIntegrationTest {
             jdbcTemplate.update("delete from user_subscription where user_id = ?", id);
             jdbcTemplate.update("delete from users where user_id = ?", id);
         });
-        coupons.forEach(id -> jdbcTemplate.update("delete from coupon where coupon_id = ?", id));
         jdbcTemplate.update("delete from store_purchase where user_id is null");   // 등록 전에 알림이 남긴 주인 없는 행
         jdbcTemplate.update("delete from webhook_receipt where provider in ('APP_STORE', 'PLAY_STORE')");
     }
@@ -197,29 +187,6 @@ class StoreNotificationIntegrationTest {
                     assertThat(row.getPlanTier()).isEqualTo(PlanTier.PRO);
                 });
         assertThat(subscription(user).getPlanTier()).isEqualTo(PlanTier.PRO);
-    }
-
-    @Test
-    @DisplayName("#43 P2: 쿠폰을 예약한 스토어 구독자에게 만료 알림이 먼저 오면 강등 대신 쿠폰을 이어 받는다(만료 배치와 같은 규칙)")
-    void expiryActivatesReservedCoupon() throws InterruptedException {
-        LocalDateTime soon = LocalDateTime.now().plusSeconds(2).truncatedTo(ChronoUnit.MILLIS);
-        assertThat(purchase(user, "APP_STORE", PLUS, proof("tx-22", PLUS, soon, Map.of()))).hasStatusOk();
-        Coupon coupon = couponRepository.save(Coupon.create("스토어 만료 쿠폰", "STORE-EXPIRE-" + System.nanoTime() % 100000, PlanTier.PRO, null, null));
-        coupons.add(coupon.getId());
-        UserCoupon reserved = userCouponRepository.save(UserCoupon.reserved(coupon, user.getId(), LocalDateTime.now()));
-        UserSubscription subscription = subscription(user);
-        subscription.reserveGrant(reserved.getId());
-        subscriptionRepository.save(subscription);
-
-        Thread.sleep(2500);   // 그 기한이 지났다
-        notify("n-23", "EXPIRED", transaction("tx-22", soon, Map.of()));
-
-        UserSubscription granted = subscription(user);
-        assertThat(granted.getSubscriptionStatus()).isEqualTo(SubscriptionStatus.GRANTED);
-        assertThat(granted.getPlanTier()).isEqualTo(PlanTier.PRO);
-        assertThat(granted.getSource()).isEqualTo(SubscriptionSource.COUPON);
-        assertThat(granted.getReservedUserCouponId()).isNull();
-        assertThat(userCouponRepository.findById(reserved.getId()).orElseThrow().getStatus()).isEqualTo(UserCouponStatus.REDEEMED);
     }
 
     @Test

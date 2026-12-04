@@ -1223,96 +1223,6 @@
         "required" : [ "status" ],
         "type" : "object"
       },
-      "CouponAdminResponse" : {
-        "description" : "쿠폰 (관리자용)",
-        "properties" : {
-          "active" : {
-            "description" : "활성 여부. `false` 면 신규 사용만 막힌다 — 이미 준 혜택은 회수되지 않는다",
-            "example" : true,
-            "type" : "boolean"
-          },
-          "code" : {
-            "description" : "사용자가 입력하는 코드 (대문자로 저장된다)",
-            "example" : "WELCOME-PRO-2026",
-            "type" : "string"
-          },
-          "grantTier" : {
-            "description" : "부여 등급",
-            "enum" : [ "BASIC", "PLUS", "PRO" ],
-            "example" : "PRO",
-            "type" : "string"
-          },
-          "maxRedemptions" : {
-            "description" : "사용 상한. **무제한이면 키 자체가 없다**",
-            "example" : 100,
-            "format" : "int32",
-            "type" : "integer"
-          },
-          "name" : {
-            "description" : "관리자용 라벨",
-            "example" : "가입 축하 PRO 1개월",
-            "type" : "string"
-          },
-          "publicId" : {
-            "description" : "비활성화에 쓰는 쿠폰 ID",
-            "example" : "aB3dE7fG9h",
-            "type" : "string"
-          },
-          "redeemedCount" : {
-            "description" : "지금까지 쓰인 횟수. **아직 시작 안 한 예약분도 포함된다**",
-            "example" : 3,
-            "format" : "int32",
-            "type" : "integer"
-          },
-          "validUntil" : {
-            "description" : "사용 마감. **무기한이면 키 자체가 없다**",
-            "example" : "2026-12-31T23:59:59",
-            "format" : "date-time",
-            "type" : "string"
-          }
-        },
-        "type" : "object"
-      },
-      "CouponCreateRequest" : {
-        "description" : "쿠폰 생성 요청",
-        "properties" : {
-          "code" : {
-            "description" : "사용자가 입력할 코드. 최대 32자.\n**대문자로 정규화해 저장한다** — 소문자로 만들어도 대문자로 저장되고,\n사용자는 대소문자 아무렇게나 입력해도 된다.",
-            "example" : "WELCOME-PRO-2026",
-            "maxLength" : 32,
-            "minLength" : 0,
-            "type" : "string"
-          },
-          "grantTier" : {
-            "description" : "부여할 등급. **`BASIC` 은 안 된다**(무료라 줄 것이 없음)",
-            "enum" : [ "PLUS", "PRO" ],
-            "example" : "PRO",
-            "type" : "string"
-          },
-          "maxRedemptions" : {
-            "description" : "전체 사용 횟수 상한. **생략하면 무제한.** 1 이상이어야 한다",
-            "example" : 100,
-            "format" : "int32",
-            "minimum" : 0,
-            "type" : "integer"
-          },
-          "name" : {
-            "description" : "관리자용 라벨. 사용자의 쿠폰 목록에도 이 이름이 보인다. 최대 100자",
-            "example" : "가입 축하 PRO 1개월",
-            "maxLength" : 100,
-            "minLength" : 0,
-            "type" : "string"
-          },
-          "validUntil" : {
-            "description" : "사용 마감 시각. **생략하면 무기한**",
-            "example" : "2026-12-31T23:59:59",
-            "format" : "date-time",
-            "type" : "string"
-          }
-        },
-        "required" : [ "code", "grantTier", "name" ],
-        "type" : "object"
-      },
       "CreateNoticeRequest" : {
         "description" : "공지 생성 요청",
         "properties" : {
@@ -3476,40 +3386,6 @@
         "required" : [ "eventIds" ],
         "type" : "object"
       },
-      "MyCouponResponse" : {
-        "description" : "내가 쓴 쿠폰 한 건",
-        "properties" : {
-          "couponName" : {
-            "description" : "쿠폰 이름 (관리자가 붙인 라벨)",
-            "example" : "가입 축하 PRO 1개월",
-            "type" : "string"
-          },
-          "grantTier" : {
-            "description" : "이 쿠폰이 주는 등급",
-            "enum" : [ "BASIC", "PLUS", "PRO" ],
-            "example" : "PRO",
-            "type" : "string"
-          },
-          "publicId" : {
-            "description" : "**사용 이력의 ID**다. 쿠폰 자체의 ID 가 아니다",
-            "example" : "aB3dE7fG9h",
-            "type" : "string"
-          },
-          "redeemedAt" : {
-            "description" : "**코드를 입력한 시각.** 적용이 시작된 시각이 아니다 — 예약분은 둘이 다르다",
-            "example" : "2026-07-28T10:00:00",
-            "format" : "date-time",
-            "type" : "string"
-          },
-          "status" : {
-            "description" : "`REDEEMED` 적용 완료 · `RESERVED` 현재 구독이 끝나면 시작될 예약분",
-            "enum" : [ "RESERVED", "REDEEMED" ],
-            "example" : "REDEEMED",
-            "type" : "string"
-          }
-        },
-        "type" : "object"
-      },
       "MyEvent" : {
         "description" : "내가 접근할 수 있는 행사",
         "properties" : {
@@ -4595,48 +4471,6 @@
         },
         "type" : "object"
       },
-      "RedeemRequest" : {
-        "description" : "쿠폰 사용 요청",
-        "properties" : {
-          "code" : {
-            "description" : "쿠폰 코드. **대소문자를 가리지 않고 앞뒤 공백도 잘라낸다** —\n`welcome-pro-2026` 으로 입력해도 찾힌다.",
-            "example" : "WELCOME-PRO-2026",
-            "minLength" : 1,
-            "type" : "string"
-          }
-        },
-        "required" : [ "code" ],
-        "type" : "object"
-      },
-      "RedeemResponse" : {
-        "description" : "쿠폰 사용 결과. **`applied` 에 따라 안내 문구가 달라져야 한다**",
-        "properties" : {
-          "applied" : {
-            "description" : "`true` **지금 바로 적용됐다** (무료 사용자였음) ·\n`false` **현재 구독이 끝난 뒤에 시작하도록 예약됐다** (이미 유료 사용자였음)\n\n예약은 손해를 막는 장치다 — 돈 내고 쓰는 PRO 위에 PLUS 쿠폰을 덮어써 강등시키지 않는다.\n⚠️ **`false` 를 실패로 처리하지 말 것.** 200 이고 쿠폰은 정상 등록됐다.",
-            "example" : true,
-            "type" : "boolean"
-          },
-          "endsAt" : {
-            "description" : "적용 종료 시각. 항상 `startsAt` + 1개월이다 — 쿠폰마다 기간을 정할 수 없다",
-            "example" : "2026-09-03T10:00:00",
-            "format" : "date-time",
-            "type" : "string"
-          },
-          "grantTier" : {
-            "description" : "이 쿠폰이 주는 등급",
-            "enum" : [ "BASIC", "PLUS", "PRO" ],
-            "example" : "PRO",
-            "type" : "string"
-          },
-          "startsAt" : {
-            "description" : "적용 시작 시각. `applied=false` 면 **현재 결제 주기가 끝나는 시각**이다.\n\n⚠️ 예약분의 실제 활성화는 새벽 배치가 한다. 주기가 끝난 직후 잠깐(최대 하루 반)\nBASIC 으로 보일 수 있다.",
-            "example" : "2026-08-03T10:00:00",
-            "format" : "date-time",
-            "type" : "string"
-          }
-        },
-        "type" : "object"
-      },
       "RegisterRequest" : {
         "description" : "이메일 회원가입 요청",
         "properties" : {
@@ -5604,34 +5438,6 @@
         },
         "type" : "object"
       },
-      "ResponseListCouponAdminResponse" : {
-        "description" : "모든 응답이 담기는 공통 봉투",
-        "properties" : {
-          "code" : {
-            "description" : "성공은 항상 GEN-000. 실패는 도메인별 에러 코드",
-            "example" : "GEN-000",
-            "type" : "string"
-          },
-          "data" : {
-            "description" : "응답 본문. 없으면 키 자체가 없다",
-            "items" : {
-              "$ref" : "#/components/schemas/CouponAdminResponse"
-            },
-            "type" : "array"
-          },
-          "message" : {
-            "description" : "**실패일 때만 실린다.** 성공 응답에는 키 자체가 없다",
-            "type" : "string"
-          },
-          "status" : {
-            "description" : "HTTP 상태 코드",
-            "example" : 200,
-            "format" : "int32",
-            "type" : "integer"
-          }
-        },
-        "type" : "object"
-      },
       "ResponseListDraftResponse" : {
         "description" : "모든 응답이 담기는 공통 봉투",
         "properties" : {
@@ -5896,34 +5702,6 @@
             "description" : "응답 본문. 없으면 키 자체가 없다",
             "items" : {
               "$ref" : "#/components/schemas/Member"
-            },
-            "type" : "array"
-          },
-          "message" : {
-            "description" : "**실패일 때만 실린다.** 성공 응답에는 키 자체가 없다",
-            "type" : "string"
-          },
-          "status" : {
-            "description" : "HTTP 상태 코드",
-            "example" : 200,
-            "format" : "int32",
-            "type" : "integer"
-          }
-        },
-        "type" : "object"
-      },
-      "ResponseListMyCouponResponse" : {
-        "description" : "모든 응답이 담기는 공통 봉투",
-        "properties" : {
-          "code" : {
-            "description" : "성공은 항상 GEN-000. 실패는 도메인별 에러 코드",
-            "example" : "GEN-000",
-            "type" : "string"
-          },
-          "data" : {
-            "description" : "응답 본문. 없으면 키 자체가 없다",
-            "items" : {
-              "$ref" : "#/components/schemas/MyCouponResponse"
             },
             "type" : "array"
           },
@@ -6555,31 +6333,6 @@
           },
           "data" : {
             "$ref" : "#/components/schemas/PublicEventResponse",
-            "description" : "응답 본문. 없으면 키 자체가 없다"
-          },
-          "message" : {
-            "description" : "**실패일 때만 실린다.** 성공 응답에는 키 자체가 없다",
-            "type" : "string"
-          },
-          "status" : {
-            "description" : "HTTP 상태 코드",
-            "example" : 200,
-            "format" : "int32",
-            "type" : "integer"
-          }
-        },
-        "type" : "object"
-      },
-      "ResponseRedeemResponse" : {
-        "description" : "모든 응답이 담기는 공통 봉투",
-        "properties" : {
-          "code" : {
-            "description" : "성공은 항상 GEN-000. 실패는 도메인별 에러 코드",
-            "example" : "GEN-000",
-            "type" : "string"
-          },
-          "data" : {
-            "$ref" : "#/components/schemas/RedeemResponse",
             "description" : "응답 본문. 없으면 키 자체가 없다"
           },
           "message" : {
@@ -7469,14 +7222,14 @@
             "type" : "string"
           },
           "source" : {
-            "description" : "유료 등급의 출처 — 어디서 관리(해지)하는지 안내할 때 쓴다. **BASIC·만료면 키 자체가 없다.**\n`WEB` 웹 정기결제(해지 API) · `APP_STORE` 앱스토어 · `PLAY_STORE` 구글 플레이(각 스토어 구독 관리에서 해지 — 해지 API 는 `SUBS-009`) ·\n`COUPON` 쿠폰 무료 부여",
-            "enum" : [ "WEB", "APP_STORE", "PLAY_STORE", "COUPON" ],
+            "description" : "유료 등급의 출처 — 어디서 관리(해지)하는지 안내할 때 쓴다. **BASIC·만료면 키 자체가 없다.**\n`WEB` 웹 정기결제(해지 API) · `APP_STORE` 앱스토어 · `PLAY_STORE` 구글 플레이(각 스토어 구독 관리에서 해지 — 해지 API 는 `SUBS-009`)",
+            "enum" : [ "WEB", "APP_STORE", "PLAY_STORE" ],
             "example" : "WEB",
             "type" : "string"
           },
           "status" : {
-            "description" : "구독의 진행 상태. `planTier` 와 달리 **DB 원본**이라 둘이 어긋나 보일 수 있다.\n\n`ACTIVE` 정상 구독 중 ·\n`CANCELED` 자동갱신 해지 예약(주기 끝까지는 유료) ·\n`PAST_DUE` 정기결제 실패 ·\n`EXPIRED` 만료되어 BASIC 으로 강등됨 ·\n`GRANTED` 쿠폰으로 받은 무료 구독",
-            "enum" : [ "ACTIVE", "CANCELED", "PAST_DUE", "EXPIRED", "GRANTED" ],
+            "description" : "구독의 진행 상태. `planTier` 와 달리 **DB 원본**이라 둘이 어긋나 보일 수 있다.\n\n`ACTIVE` 정상 구독 중 ·\n`CANCELED` 자동갱신 해지 예약(주기 끝까지는 유료) ·\n`PAST_DUE` 정기결제 실패 ·\n`EXPIRED` 만료되어 BASIC 으로 강등됨",
+            "enum" : [ "ACTIVE", "CANCELED", "PAST_DUE", "EXPIRED" ],
             "example" : "ACTIVE",
             "type" : "string"
           },
@@ -8807,379 +8560,6 @@
         } ],
         "summary" : "계약 결제 다시 확인",
         "tags" : [ "계약·이용권 관리" ]
-      }
-    },
-    "/api/admin/coupons" : {
-      "get" : {
-        "description" : "비활성 쿠폰까지 전량, 최근 발행순이다.\n\n`redeemedCount` 에는 **아직 시작 안 한 예약분도 포함된다** —\n\"실제로 혜택이 나간 수\"보다 크거나 같다.\n`maxRedemptions`·`validUntil` 은 무제한·무기한이면 **키 자체가 없다.**\n",
-        "operationId" : "coupons",
-        "responses" : {
-          "200" : {
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResponseListCouponAdminResponse"
-                }
-              }
-            },
-            "description" : "OK"
-          },
-          "401" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "AUTH-010" : {
-                    "summary" : "AUTH-010 — 토큰이 없거나 인증에 실패",
-                    "value" : {
-                      "code" : "AUTH-010",
-                      "message" : "Authentication failed.",
-                      "status" : 401
-                    }
-                  },
-                  "AUTH-011" : {
-                    "summary" : "AUTH-011 — 액세스 토큰이 아님 (refresh 토큰을 넣은 경우 포함)",
-                    "value" : {
-                      "code" : "AUTH-011",
-                      "message" : "Invalid access token.",
-                      "status" : 401
-                    }
-                  },
-                  "AUTH-012" : {
-                    "summary" : "AUTH-012 — 만료 — `POST /api/harucut/reissue` 로 재발급 후 재시도",
-                    "value" : {
-                      "code" : "AUTH-012",
-                      "message" : "Expired access token.",
-                      "status" : 401
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `AUTH-010` — 토큰이 없거나 인증에 실패 _(Authentication failed.)_\n- `AUTH-011` — 액세스 토큰이 아님 (refresh 토큰을 넣은 경우 포함) _(Invalid access token.)_\n- `AUTH-012` — 만료 — `POST /api/harucut/reissue` 로 재발급 후 재시도 _(Expired access token.)_"
-          },
-          "403" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "AUTH-042" : {
-                    "summary" : "AUTH-042 — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다",
-                    "value" : {
-                      "code" : "AUTH-042",
-                      "message" : "This account is blocked.",
-                      "status" : 403
-                    }
-                  },
-                  "GEN-021" : {
-                    "summary" : "GEN-021 — ADMIN 권한 없음, 또는 탈퇴 요청(DELETED_REQUESTED) 상태",
-                    "value" : {
-                      "code" : "GEN-021",
-                      "message" : "Access denied.",
-                      "status" : 403
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `GEN-021` — ADMIN 권한 없음, 또는 탈퇴 요청(DELETED_REQUESTED) 상태 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_"
-          }
-        },
-        "security" : [ {
-          "cookieAuth" : [ ]
-        }, {
-          "bearerAuth" : [ ]
-        } ],
-        "summary" : "쿠폰 목록",
-        "tags" : [ "쿠폰 관리" ]
-      },
-      "post" : {
-        "description" : "만들자마자 활성 상태다.\n\n⚠️ **만든 뒤에는 아무것도 고칠 수 없다.** 이름·상한·마감일 수정 API 가 없고,\n삭제도 없다. 잘못 만들었으면 비활성화하고 새로 발행하는 수밖에 없다.\n\n`code` 는 대문자로 정규화해 저장한다. 소문자로 만들어도 대문자가 되고,\n사용자는 대소문자 아무렇게나 입력해도 찾힌다.\n\n부여 기간은 **1개월 고정**이라 요청에 넣는 자리가 없다.\n",
-        "operationId" : "create_6",
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/CouponCreateRequest"
-              }
-            }
-          },
-          "required" : true
-        },
-        "responses" : {
-          "200" : {
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResponseVoid"
-                }
-              }
-            },
-            "description" : "OK"
-          },
-          "400" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "COUPON-003" : {
-                    "summary" : "COUPON-003 — grantTier 가 BASIC",
-                    "value" : {
-                      "code" : "COUPON-003",
-                      "message" : "Coupon grant tier must be PLUS or PRO.",
-                      "status" : 400
-                    }
-                  },
-                  "GEN-003" : {
-                    "summary" : "GEN-003 — 요청 본문 검증 실패",
-                    "value" : {
-                      "code" : "GEN-003",
-                      "data" : [ {
-                        "field" : "title",
-                        "message" : "제목은 필수입니다."
-                      } ],
-                      "message" : "Validation failed.",
-                      "status" : 400
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ValidationErrorResponse"
-                }
-              }
-            },
-            "description" : "- `COUPON-003` — grantTier 가 BASIC _(Coupon grant tier must be PLUS or PRO.)_\n- `GEN-003` — 요청 본문 검증 실패 _(Validation failed.)_"
-          },
-          "401" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "AUTH-010" : {
-                    "summary" : "AUTH-010 — 토큰이 없거나 인증에 실패",
-                    "value" : {
-                      "code" : "AUTH-010",
-                      "message" : "Authentication failed.",
-                      "status" : 401
-                    }
-                  },
-                  "AUTH-011" : {
-                    "summary" : "AUTH-011 — 액세스 토큰이 아님 (refresh 토큰을 넣은 경우 포함)",
-                    "value" : {
-                      "code" : "AUTH-011",
-                      "message" : "Invalid access token.",
-                      "status" : 401
-                    }
-                  },
-                  "AUTH-012" : {
-                    "summary" : "AUTH-012 — 만료 — `POST /api/harucut/reissue` 로 재발급 후 재시도",
-                    "value" : {
-                      "code" : "AUTH-012",
-                      "message" : "Expired access token.",
-                      "status" : 401
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `AUTH-010` — 토큰이 없거나 인증에 실패 _(Authentication failed.)_\n- `AUTH-011` — 액세스 토큰이 아님 (refresh 토큰을 넣은 경우 포함) _(Invalid access token.)_\n- `AUTH-012` — 만료 — `POST /api/harucut/reissue` 로 재발급 후 재시도 _(Expired access token.)_"
-          },
-          "403" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "AUTH-042" : {
-                    "summary" : "AUTH-042 — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다",
-                    "value" : {
-                      "code" : "AUTH-042",
-                      "message" : "This account is blocked.",
-                      "status" : 403
-                    }
-                  },
-                  "GEN-021" : {
-                    "summary" : "GEN-021 — ADMIN 권한 없음, 또는 탈퇴 요청(DELETED_REQUESTED) 상태",
-                    "value" : {
-                      "code" : "GEN-021",
-                      "message" : "Access denied.",
-                      "status" : 403
-                    }
-                  },
-                  "GEN-022" : {
-                    "summary" : "GEN-022 — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님",
-                    "value" : {
-                      "code" : "GEN-022",
-                      "message" : "Request origin is not allowed.",
-                      "status" : 403
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `GEN-021` — ADMIN 권한 없음, 또는 탈퇴 요청(DELETED_REQUESTED) 상태 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_\n- `GEN-022` — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님 _(Request origin is not allowed.)_"
-          },
-          "409" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "COUPON-002" : {
-                    "summary" : "COUPON-002 — 이미 있는 코드 (대문자 정규화 후 비교한다)",
-                    "value" : {
-                      "code" : "COUPON-002",
-                      "message" : "A coupon with this code already exists.",
-                      "status" : 409
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `COUPON-002` — 이미 있는 코드 (대문자 정규화 후 비교한다) _(A coupon with this code already exists.)_"
-          }
-        },
-        "security" : [ {
-          "cookieAuth" : [ ]
-        }, {
-          "bearerAuth" : [ ]
-        } ],
-        "summary" : "쿠폰 발행",
-        "tags" : [ "쿠폰 관리" ]
-      }
-    },
-    "/api/admin/coupons/{publicId}/deactivate" : {
-      "patch" : {
-        "description" : "**앞으로의 신규 사용만 막는다.** 이미 사용된 쿠폰의 혜택은 회수되지 않고,\n예약된 것도 예정대로 활성화된다.\n\n⚠️ **되돌리는 API 가 없다.** 비활성화는 편도다.\n",
-        "operationId" : "deactivate",
-        "parameters" : [ {
-          "description" : "쿠폰 공개 ID (사용 이력 ID 아님)",
-          "example" : "aB3dE7fG9h",
-          "in" : "path",
-          "name" : "publicId",
-          "required" : true,
-          "schema" : {
-            "type" : "string"
-          }
-        } ],
-        "responses" : {
-          "200" : {
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResponseVoid"
-                }
-              }
-            },
-            "description" : "OK"
-          },
-          "401" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "AUTH-010" : {
-                    "summary" : "AUTH-010 — 토큰이 없거나 인증에 실패",
-                    "value" : {
-                      "code" : "AUTH-010",
-                      "message" : "Authentication failed.",
-                      "status" : 401
-                    }
-                  },
-                  "AUTH-011" : {
-                    "summary" : "AUTH-011 — 액세스 토큰이 아님 (refresh 토큰을 넣은 경우 포함)",
-                    "value" : {
-                      "code" : "AUTH-011",
-                      "message" : "Invalid access token.",
-                      "status" : 401
-                    }
-                  },
-                  "AUTH-012" : {
-                    "summary" : "AUTH-012 — 만료 — `POST /api/harucut/reissue` 로 재발급 후 재시도",
-                    "value" : {
-                      "code" : "AUTH-012",
-                      "message" : "Expired access token.",
-                      "status" : 401
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `AUTH-010` — 토큰이 없거나 인증에 실패 _(Authentication failed.)_\n- `AUTH-011` — 액세스 토큰이 아님 (refresh 토큰을 넣은 경우 포함) _(Invalid access token.)_\n- `AUTH-012` — 만료 — `POST /api/harucut/reissue` 로 재발급 후 재시도 _(Expired access token.)_"
-          },
-          "403" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "AUTH-042" : {
-                    "summary" : "AUTH-042 — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다",
-                    "value" : {
-                      "code" : "AUTH-042",
-                      "message" : "This account is blocked.",
-                      "status" : 403
-                    }
-                  },
-                  "GEN-021" : {
-                    "summary" : "GEN-021 — ADMIN 권한 없음, 또는 탈퇴 요청(DELETED_REQUESTED) 상태",
-                    "value" : {
-                      "code" : "GEN-021",
-                      "message" : "Access denied.",
-                      "status" : 403
-                    }
-                  },
-                  "GEN-022" : {
-                    "summary" : "GEN-022 — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님",
-                    "value" : {
-                      "code" : "GEN-022",
-                      "message" : "Request origin is not allowed.",
-                      "status" : 403
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `GEN-021` — ADMIN 권한 없음, 또는 탈퇴 요청(DELETED_REQUESTED) 상태 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_\n- `GEN-022` — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님 _(Request origin is not allowed.)_"
-          },
-          "404" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "COUPON-001" : {
-                    "summary" : "COUPON-001 — 없는 쿠폰",
-                    "value" : {
-                      "code" : "COUPON-001",
-                      "message" : "The requested coupon does not exist.",
-                      "status" : 404
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `COUPON-001` — 없는 쿠폰 _(The requested coupon does not exist.)_"
-          }
-        },
-        "security" : [ {
-          "cookieAuth" : [ ]
-        }, {
-          "bearerAuth" : [ ]
-        } ],
-        "summary" : "쿠폰 비활성화",
-        "tags" : [ "쿠폰 관리" ]
       }
     },
     "/api/admin/entitlements" : {
@@ -14241,326 +13621,6 @@
         } ],
         "summary" : "부스 기기 회수",
         "tags" : [ "행사 운영" ]
-      }
-    },
-    "/api/auth/coupons" : {
-      "get" : {
-        "description" : "내가 쓴 쿠폰의 이력이다. 페이징이 없고 **정렬도 보장하지 않는다.**\n\n`status` 가 `RESERVED` 면 아직 시작 안 한 예약분이다.\n`redeemedAt` 은 **코드를 입력한 시각**이지 적용이 시작된 시각이 아니다 —\n예약분은 둘이 다르므로 \"사용일\"로 표시하면 오해를 부른다.\n\n`publicId` 는 **이 사용 이력의 ID** 이지 쿠폰 자체의 ID 가 아니다.\n",
-        "operationId" : "myCoupons",
-        "responses" : {
-          "200" : {
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResponseListMyCouponResponse"
-                }
-              }
-            },
-            "description" : "OK"
-          },
-          "401" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "AUTH-010" : {
-                    "summary" : "AUTH-010 — 토큰이 없거나 인증에 실패",
-                    "value" : {
-                      "code" : "AUTH-010",
-                      "message" : "Authentication failed.",
-                      "status" : 401
-                    }
-                  },
-                  "AUTH-011" : {
-                    "summary" : "AUTH-011 — 액세스 토큰이 아님 (refresh 토큰을 넣은 경우 포함)",
-                    "value" : {
-                      "code" : "AUTH-011",
-                      "message" : "Invalid access token.",
-                      "status" : 401
-                    }
-                  },
-                  "AUTH-012" : {
-                    "summary" : "AUTH-012 — 만료 — `POST /api/harucut/reissue` 로 재발급 후 재시도",
-                    "value" : {
-                      "code" : "AUTH-012",
-                      "message" : "Expired access token.",
-                      "status" : 401
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `AUTH-010` — 토큰이 없거나 인증에 실패 _(Authentication failed.)_\n- `AUTH-011` — 액세스 토큰이 아님 (refresh 토큰을 넣은 경우 포함) _(Invalid access token.)_\n- `AUTH-012` — 만료 — `POST /api/harucut/reissue` 로 재발급 후 재시도 _(Expired access token.)_"
-          },
-          "403" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "AUTH-042" : {
-                    "summary" : "AUTH-042 — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다",
-                    "value" : {
-                      "code" : "AUTH-042",
-                      "message" : "This account is blocked.",
-                      "status" : 403
-                    }
-                  },
-                  "GEN-021" : {
-                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자",
-                    "value" : {
-                      "code" : "GEN-021",
-                      "message" : "Access denied.",
-                      "status" : 403
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_"
-          },
-          "404" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "GEN-031" : {
-                    "summary" : "GEN-031 — 토큰은 유효한데 그 계정이 사라짐",
-                    "value" : {
-                      "code" : "GEN-031",
-                      "message" : "Resource not found.",
-                      "status" : 404
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `GEN-031` — 토큰은 유효한데 그 계정이 사라짐 _(Resource not found.)_"
-          }
-        },
-        "security" : [ {
-          "cookieAuth" : [ ]
-        }, {
-          "bearerAuth" : [ ]
-        } ],
-        "summary" : "내 쿠폰 목록",
-        "tags" : [ "쿠폰" ]
-      }
-    },
-    "/api/auth/coupons/redeem" : {
-      "post" : {
-        "description" : "코드를 넣으면 **무료 사용자면 즉시 적용, 이미 유료 사용자면 현재 주기 뒤로 예약**된다.\n응답의 `applied` 로 구분한다.\n\n⚠️ **`applied: false` 는 실패가 아니다.** 200 이고 쿠폰은 정상 등록됐다.\n\"지금 적용됐습니다\"와 \"구독이 끝나는 {startsAt}부터 적용됩니다\"로 문구를 나눠야 한다.\n예약은 돈 내고 쓰는 구독을 무료 쿠폰이 덮어써 강등시키지 않으려는 장치다.\n\n부여 기간은 **항상 1개월 고정**이다. 쿠폰마다 다르게 정할 수 없다.\n\n**거절 사유가 여섯 가지이고 안내가 전부 다르다.** 400 은 쿠폰 자체가 못 쓰는 상태,\n404 는 코드가 틀린 것, 409 셋은 각각 \"상한 소진\" · \"이미 쓴 쿠폰\" · \"예약이 이미 있음\"이다.\nHTTP 상태로 뭉뚱그리지 말고 코드로 분기할 것.\n\n**예약 슬롯은 하나뿐이다**(`COUPON-007`). 예약이 활성화될 때까지 다른 쿠폰을 쓸 수 없다.\n",
-        "operationId" : "redeem_1",
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/RedeemRequest"
-              }
-            }
-          },
-          "required" : true
-        },
-        "responses" : {
-          "200" : {
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResponseRedeemResponse"
-                }
-              }
-            },
-            "description" : "OK"
-          },
-          "400" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "COUPON-004" : {
-                    "summary" : "COUPON-004 — 비활성화됐거나 사용 마감이 지난 쿠폰",
-                    "value" : {
-                      "code" : "COUPON-004",
-                      "message" : "This coupon is inactive or past its redemption deadline.",
-                      "status" : 400
-                    }
-                  },
-                  "GEN-003" : {
-                    "summary" : "GEN-003 — 요청 본문 검증 실패",
-                    "value" : {
-                      "code" : "GEN-003",
-                      "data" : [ {
-                        "field" : "title",
-                        "message" : "제목은 필수입니다."
-                      } ],
-                      "message" : "Validation failed.",
-                      "status" : 400
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ValidationErrorResponse"
-                }
-              }
-            },
-            "description" : "- `COUPON-004` — 비활성화됐거나 사용 마감이 지난 쿠폰 _(This coupon is inactive or past its redemption deadline.)_\n- `GEN-003` — 요청 본문 검증 실패 _(Validation failed.)_"
-          },
-          "401" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "AUTH-010" : {
-                    "summary" : "AUTH-010 — 토큰이 없거나 인증에 실패",
-                    "value" : {
-                      "code" : "AUTH-010",
-                      "message" : "Authentication failed.",
-                      "status" : 401
-                    }
-                  },
-                  "AUTH-011" : {
-                    "summary" : "AUTH-011 — 액세스 토큰이 아님 (refresh 토큰을 넣은 경우 포함)",
-                    "value" : {
-                      "code" : "AUTH-011",
-                      "message" : "Invalid access token.",
-                      "status" : 401
-                    }
-                  },
-                  "AUTH-012" : {
-                    "summary" : "AUTH-012 — 만료 — `POST /api/harucut/reissue` 로 재발급 후 재시도",
-                    "value" : {
-                      "code" : "AUTH-012",
-                      "message" : "Expired access token.",
-                      "status" : 401
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `AUTH-010` — 토큰이 없거나 인증에 실패 _(Authentication failed.)_\n- `AUTH-011` — 액세스 토큰이 아님 (refresh 토큰을 넣은 경우 포함) _(Invalid access token.)_\n- `AUTH-012` — 만료 — `POST /api/harucut/reissue` 로 재발급 후 재시도 _(Expired access token.)_"
-          },
-          "403" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "AUTH-042" : {
-                    "summary" : "AUTH-042 — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다",
-                    "value" : {
-                      "code" : "AUTH-042",
-                      "message" : "This account is blocked.",
-                      "status" : 403
-                    }
-                  },
-                  "GEN-021" : {
-                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자",
-                    "value" : {
-                      "code" : "GEN-021",
-                      "message" : "Access denied.",
-                      "status" : 403
-                    }
-                  },
-                  "GEN-022" : {
-                    "summary" : "GEN-022 — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님",
-                    "value" : {
-                      "code" : "GEN-022",
-                      "message" : "Request origin is not allowed.",
-                      "status" : 403
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_\n- `GEN-022` — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님 _(Request origin is not allowed.)_"
-          },
-          "404" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "COUPON-001" : {
-                    "summary" : "COUPON-001 — 없는 코드 (대소문자·공백은 서버가 맞춰주므로 진짜 오타다)",
-                    "value" : {
-                      "code" : "COUPON-001",
-                      "message" : "The requested coupon does not exist.",
-                      "status" : 404
-                    }
-                  },
-                  "GEN-031" : {
-                    "summary" : "GEN-031 — 토큰은 유효한데 그 계정이 사라짐",
-                    "value" : {
-                      "code" : "GEN-031",
-                      "message" : "Resource not found.",
-                      "status" : 404
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `COUPON-001` — 없는 코드 (대소문자·공백은 서버가 맞춰주므로 진짜 오타다) _(The requested coupon does not exist.)_\n- `GEN-031` — 토큰은 유효한데 그 계정이 사라짐 _(Resource not found.)_"
-          },
-          "409" : {
-            "content" : {
-              "application/json" : {
-                "examples" : {
-                  "COUPON-005" : {
-                    "summary" : "COUPON-005 — 전체 사용 상한에 도달",
-                    "value" : {
-                      "code" : "COUPON-005",
-                      "message" : "This coupon has reached its maximum number of redemptions.",
-                      "status" : 409
-                    }
-                  },
-                  "COUPON-006" : {
-                    "summary" : "COUPON-006 — 이 사용자가 이미 쓴 쿠폰",
-                    "value" : {
-                      "code" : "COUPON-006",
-                      "message" : "You have already redeemed this coupon.",
-                      "status" : 409
-                    }
-                  },
-                  "COUPON-007" : {
-                    "summary" : "COUPON-007 — 아직 시작 안 한 예약 쿠폰이 이미 있음 — 슬롯은 하나뿐",
-                    "value" : {
-                      "code" : "COUPON-007",
-                      "message" : "You already have a reserved coupon grant awaiting activation.",
-                      "status" : 409
-                    }
-                  },
-                  "COUPON-008" : {
-                    "summary" : "COUPON-008 — 만료 시각이 없는 유료 구독이라 예약을 걸 자리가 없음",
-                    "value" : {
-                      "code" : "COUPON-008",
-                      "message" : "Coupons cannot be used on an unlimited subscription.",
-                      "status" : 409
-                    }
-                  }
-                },
-                "schema" : {
-                  "$ref" : "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description" : "- `COUPON-005` — 전체 사용 상한에 도달 _(This coupon has reached its maximum number of redemptions.)_\n- `COUPON-006` — 이 사용자가 이미 쓴 쿠폰 _(You have already redeemed this coupon.)_\n- `COUPON-007` — 아직 시작 안 한 예약 쿠폰이 이미 있음 — 슬롯은 하나뿐 _(You already have a reserved coupon grant awaiting activation.)_\n- `COUPON-008` — 만료 시각이 없는 유료 구독이라 예약을 걸 자리가 없음 _(Coupons cannot be used on an unlimited subscription.)_"
-          }
-        },
-        "security" : [ {
-          "cookieAuth" : [ ]
-        }, {
-          "bearerAuth" : [ ]
-        } ],
-        "summary" : "쿠폰 사용",
-        "tags" : [ "쿠폰" ]
       }
     },
     "/api/auth/devices" : {
@@ -20595,7 +19655,7 @@
     },
     "/api/auth/subscriptions/cancel" : {
       "post" : {
-        "description" : "요청 본문이 없다.\n\n**즉시 강등되지 않는다.** `autoRenew` 가 꺼지고 상태가 `CANCELED` 로 바뀔 뿐,\n이미 결제한 주기(`currentPeriodEnd`)까지는 유료 등급이 그대로 유지된다.\n**환불도 없다.** 해지 버튼 문구를 \"즉시 해지\"가 아니라\n\"다음 결제부터 중단\"으로 쓰는 편이 맞다.\n\n두 가지 이유로 거절될 수 있고 **의미가 다르다.**\n`SUBS-005` 는 이미 해지 예약된 상태(다시 눌렀다),\n`SUBS-006` 은 애초에 끊을 자동갱신이 없는 경우(무료·쿠폰 구독)다.\n후자는 해지 버튼 자체를 안 보여주는 게 맞다.\n",
+        "description" : "요청 본문이 없다.\n\n**즉시 강등되지 않는다.** `autoRenew` 가 꺼지고 상태가 `CANCELED` 로 바뀔 뿐,\n이미 결제한 주기(`currentPeriodEnd`)까지는 유료 등급이 그대로 유지된다.\n**환불도 없다.** 해지 버튼 문구를 \"즉시 해지\"가 아니라\n\"다음 결제부터 중단\"으로 쓰는 편이 맞다.\n\n두 가지 이유로 거절될 수 있고 **의미가 다르다.**\n`SUBS-005` 는 이미 해지 예약된 상태(다시 눌렀다),\n`SUBS-006` 은 애초에 끊을 자동갱신이 없는 경우(무료 구독)다.\n후자는 해지 버튼 자체를 안 보여주는 게 맞다.\n",
         "operationId" : "cancel",
         "responses" : {
           "200" : {
@@ -20721,7 +19781,7 @@
                     }
                   },
                   "SUBS-006" : {
-                    "summary" : "SUBS-006 — 끊을 자동갱신이 없음 (BASIC 또는 쿠폰으로 받은 GRANTED 구독)",
+                    "summary" : "SUBS-006 — 끊을 자동갱신이 없음 (BASIC)",
                     "value" : {
                       "code" : "SUBS-006",
                       "message" : "There is no auto-renewal to cancel for this subscription.",
@@ -20734,7 +19794,7 @@
                 }
               }
             },
-            "description" : "- `SUBS-005` — 이미 해지 예약된 구독 _(The subscription's auto-renewal is already canceled.)_\n- `SUBS-006` — 끊을 자동갱신이 없음 (BASIC 또는 쿠폰으로 받은 GRANTED 구독) _(There is no auto-renewal to cancel for this subscription.)_"
+            "description" : "- `SUBS-005` — 이미 해지 예약된 구독 _(The subscription's auto-renewal is already canceled.)_\n- `SUBS-006` — 끊을 자동갱신이 없음 (BASIC) _(There is no auto-renewal to cancel for this subscription.)_"
           }
         },
         "security" : [ {
@@ -24138,7 +23198,7 @@
     },
     "/api/auth/user/media" : {
       "get" : {
-        "description" : "합성이 끝난 사진들. 최신순 페이징이다.\n\n**프레임과 달리 개수 제한이 없다.** 보관 기간만 적용된다\n(BASIC 3일 · PLUS 3개월 · PRO 무제한). 그래서 BASIC 사용자도 3일 안에 찍은 건 전부 볼 수 있다 —\n프레임을 하나도 저장 못 하는 것과 대조된다.\n\n기간이 지난 사진은 목록에서 빠지고 `totalElements` 에도 안 잡힌다. 지워진 것은 아니다.\n",
+        "description" : "합성이 끝난 사진들. 최신순 페이징이다.\n\n**프레임과 달리 개수 제한이 없다.** 보관 기간만 적용된다\n(BASIC 3일 · PLUS 3개월 · PRO 무제한). 그래서 BASIC 사용자도 3일 안에 찍은 건 전부 볼 수 있다 —\n프레임을 하나도 저장 못 하는 것과 대조된다.\n\n기간이 지난 사진은 목록에서 빠지고 `totalElements` 에도 안 잡힌다. 지워진 것은 아니다.\n\n`month=YYYY-MM` 을 주면 그 달(KST, `createdAt` 기준) 사진만 준다 — 달력 보기용.\n정렬·페이징·응답 모양·보관 기간 제외는 같다(보관 기간이 그 달 중간에 걸리면 그 뒤 것만).\n",
         "operationId" : "getMyMedia",
         "parameters" : [ {
           "description" : "페이지 번호 (0부터)",
@@ -24162,6 +23222,15 @@
             "format" : "int32",
             "type" : "integer"
           }
+        }, {
+          "description" : "이 달(KST)만 — YYYY-MM. 없으면 전체",
+          "example" : "2026-12",
+          "in" : "query",
+          "name" : "month",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
         } ],
         "responses" : {
           "200" : {
@@ -24179,7 +23248,7 @@
               "application/json" : {
                 "examples" : {
                   "GEN-002" : {
-                    "summary" : "GEN-002 — page 가 0 미만이거나 size 가 1 미만",
+                    "summary" : "GEN-002 — page 가 0 미만이거나 size 가 1 미만, month 가 YYYY-MM 이 아님",
                     "value" : {
                       "code" : "GEN-002",
                       "message" : "Invalid input value.",
@@ -24192,7 +23261,7 @@
                 }
               }
             },
-            "description" : "- `GEN-002` — page 가 0 미만이거나 size 가 1 미만 _(Invalid input value.)_"
+            "description" : "- `GEN-002` — page 가 0 미만이거나 size 가 1 미만, month 가 YYYY-MM 이 아님 _(Invalid input value.)_"
           },
           "401" : {
             "content" : {
@@ -32740,9 +31809,6 @@
     "description" : "빌링키 기반 구독 결제와 결제 내역",
     "name" : "결제"
   }, {
-    "description" : "쿠폰 사용과 내 쿠폰 목록",
-    "name" : "쿠폰"
-  }, {
     "description" : "관리자 — 문의·계약·이용권·수동 부여(ManualGrant)·공간 종류(업체/주최자)",
     "name" : "계약·이용권 관리"
   }, {
@@ -32760,9 +31826,6 @@
   }, {
     "description" : "관리자 — 전체 운영 행동 기록",
     "name" : "감사 로그 관리"
-  }, {
-    "description" : "관리자 — 쿠폰 발행·집계·비활성화",
-    "name" : "쿠폰 관리"
   }, {
     "description" : "PG사가 호출한다. 프론트가 부르는 API 가 아니다",
     "name" : "결제 웹훅"

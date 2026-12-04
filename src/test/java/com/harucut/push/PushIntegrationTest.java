@@ -134,7 +134,7 @@ class PushIntegrationTest {
     }
 
     @Test
-    @DisplayName("만료 예고: 3일 뒤 하루 안에 끝나는 해지·쿠폰 구독만, 같은 기간에 한 번만")
+    @DisplayName("만료 예고: 3일 뒤 하루 안에 끝나는 해지 구독만, 같은 기간에 한 번만")
     void expiringNotice() {
         LocalDate today = LocalDate.now(clock);
         UserSubscription canceled = subscriptionRepository.findByUserId(user.getId()).orElseThrow();
@@ -142,12 +142,9 @@ class PushIntegrationTest {
         canceled.cancelAutoRenew();
         UserSubscription renewing = subscriptionRepository.findByUserId(other.getId()).orElseThrow();
         renewing.activatePaid(PlanTier.PLUS, today.minusDays(27).atStartOfDay(), today.plusDays(3).atTime(15, 0));
-        User granted = save("push-grant@harucut.com");
-        UserSubscription grant = subscriptionRepository.findByUserId(granted.getId()).orElseThrow();
-        grant.activateGrant(PlanTier.PRO, today.minusDays(10).atStartOfDay(), today.plusDays(4).atStartOfDay());
         subscriptionRepository.flush();
 
-        // 자동 갱신 중인 구독·D+4 0시에 끝나는 쿠폰은 대상이 아니다
+        // 자동 갱신 중인 구독은 대상이 아니다
         assertThat(noticeService.candidates(today)).containsExactly(canceled.getId());
         assertThat(noticeService.notify(canceled.getId(), today)).isTrue();
         assertThat(noticeService.notify(canceled.getId(), today)).isFalse();
@@ -157,12 +154,6 @@ class PushIntegrationTest {
             assertThat(e.message().type()).isEqualTo(PushType.SUBSCRIPTION_EXPIRING);
             assertThat(e.message().data()).containsEntry("type", "SUBSCRIPTION_EXPIRING");
         });
-
-        // 이어 받을 쿠폰이 예약된 구독은 끝나지 않으니 보내지 않는다(잠근 뒤 다시 보는 조건)
-        grant.activateGrant(PlanTier.PRO, today.atStartOfDay(), today.plusDays(3).atTime(9, 0));
-        grant.reserveGrant(99L);
-        subscriptionRepository.flush();
-        assertThat(noticeService.notify(grant.getId(), today)).isFalse();
     }
 
     private MvcTestResult register(User who, String token, String platform) {

@@ -111,19 +111,13 @@ class StoreSubscriptionIntegrationTest {
     }
 
     @Test
-    @DisplayName("스토어로 구독 중이면 웹 결제는 SUBS-009(data.source), 쿠폰 무료 부여 중에는 스토어 구매가 대신한다")
+    @DisplayName("스토어로 구독 중이면 웹 결제는 SUBS-009(data.source)")
     void sourceRules() {
         assertThat(purchase(user, "PLAY_STORE", PLUS, proof("token-2", PLUS, later, Map.of()))).hasStatusOk();
         assertThat(call(user, "/api/auth/payments/subscribe",
                 "{\"planTier\":\"PRO\",\"authKey\":\"auth\",\"idempotencyKey\":\"k-store\"}")).hasStatus(409).bodyJson()
                 .hasPathSatisfying("$.code", v -> assertThat(v).isEqualTo("SUBS-009"))
                 .hasPathSatisfying("$.data.source", v -> assertThat(v).isEqualTo("PLAY_STORE"));
-
-        UserSubscription coupon = subscriptionRepository.findByUserId(other.getId()).orElseThrow();
-        coupon.activateGrant(PlanTier.PRO, LocalDateTime.now(), later);
-        assertThat(purchase(other, "APP_STORE", PLUS, proof("tx-7", PLUS, later.plusDays(1), Map.of()))).hasStatusOk().bodyJson()
-                .hasPathSatisfying("$.data.source", v -> assertThat(v).isEqualTo("APP_STORE"))
-                .hasPathSatisfying("$.data.planTier", v -> assertThat(v).isEqualTo("PLUS"));
     }
 
     @Test

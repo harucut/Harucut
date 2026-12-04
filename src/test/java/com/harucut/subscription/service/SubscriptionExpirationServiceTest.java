@@ -1,6 +1,5 @@
 package com.harucut.subscription.service;
 
-import com.harucut.coupon.service.GrantActivationService;
 import com.harucut.payment.config.PaymentProperties;
 import com.harucut.payment.entity.BillingKey;
 import com.harucut.payment.enums.BillingKeyStatus;
@@ -43,9 +42,6 @@ class SubscriptionExpirationServiceTest {
     @Mock
     private BillingKeyRepository billingKeyRepository;
 
-    @Mock
-    private GrantActivationService grantActivationService;
-
     private SubscriptionExpirationService service;
 
     @BeforeEach
@@ -55,7 +51,7 @@ class SubscriptionExpirationServiceTest {
         StoreProperties store = mock(StoreProperties.class);
         lenient().when(store.graceDays()).thenReturn(3);
         service = new SubscriptionExpirationService(userSubscriptionRepository, billingKeyRepository,
-                grantActivationService, payment, store);
+                payment, store);
     }
 
     @Test
@@ -75,20 +71,6 @@ class SubscriptionExpirationServiceTest {
         assertThat(subscription.getCurrentPeriodEnd()).isNull();
         assertThat(subscription.isAutoRenew()).isFalse();
         assertThat(billingKey.getStatus()).isEqualTo(BillingKeyStatus.DELETED);
-        then(grantActivationService).shouldHaveNoInteractions();
-    }
-
-    @Test
-    @DisplayName("예약 쿠폰이 있으면 강등 대신 grant를 개시한다 — 빌링키는 건드리지 않는다")
-    void reservedCouponConvertsToGrantAndKeepsBillingKey() {
-        UserSubscription subscription = canceledSubscription();
-        subscription.reserveGrant(77L);
-        given(userSubscriptionRepository.lockById(SUB_ID)).willReturn(Optional.of(subscription));
-
-        service.expire(SUB_ID, BASE_TIME);
-
-        then(grantActivationService).should().activate(subscription, BASE_TIME);
-        then(billingKeyRepository).shouldHaveNoInteractions();
     }
 
     @Test
@@ -98,24 +80,21 @@ class SubscriptionExpirationServiceTest {
 
         service.expire(SUB_ID, BASE_TIME);
 
-        then(grantActivationService).shouldHaveNoInteractions();
         then(billingKeyRepository).shouldHaveNoInteractions();
     }
 
     @Test
-    @DisplayName("#43: 리더가 고른 뒤 갱신이 커밋됐으면(기한 연장·상태 ACTIVE) 잠그고 다시 봐서 건너뛴다 — 강등도 쿠폰 활성화도 없다")
+    @DisplayName("#43: 리더가 고른 뒤 갱신이 커밋됐으면(기한 연장·상태 ACTIVE) 잠그고 다시 봐서 건너뛴다 — 강등하지 않는다")
     void skipsWhenRenewedMeanwhile() {
         UserSubscription renewed = UserSubscription.createBasic(USER_ID);
         renewed.activateStore(SubscriptionSource.APP_STORE, PlanTier.PLUS, SubscriptionStatus.ACTIVE,
                 BASE_TIME.minusMonths(1), BASE_TIME.plusMonths(1), true);
-        renewed.reserveGrant(77L);
         given(userSubscriptionRepository.lockById(SUB_ID)).willReturn(Optional.of(renewed));
 
         service.expire(SUB_ID, BASE_TIME);
 
         assertThat(renewed.getSubscriptionStatus()).isEqualTo(SubscriptionStatus.ACTIVE);
         assertThat(renewed.getSource()).isEqualTo(SubscriptionSource.APP_STORE);
-        then(grantActivationService).shouldHaveNoInteractions();
         then(billingKeyRepository).shouldHaveNoInteractions();
     }
 

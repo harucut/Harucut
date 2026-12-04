@@ -13,8 +13,11 @@ import com.harucut.media.service.UserMediaService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDate;
 
 @Tag(name = "사진 보관함")
 @RestController
@@ -27,19 +30,18 @@ public class UserMediaController {
     @Operation(
             summary = "내 사진 목록",
             description = """
-                    합성이 끝난 사진들. 최신순 페이징이다.
+                    제목 부분 검색과 생성일 범위를 함께 적용한 뒤 최신순으로 페이징한다. 날짜는 시작일과 종료일을 모두 포함한다.
 
                     **프레임과 달리 개수 제한이 없다.** 보관 기간만 적용된다
                     (BASIC 3일 · PLUS 3개월 · PRO 무제한). 그래서 BASIC 사용자도 3일 안에 찍은 건 전부 볼 수 있다 —
                     프레임을 하나도 저장 못 하는 것과 대조된다.
 
+                    기존 month=YYYY-MM 달력 필터와 날짜 범위를 함께 주면 겹치는 기간만 조회한다.
                     기간이 지난 사진은 목록에서 빠지고 `totalElements` 에도 안 잡힌다. 지워진 것은 아니다.
-
-                    `month=YYYY-MM` 을 주면 그 달(KST, `createdAt` 기준) 사진만 준다 — 달력 보기용.
-                    정렬·페이징·응답 모양·보관 기간 제외는 같다(보관 기간이 그 달 중간에 걸리면 그 뒤 것만).
                     """)
     @ApiErrors({
-            "GEN-002: page 가 0 미만이거나 size 가 1 미만, month 가 YYYY-MM 이 아님",
+            "GEN-002: 잘못된 페이지 범위, YYYY-MM 형식이 아닌 month, 시작일이 종료일보다 늦음",
+            "GEN-005: 날짜 또는 페이징 파라미터 형식 오류",
             "GEN-031: 토큰은 유효한데 그 계정이 사라짐"
     })
     @GetMapping
@@ -48,8 +50,13 @@ public class UserMediaController {
             @Parameter(description = "페이지 번호 (0부터)", example = "0") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "페이지 크기 (1 이상)", example = "10") @RequestParam(defaultValue = "10") int size,
             @Parameter(description = "이 달(KST)만 — YYYY-MM. 없으면 전체", example = "2026-12")
-            @RequestParam(required = false) String month) {
-        return Response.ok(userMediaService.getMyMedia(principal.publicId(), page, size, month));
+            @RequestParam(required = false) String month,
+            @Parameter(description = "사진 표시 이름에 포함된 문자열") @RequestParam(required = false) String title,
+            @Parameter(description = "조회 시작일 (한국 날짜)", example = "2026-12-01")
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @Parameter(description = "조회 종료일 (한국 날짜)", example = "2026-12-31")
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+        return Response.ok(userMediaService.getMyMedia(principal.publicId(), page, size, month, title, startDate, endDate));
     }
 
     @Operation(

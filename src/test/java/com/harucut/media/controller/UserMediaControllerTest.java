@@ -58,7 +58,7 @@ class UserMediaControllerTest extends SecurityBeansMockSupport {
     @Test
     @DisplayName("목록이 PageResponse 구조로 직렬화된다")
     void listOk() {
-        given(userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null))
+        given(userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null, null, null, null))
                 .willReturn(new PageResponse<>(List.of(mediaResponse()), 1, 1, 0, 10));
 
         assertThat(mockMvc.get().uri(BASE_URI).cookie(accessCookie()))
@@ -75,7 +75,7 @@ class UserMediaControllerTest extends SecurityBeansMockSupport {
     @Test
     @DisplayName("month 쿼리 파라미터가 서비스로 그대로 넘어간다")
     void monthPassedThrough() {
-        given(userMediaService.getMyMedia(PUBLIC_ID, 1, 30, "2026-12"))
+        given(userMediaService.getMyMedia(PUBLIC_ID, 1, 30, "2026-12", null, null, null))
                 .willReturn(new PageResponse<>(List.of(), 0, 0, 1, 30));
 
         assertThat(mockMvc.get().uri(BASE_URI + "?page=1&size=30&month=2026-12").cookie(accessCookie()))
@@ -85,7 +85,7 @@ class UserMediaControllerTest extends SecurityBeansMockSupport {
     @Test
     @DisplayName("잘못된 page는 400 GEN-002로 나간다")
     void invalidPage() {
-        given(userMediaService.getMyMedia(PUBLIC_ID, -1, 10, null))
+        given(userMediaService.getMyMedia(PUBLIC_ID, -1, 10, null, null, null, null))
                 .willThrow(new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "page must be 0 or greater."));
 
         assertThat(mockMvc.get().uri(BASE_URI + "?page=-1").cookie(accessCookie()))

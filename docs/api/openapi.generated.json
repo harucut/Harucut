@@ -23198,7 +23198,7 @@
     },
     "/api/auth/user/media" : {
       "get" : {
-        "description" : "합성이 끝난 사진들. 최신순 페이징이다.\n\n**프레임과 달리 개수 제한이 없다.** 보관 기간만 적용된다\n(BASIC 3일 · PLUS 3개월 · PRO 무제한). 그래서 BASIC 사용자도 3일 안에 찍은 건 전부 볼 수 있다 —\n프레임을 하나도 저장 못 하는 것과 대조된다.\n\n기간이 지난 사진은 목록에서 빠지고 `totalElements` 에도 안 잡힌다. 지워진 것은 아니다.\n\n`month=YYYY-MM` 을 주면 그 달(KST, `createdAt` 기준) 사진만 준다 — 달력 보기용.\n정렬·페이징·응답 모양·보관 기간 제외는 같다(보관 기간이 그 달 중간에 걸리면 그 뒤 것만).\n",
+        "description" : "제목 부분 검색과 생성일 범위를 함께 적용한 뒤 최신순으로 페이징한다. 날짜는 시작일과 종료일을 모두 포함한다.\n\n**프레임과 달리 개수 제한이 없다.** 보관 기간만 적용된다\n(BASIC 3일 · PLUS 3개월 · PRO 무제한). 그래서 BASIC 사용자도 3일 안에 찍은 건 전부 볼 수 있다 —\n프레임을 하나도 저장 못 하는 것과 대조된다.\n\n기존 month=YYYY-MM 달력 필터와 날짜 범위를 함께 주면 겹치는 기간만 조회한다.\n기간이 지난 사진은 목록에서 빠지고 `totalElements` 에도 안 잡힌다. 지워진 것은 아니다.\n",
         "operationId" : "getMyMedia",
         "parameters" : [ {
           "description" : "페이지 번호 (0부터)",
@@ -23231,6 +23231,34 @@
           "schema" : {
             "type" : "string"
           }
+        }, {
+          "description" : "사진 표시 이름에 포함된 문자열",
+          "in" : "query",
+          "name" : "title",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "조회 시작일 (한국 날짜)",
+          "example" : "2026-12-01",
+          "in" : "query",
+          "name" : "startDate",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        }, {
+          "description" : "조회 종료일 (한국 날짜)",
+          "example" : "2026-12-31",
+          "in" : "query",
+          "name" : "endDate",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
         } ],
         "responses" : {
           "200" : {
@@ -23248,10 +23276,18 @@
               "application/json" : {
                 "examples" : {
                   "GEN-002" : {
-                    "summary" : "GEN-002 — page 가 0 미만이거나 size 가 1 미만, month 가 YYYY-MM 이 아님",
+                    "summary" : "GEN-002 — 잘못된 페이지 범위, YYYY-MM 형식이 아닌 month, 시작일이 종료일보다 늦음",
                     "value" : {
                       "code" : "GEN-002",
                       "message" : "Invalid input value.",
+                      "status" : 400
+                    }
+                  },
+                  "GEN-005" : {
+                    "summary" : "GEN-005 — 날짜 또는 페이징 파라미터 형식 오류",
+                    "value" : {
+                      "code" : "GEN-005",
+                      "message" : "Type mismatch error.",
                       "status" : 400
                     }
                   }
@@ -23261,7 +23297,7 @@
                 }
               }
             },
-            "description" : "- `GEN-002` — page 가 0 미만이거나 size 가 1 미만, month 가 YYYY-MM 이 아님 _(Invalid input value.)_"
+            "description" : "- `GEN-002` — 잘못된 페이지 범위, YYYY-MM 형식이 아닌 month, 시작일이 종료일보다 늦음 _(Invalid input value.)_\n- `GEN-005` — 날짜 또는 페이징 파라미터 형식 오류 _(Type mismatch error.)_"
           },
           "401" : {
             "content" : {

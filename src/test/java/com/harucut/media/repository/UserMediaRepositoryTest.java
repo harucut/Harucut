@@ -136,8 +136,8 @@ class UserMediaRepositoryTest {
             em.clear();
 
             Page<UserMedia> page = userMediaRepository
-                    .findAllByUserAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(
-                            user, cutoff, PageRequest.of(0, 10));
+                    .search(
+                            user, null, cutoff, null, PageRequest.of(0, 10));
 
             assertThat(page.getContent()).extracting(UserMedia::getId)
                     .containsExactly(atCutoff.getId());
@@ -157,7 +157,7 @@ class UserMediaRepositoryTest {
             em.clear();
 
             Page<UserMedia> page = userMediaRepository
-                    .findAllByUserOrderByCreatedAtDesc(user, PageRequest.of(0, 10));
+                    .search(user, null, null, null, PageRequest.of(0, 10));
 
             assertThat(page.getContent()).extracting(UserMedia::getId)
                     .containsExactly(third.getId(), second.getId(), first.getId());
@@ -178,8 +178,8 @@ class UserMediaRepositoryTest {
             em.clear();
 
             Page<UserMedia> page = userMediaRepository
-                    .findAllByUserAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(
-                            user, cutoff, PageRequest.of(0, 2));
+                    .search(
+                            user, null, cutoff, null, PageRequest.of(0, 2));
 
             assertThat(page.getTotalElements()).isEqualTo(3);
             assertThat(page.getTotalPages()).isEqualTo(2);
@@ -203,8 +203,8 @@ class UserMediaRepositoryTest {
             em.clear();
 
             Page<UserMedia> page = userMediaRepository
-                    .findAllByUserAndCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(
-                            user, from, to, PageRequest.of(0, 10));
+                    .search(
+                            user, null, from, to, PageRequest.of(0, 10));
 
             assertThat(page.getContent()).extracting(UserMedia::getId)
                     .containsExactly(last.getId(), first.getId());

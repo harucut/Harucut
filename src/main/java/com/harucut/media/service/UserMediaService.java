@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
@@ -43,25 +44,28 @@ public class UserMediaService {
     private final Clock clock;
 
     @Transactional(readOnly = true)
-    public PageResponse<UserMediaResponse> getMyMedia(String publicId, int page, int size, String month) {
+    public PageResponse<UserMediaResponse> getMyMedia(String publicId, int page, int size, String month, String title,
+                                                      LocalDate startDate, LocalDate endDate) {
         User user = getUser(publicId);
         Pageable pageable = PageRequests.of(page, size);
-        YearMonth yearMonth = parseMonth(month);
-        LocalDateTime cutoff = mediaSubscriptionPolicy.resolveHistoryCutoff(user.getId());
-
-        // 페이징이라 cutoff·달 필터가 쿼리 안에 있어야 전체 개수가 맞는다
-        Page<UserMedia> mediaPage;
-        if (yearMonth != null) {
-            // createdAt 은 서울 시각(TZ=Asia/Seoul)이라 그 달 1일 0시 ~ 다음 달 1일 0시가 곧 KST 한 달이다
-            LocalDateTime monthStart = yearMonth.atDay(1).atStartOfDay();
-            LocalDateTime from = cutoff != null && cutoff.isAfter(monthStart) ? cutoff : monthStart;
-            mediaPage = userMediaRepository.findAllByUserAndCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(
-                    user, from, yearMonth.plusMonths(1).atDay(1).atStartOfDay(), pageable);
-        } else if (cutoff == null) {
-            mediaPage = userMediaRepository.findAllByUserOrderByCreatedAtDesc(user, pageable);
-        } else {
-            mediaPage = userMediaRepository.findAllByUserAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(user, cutoff, pageable);
+        if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "startDate must not be after endDate");
         }
+        YearMonth yearMonth = parseMonth(month);
+        if (yearMonth != null) {
+            LocalDate first = yearMonth.atDay(1);
+            LocalDate last = yearMonth.atEndOfMonth();
+            if (startDate == null || startDate.isBefore(first)) startDate = first;
+            if (endDate == null || endDate.isAfter(last)) endDate = last;
+        }
+        LocalDateTime from = startDate == null ? null : startDate.atStartOfDay();
+        LocalDateTime cutoff = mediaSubscriptionPolicy.resolveHistoryCutoff(user.getId());
+        if (cutoff != null && (from == null || cutoff.isAfter(from))) {
+            from = cutoff;
+        }
+        LocalDateTime until = endDate == null || LocalDate.MAX.equals(endDate) ? null : endDate.plusDays(1).atStartOfDay();
+        String keyword = title == null || title.isBlank() ? null : title.strip();
+        Page<UserMedia> mediaPage = userMediaRepository.search(user, keyword, from, until, pageable);
         return PageResponse.from(mediaPage.map(this::toResponse));
     }
 

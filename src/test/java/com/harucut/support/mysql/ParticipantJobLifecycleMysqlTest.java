@@ -40,6 +40,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockReset;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
@@ -60,6 +61,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -109,9 +111,14 @@ class ParticipantJobLifecycleMysqlTest {
     @Autowired private UserRepository userRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
 
-    @MockitoBean private FileStorageService fileStorageService;
+    // 시험마다 초기화·재스텁하지 않는다 — 앞 시험이 커밋 뒤 맡긴 S3 삭제(S3DeleteListener 의 별도 스레드)가 다음 시험의
+    // 스텁 도중 delete() 를 부르면 Mockito 가 그 void 호출을 스텁 대상으로 잡아 CannotStubVoidMethodWithReturnValue 로 깨진다.
+    // 컨텍스트(이 클래스의 MySQL 컨테이너)마다 한 번, 아직 백그라운드 작업이 없을 때 스텁한다
+    @MockitoBean(reset = MockReset.NONE) private FileStorageService fileStorageService;
     @MockitoBean private RateLimiter rateLimiter;
     @MockitoBean private LambdaComposeExecutor composeExecutor;
+
+    private static final AtomicBoolean storageStubbed = new AtomicBoolean();
 
     private String eventId;
     private Long frameVersionId;
@@ -122,11 +129,13 @@ class ParticipantJobLifecycleMysqlTest {
     void liveEvent() throws Exception {
         png = png();
         given(rateLimiter.tryAcquire(anyString(), anyString(), anyInt(), any())).willReturn(true);
-        given(fileStorageService.presignPut(anyString(), anyString(), anyLong(), any(), anyBoolean()))
-                .willReturn(new PresignedPut("https://s3/put", Map.of(), Instant.now().plusSeconds(600)));
-        given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
-        given(fileStorageService.head(anyString())).willReturn(Optional.of(new StoredObject(png.length, "image/png")));
-        given(fileStorageService.downloadBytes(anyString())).willReturn(png);
+        if (storageStubbed.compareAndSet(false, true)) {
+            given(fileStorageService.presignPut(anyString(), anyString(), anyLong(), any(), anyBoolean()))
+                    .willReturn(new PresignedPut("https://s3/put", Map.of(), Instant.now().plusSeconds(3600)));
+            given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
+            given(fileStorageService.head(anyString())).willReturn(Optional.of(new StoredObject(png.length, "image/png")));
+            given(fileStorageService.downloadBytes(anyString())).willReturn(png);
+        }
 
         String unique = UUID.randomUUID().toString().substring(0, 8);
         User operator = userRepository.save(User.localUser("op-" + unique + "@lifecycle.test", "e", "운영자"));

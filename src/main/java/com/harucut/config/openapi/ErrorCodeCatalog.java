@@ -5,7 +5,6 @@ import com.harucut.auth.exception.AuthErrorCode;
 import com.harucut.booth.exception.BoothErrorCode;
 import com.harucut.common.exception.ErrorCode;
 import com.harucut.common.exception.GlobalErrorCode;
-import com.harucut.coupon.exception.CouponErrorCode;
 import com.harucut.draft.exception.DraftErrorCode;
 import com.harucut.entitlement.exception.EntitlementErrorCode;
 import com.harucut.event.exception.EventErrorCode;
@@ -51,7 +50,6 @@ public final class ErrorCodeCatalog {
                     SubscriptionErrorCode.values(),
                     FrameErrorCode.values(),
                     PaymentErrorCode.values(),
-                    CouponErrorCode.values(),
                     MediaErrorCode.values(),
                     AssetErrorCode.values(),
                     BoothErrorCode.values(),

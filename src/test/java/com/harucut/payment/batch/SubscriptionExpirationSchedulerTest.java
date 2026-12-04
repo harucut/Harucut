@@ -71,7 +71,7 @@ class SubscriptionExpirationSchedulerTest {
         given(paymentProperties.graceDays()).willReturn(3);
         given(storeProperties.graceDays()).willReturn(3);
         given(userSubscriptionRepository.findExpirableIds(any(), any(), any())).willReturn(List.of(1L, 2L));
-        willThrow(new IllegalStateException("쿠폰 없음")).given(subscriptionExpirationService).expire(1L, BASE);
+        willThrow(new IllegalStateException("주입한 실패")).given(subscriptionExpirationService).expire(1L, BASE);
 
         assertThat(scheduler.run(LocalDate.of(2026, 8, 18))).isEqualTo(1);
 

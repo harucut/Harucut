@@ -177,44 +177,5 @@ class UserSubscriptionTest {
             assertThat(subscription.isAutoRenew()).isFalse();
         }
 
-        @Test
-        @DisplayName("activateGrant는 GRANTED로 tier와 주기를 설정하되 자동갱신은 켜지 않는다")
-        void activateGrant() {
-            UserSubscription subscription = UserSubscription.createBasic(USER_ID);
-
-            subscription.activateGrant(PlanTier.PLUS, PERIOD_START, PERIOD_END);
-
-            assertThat(subscription.getPlanTier()).isEqualTo(PlanTier.PLUS);
-            assertThat(subscription.getSubscriptionStatus()).isEqualTo(SubscriptionStatus.GRANTED);
-            assertThat(subscription.getCurrentPeriodStart()).isEqualTo(PERIOD_START);
-            assertThat(subscription.getCurrentPeriodEnd()).isEqualTo(PERIOD_END);
-            assertThat(subscription.isAutoRenew()).isFalse();
-        }
-    }
-
-    @Nested
-    @DisplayName("grant 예약")
-    class GrantReservation {
-
-        @Test
-        @DisplayName("reserveGrant는 예약된 UserCoupon의 PK를 기억한다")
-        void reserveGrant() {
-            UserSubscription subscription = UserSubscription.createBasic(USER_ID);
-
-            subscription.reserveGrant(10L);
-
-            assertThat(subscription.getReservedUserCouponId()).isEqualTo(10L);
-        }
-
-        @Test
-        @DisplayName("clearReservedGrant는 예약을 비운다")
-        void clearReservedGrant() {
-            UserSubscription subscription = UserSubscription.createBasic(USER_ID);
-            subscription.reserveGrant(10L);
-
-            subscription.clearReservedGrant();
-
-            assertThat(subscription.getReservedUserCouponId()).isNull();
-        }
     }
 }

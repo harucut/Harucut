@@ -1,6 +1,5 @@
 package com.harucut.subscription.service;
 
-import com.harucut.coupon.service.GrantActivationService;
 import com.harucut.payment.entity.BillingKey;
 import com.harucut.payment.config.PaymentProperties;
 import com.harucut.payment.enums.BillingKeyStatus;
@@ -22,7 +21,6 @@ public class SubscriptionExpirationService {
 
     private final UserSubscriptionRepository userSubscriptionRepository;
     private final BillingKeyRepository billingKeyRepository;
-    private final GrantActivationService grantActivationService;
     private final PaymentProperties paymentProperties;
     private final StoreProperties storeProperties;
 
@@ -31,11 +29,6 @@ public class SubscriptionExpirationService {
         // 리더가 고른 뒤 갱신(웹 결제·스토어 알림)이 커밋됐을 수 있다 — 행을 잠그고 지금도 만료 대상인지 다시 본다(리더와 같은 조건)
         UserSubscription subscription = userSubscriptionRepository.lockById(subscriptionId).orElse(null);
         if (subscription == null || !isExpirable(subscription, baseTime)) {
-            return;
-        }
-
-        if (subscription.getReservedUserCouponId() != null) {
-            grantActivationService.activate(subscription, baseTime);
             return;
         }
 
@@ -53,7 +46,7 @@ public class SubscriptionExpirationService {
         SubscriptionStatus status = subscription.getSubscriptionStatus();
         SubscriptionSource source = subscription.getSource();
         boolean store = source == SubscriptionSource.APP_STORE || source == SubscriptionSource.PLAY_STORE;
-        if ((status == SubscriptionStatus.CANCELED || status == SubscriptionStatus.GRANTED) && !end.isAfter(baseTime)) {
+        if (status == SubscriptionStatus.CANCELED && !end.isAfter(baseTime)) {
             return true;
         }
         if (status == SubscriptionStatus.PAST_DUE && (source == null || source == SubscriptionSource.WEB)

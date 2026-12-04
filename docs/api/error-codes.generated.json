@@ -115,38 +115,6 @@
   "status" : 403,
   "message" : "The event has reached its booth device limit."
 }, {
-  "code" : "COUPON-001",
-  "status" : 404,
-  "message" : "The requested coupon does not exist."
-}, {
-  "code" : "COUPON-002",
-  "status" : 409,
-  "message" : "A coupon with this code already exists."
-}, {
-  "code" : "COUPON-003",
-  "status" : 400,
-  "message" : "Coupon grant tier must be PLUS or PRO."
-}, {
-  "code" : "COUPON-004",
-  "status" : 400,
-  "message" : "This coupon is inactive or past its redemption deadline."
-}, {
-  "code" : "COUPON-005",
-  "status" : 409,
-  "message" : "This coupon has reached its maximum number of redemptions."
-}, {
-  "code" : "COUPON-006",
-  "status" : 409,
-  "message" : "You have already redeemed this coupon."
-}, {
-  "code" : "COUPON-007",
-  "status" : 409,
-  "message" : "You already have a reserved coupon grant awaiting activation."
-}, {
-  "code" : "COUPON-008",
-  "status" : 409,
-  "message" : "Coupons cannot be used on an unlimited subscription."
-}, {
   "code" : "DRAFT-001",
   "status" : 409,
   "message" : "The draft was saved from another device."

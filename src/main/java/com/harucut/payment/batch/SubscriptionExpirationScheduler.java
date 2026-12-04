@@ -15,7 +15,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * 구독 만료 — 기한이 지난 구독을 하나씩 무료로 내린다(예약 쿠폰이 있으면 grant 로). 건마다 SubscriptionExpirationService.expire 가
+ * 구독 만료 — 기한이 지난 구독을 하나씩 무료로 내린다. 건마다 SubscriptionExpirationService.expire 가
  * 제 트랜잭션이라 한 건이 터져도 그 건만 롤백되고 나머지는 계속된다. 중복 기동은 막지 않는다(UserDeletionScheduler 와 같다)
  */
 @Slf4j

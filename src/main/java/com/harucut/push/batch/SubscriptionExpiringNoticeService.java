@@ -17,11 +17,10 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Set;
 
 /**
- * 구독 만료 3일 전 푸시(SUBSCRIPTION_EXPIRING). 대상은 갱신되지 않는 구독 — 자동 갱신을 끈(CANCELED)·쿠폰(GRANTED) 구독이
- * {@code 오늘+3일} 하루 안에 끝날 때다. 이어 받을 쿠폰이 예약된 구독은 끝나지 않으니 뺀다.
+ * 구독 만료 3일 전 푸시(SUBSCRIPTION_EXPIRING). 대상은 갱신되지 않는 구독 — 자동 갱신을 끈(CANCELED) 구독이
+ * {@code 오늘+3일} 하루 안에 끝날 때다.
  *
  * <p>만료 배치는 기한이 지난 다음 날 02:30 에 강등한다 — 기한이 D+3 이면 D+4 새벽이다.
  */
@@ -30,7 +29,6 @@ import java.util.Set;
 public class SubscriptionExpiringNoticeService {
 
     static final int DAYS_BEFORE = 3;
-    private static final Set<SubscriptionStatus> NOT_RENEWING = Set.of(SubscriptionStatus.CANCELED, SubscriptionStatus.GRANTED);
 
     private final EntityManager entityManager;
     private final UserSubscriptionRepository userSubscriptionRepository;
@@ -42,16 +40,16 @@ public class SubscriptionExpiringNoticeService {
     public List<Long> candidates(LocalDate today) {
         return entityManager.createQuery("""
                         select s.id from UserSubscription s
-                        where s.subscriptionStatus in :statuses and s.reservedUserCouponId is null
+                        where s.subscriptionStatus = :status
                             and s.currentPeriodEnd >= :from and s.currentPeriodEnd < :to
                         """, Long.class)
-                .setParameter("statuses", NOT_RENEWING)
+                .setParameter("status", SubscriptionStatus.CANCELED)
                 .setParameter("from", windowStart(today))
                 .setParameter("to", windowStart(today).plusDays(1))
                 .getResultList();
     }
 
-    // 잠금 순서: 구독 행 → push_dedup. 고른 뒤 재구독·쿠폰 예약·기간 변경이 커밋됐을 수 있어 잠그고 다시 본다.
+    // 잠금 순서: 구독 행 → push_dedup. 고른 뒤 재구독·기간 변경이 커밋됐을 수 있어 잠그고 다시 본다.
     // 같은 기간(기한)에 한 번만 — 키에 기한을 넣어, 기간이 바뀌면 새 기간에서 다시 알린다
     @Transactional
     public boolean notify(Long subscriptionId, LocalDate today) {
@@ -72,8 +70,7 @@ public class SubscriptionExpiringNoticeService {
     static boolean isTarget(UserSubscription subscription, LocalDate today) {
         LocalDateTime end = subscription.getCurrentPeriodEnd();
         LocalDateTime from = windowStart(today);
-        return NOT_RENEWING.contains(subscription.getSubscriptionStatus())
-                && subscription.getReservedUserCouponId() == null
+        return subscription.getSubscriptionStatus() == SubscriptionStatus.CANCELED
                 && end != null && !end.isBefore(from) && end.isBefore(from.plusDays(1));
     }
 

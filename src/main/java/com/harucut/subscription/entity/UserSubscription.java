@@ -48,9 +48,6 @@ public class UserSubscription extends BaseEntity {
     @Version
     private Long version;
 
-    @Column(name = "reserved_user_coupon_id")
-    private Long reservedUserCouponId;
-
     // 유료 등급의 출처 — BASIC·만료면 null. 웹만 우리 갱신 배치가 청구한다(ADR-0011 §2)
     @Enumerated(EnumType.STRING)
     @Column(length = 20)
@@ -114,16 +111,6 @@ public class UserSubscription extends BaseEntity {
         this.autoRenew = false;
     }
 
-    // 쿠폰 무료 부여 — 카드가 없으므로 autoRenew=false
-    public void activateGrant(PlanTier planTier, LocalDateTime start, LocalDateTime end) {
-        this.source = SubscriptionSource.COUPON;
-        this.planTier = planTier;
-        this.subscriptionStatus = SubscriptionStatus.GRANTED;
-        this.currentPeriodStart = start;
-        this.currentPeriodEnd = end;
-        this.autoRenew = false;
-    }
-
     // 스토어 구독 — 결제·갱신은 스토어가 한다. 상태는 스토어 구매의 상태를 그대로 옮긴다(자동갱신 끔 = CANCELED, 결제 재시도 = PAST_DUE)
     public void activateStore(SubscriptionSource source, PlanTier planTier, SubscriptionStatus status, LocalDateTime start,
                               LocalDateTime end, boolean autoRenew) {
@@ -153,13 +140,5 @@ public class UserSubscription extends BaseEntity {
         }
         // 경계 포함: now == currentPeriodEnd 도 만료로 본다
         return now.isBefore(currentPeriodEnd) ? planTier : PlanTier.BASIC;
-    }
-
-    public void reserveGrant(Long userCouponId) {
-        this.reservedUserCouponId = userCouponId;
-    }
-
-    public void clearReservedGrant() {
-        this.reservedUserCouponId = null;
     }
 }

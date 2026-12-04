@@ -1,12 +1,7 @@
 package com.harucut.auth.batch;
 
 import com.harucut.auth.service.RefreshTokenService;
-import com.harucut.coupon.entity.Coupon;
-import com.harucut.coupon.entity.UserCoupon;
-import com.harucut.coupon.repository.CouponRepository;
-import com.harucut.coupon.repository.UserCouponRepository;
 import com.harucut.subscription.entity.UserSubscription;
-import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.repository.UserSubscriptionRepository;
 import com.harucut.support.UserFixtures;
 import com.harucut.terms.handler.TermsAgreementDeletionHandler;
@@ -46,12 +41,6 @@ class UserDeletionSchedulerIntegrationTest {
     @Autowired
     private UserSubscriptionRepository userSubscriptionRepository;
 
-    @Autowired
-    private CouponRepository couponRepository;
-
-    @Autowired
-    private UserCouponRepository userCouponRepository;
-
     @MockitoBean
     private RefreshTokenService refreshTokenService;
 
@@ -66,9 +55,6 @@ class UserDeletionSchedulerIntegrationTest {
         User waiting = newDeleteRequestedUser("batch-waiting@harucut.com", LocalDateTime.of(2030, 1, 5, 0, 0));
         User active = userRepository.save(UserFixtures.localUser("batch-active@harucut.com", "encoded"));
         userSubscriptionRepository.save(UserSubscription.createBasic(expired.getId()));
-        Coupon coupon = couponRepository.save(
-                Coupon.create("배치 테스트", "BATCH-DEL-1", PlanTier.PRO, null, null));
-        userCouponRepository.save(UserCoupon.redeemed(coupon, expired.getId(), LocalDateTime.of(2030, 1, 1, 0, 0)));
 
         scheduler.run(runDate);
 
@@ -76,8 +62,6 @@ class UserDeletionSchedulerIntegrationTest {
         assertThat(anonymized.getUserStatus()).isEqualTo(UserStatus.DELETED);
         assertThat(anonymized.getEmail()).isEqualTo("deleted_" + expired.getId() + "@harucut.local");
         assertThat(userSubscriptionRepository.findByUserId(expired.getId())).isEmpty();
-        assertThat(userCouponRepository.findAll())
-                .noneMatch(row -> row.getUserId().equals(expired.getId()));
         then(refreshTokenService).should().revokeAll(expired.getPublicId());
 
         // 6일밖에 안 된 요청과 멀쩡한 사용자는 그대로다

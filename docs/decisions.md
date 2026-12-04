@@ -320,6 +320,18 @@
 
 ---
 
+## 2026-12-04 — 쿠폰 도메인을 통째로 걷어 낸다 (V41)
+
+- **배경**: 사용자 결정(2026-12-04, FE 세션 전달): 「쿠폰 아예 삭제해 / 당장 안쓸거같아 / ddl로도 db에서 아예 삭제」. FE 는 마이페이지 등록 칸·couponApi·BFF 경로를 먼저 지웠다. 쿠폰은 패키지 하나가 아니라 구독에 출처 `COUPON`·상태 `GRANTED`·예약 열 `reserved_user_coupon_id` 로 스며 있었고, 갱신·만료 배치와 스토어 동기화가 예약 쿠폰을 이어 받는 분기를 가졌다.
+- **후보**:
+  - 엔드포인트만 닫고 테이블·enum 은 둔다 — 다시 켜기 쉽지만 안 쓰는 분기가 결제 사슬에 남는다
+  - 전부 지운다 (선택)
+- **선택**: `com.harucut.coupon` 패키지와 `GrantActivationService` 분기, `SubscriptionSource.COUPON`·`SubscriptionStatus.GRANTED`·`reservedUserCouponId`, 오류 코드 COUPON-001~008, OpenAPI 태그 둘을 지운다. V41 은 남은 쿠폰 구독을 `expireToFree` 와 같은 값(BASIC·EXPIRED)으로 거둔 뒤 enum 을 줄이고 예약 열을 지우며 `user_coupon` → `coupon` 순으로 DROP 한다(`CouponDropMigrationMysqlTest`).
+- **포기한 것**: 운영에 아직 쿠폰으로 받은 유료 기간이 남아 있으면 V41 배포 순간 BASIC 으로 끝난다(환불·이전 없음) — 그래서 운영 행 수를 확인한 뒤에 배포한다. 무료 등급 부여 수단이 없어진다(위 2026-08 «수동 등급 부여 공백도 쿠폰 도메인으로 해소됐다»가 다시 공백이다). 되살리려면 테이블·enum·배치 분기를 새 마이그레이션과 함께 다시 만들어야 한다.
+- **다시 볼 시점**: 무료 등급 부여가 다시 필요해지면 쿠폰을 되살리기보다 관리자 수동 부여(계약·이용권의 ManualGrant 처럼)를 먼저 본다.
+
+---
+
 ## 기록 후보 (아직 안 씀)
 
 - **정기결제 갱신 청구의 전달 보장 방식** — **결론은 이미 코드에 있고, 글로만 안 옮겼다.**

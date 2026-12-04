@@ -1,10 +1,5 @@
 package com.harucut.payment.batch;
 
-import com.harucut.coupon.entity.Coupon;
-import com.harucut.coupon.entity.UserCoupon;
-import com.harucut.coupon.enums.UserCouponStatus;
-import com.harucut.coupon.repository.CouponRepository;
-import com.harucut.coupon.repository.UserCouponRepository;
 import com.harucut.payment.entity.BillingKey;
 import com.harucut.payment.entity.PaymentOrder;
 import com.harucut.payment.enums.OrderStatus;
@@ -69,12 +64,6 @@ class SubscriptionRenewalSchedulerIntegrationTest {
     @Autowired
     private BillingKeyRepository billingKeyRepository;
 
-    @Autowired
-    private CouponRepository couponRepository;
-
-    @Autowired
-    private UserCouponRepository userCouponRepository;
-
     @MockitoBean
     private PaymentGateway paymentGateway;
 
@@ -87,8 +76,6 @@ class SubscriptionRenewalSchedulerIntegrationTest {
         paymentRepository.deleteAll();
         paymentOrderRepository.deleteAll();
         billingKeyRepository.deleteAll();
-        userCouponRepository.deleteAll();
-        couponRepository.deleteAll();
         userSubscriptionRepository.deleteAll();
     }
 
@@ -199,36 +186,6 @@ class SubscriptionRenewalSchedulerIntegrationTest {
         UserSubscription subscription = userSubscriptionRepository.findByUserId(user.getId()).orElseThrow();
         assertThat(subscription.getSubscriptionStatus()).isEqualTo(SubscriptionStatus.PAST_DUE);
         assertThat(subscription.getCurrentPeriodEnd()).isEqualTo(originalPeriodEnd);
-    }
-
-    @Test
-    @DisplayName("예약 쿠폰이 있으면 청구 대신 grant로 전환된다 — PG는 불리지 않는다")
-    void reservedCouponConvertsToGrant() {
-        LocalDate runDate = LocalDate.of(2031, 4, 10);
-        LocalDateTime base = runDate.atStartOfDay();
-        User user = saveUser("renewal-coupon@harucut.com");
-        Coupon coupon = couponRepository.save(
-                Coupon.create("갱신 배치 쿠폰", "BATCH-RENEW-1", PlanTier.PRO, null, null));
-        UserCoupon userCoupon = userCouponRepository.save(
-                UserCoupon.reserved(coupon, user.getId(), base.minusDays(3)));
-        UserSubscription subscription = UserSubscription.createBasic(user.getId());
-        subscription.activatePaid(PlanTier.PLUS, base.minusMonths(1), base);
-        subscription.reserveGrant(userCoupon.getId());
-        userSubscriptionRepository.save(subscription);
-        saveBillingKey(user, "bk-unused");   // 카드가 있어도 쿠폰이 우선이다
-
-        scheduler.run(runDate);
-
-        UserSubscription granted = userSubscriptionRepository.findByUserId(user.getId()).orElseThrow();
-        assertThat(granted.getSubscriptionStatus()).isEqualTo(SubscriptionStatus.GRANTED);
-        assertThat(granted.getPlanTier()).isEqualTo(PlanTier.PRO);
-        assertThat(granted.getCurrentPeriodStart()).isEqualTo(base);
-        assertThat(granted.getCurrentPeriodEnd()).isEqualTo(base.plusMonths(1));
-        assertThat(granted.getReservedUserCouponId()).isNull();
-        assertThat(userCouponRepository.findById(userCoupon.getId()).orElseThrow().getStatus())
-                .isEqualTo(UserCouponStatus.REDEEMED);
-        assertThat(paymentOrderRepository.findAll()).isEmpty();
-        then(paymentGateway).shouldHaveNoInteractions();
     }
 
     @Test

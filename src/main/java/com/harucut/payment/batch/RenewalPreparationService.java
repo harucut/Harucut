@@ -1,6 +1,5 @@
 package com.harucut.payment.batch;
 
-import com.harucut.coupon.service.GrantActivationService;
 import com.harucut.payment.entity.PaymentOrder;
 import com.harucut.payment.enums.BillingKeyStatus;
 import com.harucut.payment.enums.OrderStatus;
@@ -33,19 +32,12 @@ public class RenewalPreparationService {
     private final PaymentOrderRepository paymentOrderRepository;
     private final BillingKeyRepository billingKeyRepository;
     private final PlanPricingProperties planPricingProperties;
-    private final GrantActivationService grantActivationService;
 
     @Transactional
     public void prepare(Long subscriptionId, LocalDateTime baseTime) {
-        // 리더가 고른 뒤 스토어 등록·갱신이 커밋됐을 수 있다 — 행을 잠그고 리더와 같은 조건을 다시 본다(아니면 쿠폰도 청구도 없이 건너뛴다)
+        // 리더가 고른 뒤 스토어 등록·갱신이 커밋됐을 수 있다 — 행을 잠그고 리더와 같은 조건을 다시 본다(아니면 청구 없이 건너뛴다)
         UserSubscription subscription = userSubscriptionRepository.lockById(subscriptionId).orElse(null);
         if (subscription == null || !isRenewable(subscription, baseTime)) {
-            return;
-        }
-
-        // 예약 쿠폰이 있으면 이번 주기는 청구 대신 grant 전환
-        if (subscription.getReservedUserCouponId() != null) {
-            grantActivationService.activate(subscription, baseTime);
             return;
         }
 

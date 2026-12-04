@@ -25,8 +25,7 @@ public record SubscriptionResponse(
                 `ACTIVE` 정상 구독 중 ·
                 `CANCELED` 자동갱신 해지 예약(주기 끝까지는 유료) ·
                 `PAST_DUE` 정기결제 실패 ·
-                `EXPIRED` 만료되어 BASIC 으로 강등됨 ·
-                `GRANTED` 쿠폰으로 받은 무료 구독""",
+                `EXPIRED` 만료되어 BASIC 으로 강등됨""",
                 example = "ACTIVE")
         SubscriptionStatus status,
 
@@ -44,8 +43,7 @@ public record SubscriptionResponse(
 
         @Schema(description = """
                 유료 등급의 출처 — 어디서 관리(해지)하는지 안내할 때 쓴다. **BASIC·만료면 키 자체가 없다.**
-                `WEB` 웹 정기결제(해지 API) · `APP_STORE` 앱스토어 · `PLAY_STORE` 구글 플레이(각 스토어 구독 관리에서 해지 — 해지 API 는 `SUBS-009`) ·
-                `COUPON` 쿠폰 무료 부여""",
+                `WEB` 웹 정기결제(해지 API) · `APP_STORE` 앱스토어 · `PLAY_STORE` 구글 플레이(각 스토어 구독 관리에서 해지 — 해지 API 는 `SUBS-009`)""",
                 example = "WEB")
         SubscriptionSource source,
 

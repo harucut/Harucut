@@ -97,7 +97,7 @@ class OpenApiDocumentTest {
         void declarationOrderIsPreserved() {
             assertThat(declaredTags("1-user"))
                     .startsWith("인증 · 이메일 인증", "인증 · 가입 · 로그인", "인증 · 토큰")
-                    .endsWith("쿠폰");
+                    .endsWith("결제");
         }
 
         @Test

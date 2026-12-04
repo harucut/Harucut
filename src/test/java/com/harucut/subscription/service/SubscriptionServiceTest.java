@@ -179,20 +179,6 @@ class SubscriptionServiceTest {
         }
 
         @Test
-        @DisplayName("쿠폰(GRANTED) 구독도 해지할 자동갱신이 없다 — SUBS-006")
-        void grantedHasNothingToCancel() {
-            UserSubscription subscription = UserSubscription.createBasic(USER_ID);
-            subscription.activateGrant(PlanTier.PLUS,
-                    LocalDateTime.of(2026, 8, 1, 0, 0), LocalDateTime.of(2026, 9, 1, 0, 0));
-            givenSubscription(subscription);
-
-            assertThatThrownBy(() -> service.cancelAutoRenew(PUBLIC_ID))
-                    .isInstanceOf(BusinessException.class)
-                    .extracting("errorCode")
-                    .isEqualTo(SubscriptionErrorCode.NO_AUTO_RENEWAL_TO_CANCEL);
-        }
-
-        @Test
         @DisplayName("구독 행이 없으면 SUBS-004를 던진다")
         void noSubscription() {
             givenUser();

@@ -1,7 +1,6 @@
 package com.harucut.subscription.store.service;
 
 import com.harucut.common.exception.BusinessException;
-import com.harucut.coupon.service.GrantActivationService;
 import com.harucut.payment.enums.OrderStatus;
 import com.harucut.payment.enums.OrderType;
 import com.harucut.payment.exception.PaymentErrorCode;
@@ -45,7 +44,7 @@ import java.util.Optional;
  * 이후 갱신·자동갱신 끔·결제 재시도·만료·환불은 스토어 알림이 같은 경로로 반영한다.
  *
  * <p>규칙: 한 구매는 한 계정(다른 계정에 묶였거나 다른 계정 표시가 실렸으면 SUBS-008), 유료 출처는 하나(웹·다른 스토어로 구독 중이면
- * SUBS-009 + data.source — 쿠폰 무료 부여는 스토어 구매가 대신한다). 잠금 순서는 늘 구독 행 → 스토어 구매 행.
+ * SUBS-009 + data.source). 잠금 순서는 늘 구독 행 → 스토어 구매 행.
  */
 @Slf4j
 @Service
@@ -59,7 +58,6 @@ public class StoreSubscriptionService {
     private final PlayStoreVerifier playStoreVerifier;
     private final StoreProperties properties;
     private final WebhookReceiptRepository receiptRepository;
-    private final GrantActivationService grantActivationService;
     private final PaymentOrderRepository paymentOrderRepository;
     private final Clock clock;
     private final TransactionTemplate transaction;
@@ -208,10 +206,10 @@ public class StoreSubscriptionService {
             return true;   // 이미 반영한 소식이거나, 동기화할 구독이 없다
         }
         UserSubscription subscription = locked.get();
-        // 이 스토어가 구독의 출처면 늘 맞추고(연장·강등), 지금 무료·쿠폰이면 유효한 구매로 다시 올린다. 웹·다른 스토어로 구독 중이면 구매만 갱신
+        // 이 스토어가 구독의 출처면 늘 맞추고(연장·강등), 지금 무료면 유효한 구매로 다시 올린다. 웹·다른 스토어로 구독 중이면 구매만 갱신
         SubscriptionSource active = activeSource(subscription, now);
         boolean drivenByThis = subscription.getSource() == verified.platform().source();
-        boolean free = active == null || active == SubscriptionSource.COUPON;
+        boolean free = active == null;
         if (drivenByThis || free && purchase.grantsAt(now)) {
             sync(subscription, userId, verified.platform(), now);
         }
@@ -287,19 +285,14 @@ public class StoreSubscriptionService {
             };
             subscription.activateStore(platform.source(), purchase.getPlanTier(), status, now, purchase.getExpiresAt(), purchase.isAutoRenew());
         } else if (subscription.getSource() == platform.source()) {
-            // 예약 쿠폰이 있으면 강등 대신 이어 받는다 — 만료 배치(SubscriptionExpirationService)와 같은 규칙
-            if (subscription.getReservedUserCouponId() != null) {
-                grantActivationService.activate(subscription, now);
-            } else {
-                subscription.expireToFree();
-            }
+            subscription.expireToFree();
         }
     }
 
-    // 웹·다른 스토어로 지금 유료 등급을 받고 있으면 SUBS-009 — 쿠폰 무료 부여는 스토어 구매가 대신한다
+    // 웹·다른 스토어로 지금 유료 등급을 받고 있으면 SUBS-009
     private static void requireNoOtherSource(UserSubscription subscription, StorePlatform platform, LocalDateTime now) {
         SubscriptionSource active = activeSource(subscription, now);
-        if (active != null && active != SubscriptionSource.COUPON && active != platform.source()) {
+        if (active != null && active != platform.source()) {
             throw new BusinessException(SubscriptionErrorCode.SUBSCRIBED_ELSEWHERE, "다른 출처로 구독 중", Map.of("source", active));
         }
     }

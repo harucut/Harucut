@@ -29,13 +29,12 @@ public interface UserSubscriptionRepository extends JpaRepository<UserSubscripti
             """)
     List<Long> findRenewableIds(@Param("baseTime") LocalDateTime baseTime);
 
-    // 만료 배치의 대상 — CANCELED·GRANTED 는 기한에, 웹 PAST_DUE 는 유예(payment.grace-days) 뒤에, 스토어 구독은 갱신 알림이 없는 채 유예(billing.store.grace-days)가 지나면.
+    // 만료 배치의 대상 — CANCELED 는 기한에, 웹 PAST_DUE 는 유예(payment.grace-days) 뒤에, 스토어 구독은 갱신 알림이 없는 채 유예(billing.store.grace-days)가 지나면.
     // SubscriptionExpirationService.isExpirable 이 처리 직전에 같은 조건을 다시 본다 — 둘을 같이 바꿀 것
     @Query("""
             select s.id from UserSubscription s
             where s.currentPeriodEnd is not null
-              and ((s.subscriptionStatus in (com.harucut.subscription.enums.SubscriptionStatus.CANCELED,
-                                             com.harucut.subscription.enums.SubscriptionStatus.GRANTED)
+              and ((s.subscriptionStatus = com.harucut.subscription.enums.SubscriptionStatus.CANCELED
                     and s.currentPeriodEnd <= :baseTime)
                 or (s.subscriptionStatus = com.harucut.subscription.enums.SubscriptionStatus.PAST_DUE
                     and (s.source is null or s.source = com.harucut.subscription.enums.SubscriptionSource.WEB)

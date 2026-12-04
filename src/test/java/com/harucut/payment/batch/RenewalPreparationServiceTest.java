@@ -1,6 +1,5 @@
 package com.harucut.payment.batch;
 
-import com.harucut.coupon.service.GrantActivationService;
 import com.harucut.payment.entity.BillingKey;
 import com.harucut.payment.entity.PaymentOrder;
 import com.harucut.payment.enums.BillingKeyStatus;
@@ -53,15 +52,12 @@ class RenewalPreparationServiceTest {
     @Mock
     private BillingKeyRepository billingKeyRepository;
 
-    @Mock
-    private GrantActivationService grantActivationService;
-
     private RenewalPreparationService service;
 
     @BeforeEach
     void setUp() {
         service = new RenewalPreparationService(userSubscriptionRepository, paymentOrderRepository,
-                billingKeyRepository, new PlanPricingProperties(0, 3900, 9900), grantActivationService);
+                billingKeyRepository, new PlanPricingProperties(0, 3900, 9900));
     }
 
     @Test
@@ -93,22 +89,7 @@ class RenewalPreparationServiceTest {
 
         service.prepare(SUB_ID, BASE_TIME);
 
-        then(grantActivationService).shouldHaveNoInteractions();
         then(paymentOrderRepository).shouldHaveNoInteractions();
-    }
-
-    @Test
-    @DisplayName("예약 쿠폰이 있으면 청구 대신 grant를 개시한다 — 주문은 만들지 않는다")
-    void reservedCouponActivatesGrantInsteadOfCharging() {
-        UserSubscription subscription = activePlus();
-        subscription.reserveGrant(77L);
-        givenSubscription(subscription);
-
-        service.prepare(SUB_ID, BASE_TIME);
-
-        then(grantActivationService).should().activate(subscription, BASE_TIME);
-        then(paymentOrderRepository).shouldHaveNoInteractions();
-        then(billingKeyRepository).shouldHaveNoInteractions();
     }
 
     @Test
@@ -156,18 +137,16 @@ class RenewalPreparationServiceTest {
     }
 
     @Test
-    @DisplayName("#43: 리더가 고른 뒤 스토어 등록이 커밋됐으면(출처 APP_STORE) 잠그고 다시 봐서 건너뛴다 — 예약 쿠폰을 쓰지도, 주문을 만들지도 않는다")
+    @DisplayName("#43: 리더가 고른 뒤 스토어 등록이 커밋됐으면(출처 APP_STORE) 잠그고 다시 봐서 건너뛴다 — 주문을 만들지 않는다")
     void skipsWhenSwitchedToStore() {
         UserSubscription store = UserSubscription.createBasic(USER_ID);
         store.activateStore(SubscriptionSource.APP_STORE, PlanTier.PLUS, SubscriptionStatus.ACTIVE,
                 BASE_TIME.minusDays(1), BASE_TIME.plusMonths(1), true);
-        store.reserveGrant(77L);
         ReflectionTestUtils.setField(store, "id", SUB_ID);
         givenSubscription(store);
 
         service.prepare(SUB_ID, BASE_TIME);
 
-        then(grantActivationService).shouldHaveNoInteractions();
         then(paymentOrderRepository).should(never()).save(any());
         assertThat(store.getSource()).isEqualTo(SubscriptionSource.APP_STORE);
     }

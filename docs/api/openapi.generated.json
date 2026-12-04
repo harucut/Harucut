@@ -23198,7 +23198,7 @@
     },
     "/api/auth/user/media" : {
       "get" : {
-        "description" : "합성이 끝난 사진들. 최신순 페이징이다.\n\n**프레임과 달리 개수 제한이 없다.** 보관 기간만 적용된다\n(BASIC 3일 · PLUS 3개월 · PRO 무제한). 그래서 BASIC 사용자도 3일 안에 찍은 건 전부 볼 수 있다 —\n프레임을 하나도 저장 못 하는 것과 대조된다.\n\n기간이 지난 사진은 목록에서 빠지고 `totalElements` 에도 안 잡힌다. 지워진 것은 아니다.\n",
+        "description" : "합성이 끝난 사진들. 최신순 페이징이다.\n\n**프레임과 달리 개수 제한이 없다.** 보관 기간만 적용된다\n(BASIC 3일 · PLUS 3개월 · PRO 무제한). 그래서 BASIC 사용자도 3일 안에 찍은 건 전부 볼 수 있다 —\n프레임을 하나도 저장 못 하는 것과 대조된다.\n\n기간이 지난 사진은 목록에서 빠지고 `totalElements` 에도 안 잡힌다. 지워진 것은 아니다.\n\n`month=YYYY-MM` 을 주면 그 달(KST, `createdAt` 기준) 사진만 준다 — 달력 보기용.\n정렬·페이징·응답 모양·보관 기간 제외는 같다(보관 기간이 그 달 중간에 걸리면 그 뒤 것만).\n",
         "operationId" : "getMyMedia",
         "parameters" : [ {
           "description" : "페이지 번호 (0부터)",
@@ -23222,6 +23222,15 @@
             "format" : "int32",
             "type" : "integer"
           }
+        }, {
+          "description" : "이 달(KST)만 — YYYY-MM. 없으면 전체",
+          "example" : "2026-12",
+          "in" : "query",
+          "name" : "month",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
         } ],
         "responses" : {
           "200" : {
@@ -23239,7 +23248,7 @@
               "application/json" : {
                 "examples" : {
                   "GEN-002" : {
-                    "summary" : "GEN-002 — page 가 0 미만이거나 size 가 1 미만",
+                    "summary" : "GEN-002 — page 가 0 미만이거나 size 가 1 미만, month 가 YYYY-MM 이 아님",
                     "value" : {
                       "code" : "GEN-002",
                       "message" : "Invalid input value.",
@@ -23252,7 +23261,7 @@
                 }
               }
             },
-            "description" : "- `GEN-002` — page 가 0 미만이거나 size 가 1 미만 _(Invalid input value.)_"
+            "description" : "- `GEN-002` — page 가 0 미만이거나 size 가 1 미만, month 가 YYYY-MM 이 아님 _(Invalid input value.)_"
           },
           "401" : {
             "content" : {

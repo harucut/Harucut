@@ -184,6 +184,32 @@ class UserMediaRepositoryTest {
             assertThat(page.getTotalElements()).isEqualTo(3);
             assertThat(page.getTotalPages()).isEqualTo(2);
         }
+
+        @Test
+        @DisplayName("달 범위는 [from, to) — 1일 0시는 포함, 다음 달 1일 0시는 제외, 최신순")
+        void monthRange() {
+            User user = persistUser("owner@harucut.com");
+            LocalDateTime from = LocalDateTime.of(2026, 11, 1, 0, 0);
+            LocalDateTime to = LocalDateTime.of(2026, 12, 1, 0, 0);
+            UserMedia first = persistMedia(user, "uploads/first.png");
+            UserMedia last = persistMedia(user, "uploads/last.png");
+            UserMedia prevMonth = persistMedia(user, "uploads/prev.png");
+            UserMedia nextMonth = persistMedia(user, "uploads/next.png");
+            em.flush();
+            setCreatedAt(first.getId(), from);
+            setCreatedAt(last.getId(), to.minusNanos(1000));
+            setCreatedAt(prevMonth.getId(), from.minusSeconds(1));
+            setCreatedAt(nextMonth.getId(), to);
+            em.clear();
+
+            Page<UserMedia> page = userMediaRepository
+                    .findAllByUserAndCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(
+                            user, from, to, PageRequest.of(0, 10));
+
+            assertThat(page.getContent()).extracting(UserMedia::getId)
+                    .containsExactly(last.getId(), first.getId());
+            assertThat(page.getTotalElements()).isEqualTo(2);
+        }
     }
 
     @Nested

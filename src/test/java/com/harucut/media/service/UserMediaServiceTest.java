@@ -19,6 +19,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -95,7 +97,7 @@ class UserMediaServiceTest {
     void unknownUser() {
         given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.empty());
 
-        assertThatThrownBy(() -> userMediaService.getMyMedia(PUBLIC_ID, 0, 10))
+        assertThatThrownBy(() -> userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(GlobalErrorCode.NOT_FOUND);
@@ -116,7 +118,7 @@ class UserMediaServiceTest {
             given(fileStorageService.generatePresignedGetUrl(KEY)).willReturn(VIEW_URL);
             given(fileStorageService.generatePresignedDownloadUrl(KEY, "이름.png")).willReturn(SIGNED_URL);
 
-            PageResponse<UserMediaResponse> result = userMediaService.getMyMedia(PUBLIC_ID, 0, 10);
+            PageResponse<UserMediaResponse> result = userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null);
 
             assertThat(result.content()).singleElement()
                     .satisfies(item -> {
@@ -141,7 +143,7 @@ class UserMediaServiceTest {
             given(fileStorageService.generatePresignedGetUrl(KEY)).willReturn(VIEW_URL);
             given(fileStorageService.generatePresignedDownloadUrl(KEY, "이름.png")).willReturn(SIGNED_URL);
 
-            PageResponse<UserMediaResponse> result = userMediaService.getMyMedia(PUBLIC_ID, 0, 10);
+            PageResponse<UserMediaResponse> result = userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null);
 
             assertThat(result.content()).singleElement()
                     .satisfies(item -> assertThat(item.thumbnailUrl()).isEqualTo(THUMB_URL));
@@ -157,10 +159,55 @@ class UserMediaServiceTest {
                     eq(user), eq(cutoff), any(Pageable.class)))
                     .willReturn(new PageImpl<>(List.of(), PageRequest.of(0, 10), 0));
 
-            PageResponse<UserMediaResponse> result = userMediaService.getMyMedia(PUBLIC_ID, 0, 10);
+            PageResponse<UserMediaResponse> result = userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null);
 
             assertThat(result.totalElements()).isZero();
             then(userMediaRepository).should(never()).findAllByUserOrderByCreatedAtDesc(any(), any());
+        }
+
+        @Test
+        @DisplayName("month가 있으면 그 달 1일 0시 ~ 다음 달 1일 0시 범위 쿼리를 쓴다")
+        void monthUsesRangeQuery() {
+            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(mediaSubscriptionPolicy.resolveHistoryCutoff(1L)).willReturn(null);
+            given(userMediaRepository.findAllByUserAndCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(
+                    eq(user), eq(LocalDateTime.of(2026, 12, 1, 0, 0)), eq(LocalDateTime.of(2027, 1, 1, 0, 0)), any(Pageable.class)))
+                    .willReturn(new PageImpl<>(List.of(), PageRequest.of(0, 10), 0));
+
+            assertThat(userMediaService.getMyMedia(PUBLIC_ID, 0, 10, "2026-12").totalElements()).isZero();
+            then(userMediaRepository).should(never()).findAllByUserOrderByCreatedAtDesc(any(), any());
+        }
+
+        @Test
+        @DisplayName("보관 기간 cutoff가 그 달 안이면 cutoff부터, 그 달 전이면 1일부터")
+        void monthStartsAtLaterOfCutoffAndFirstDay() {
+            LocalDateTime cutoff = LocalDateTime.of(2026, 12, 10, 9, 30);
+            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(mediaSubscriptionPolicy.resolveHistoryCutoff(1L)).willReturn(cutoff);
+            given(userMediaRepository.findAllByUserAndCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(
+                    any(), any(), any(), any(Pageable.class)))
+                    .willReturn(new PageImpl<>(List.of(), PageRequest.of(0, 10), 0));
+
+            userMediaService.getMyMedia(PUBLIC_ID, 0, 10, "2026-12");
+            userMediaService.getMyMedia(PUBLIC_ID, 0, 10, "2027-01");
+
+            then(userMediaRepository).should().findAllByUserAndCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(
+                    eq(user), eq(cutoff), eq(LocalDateTime.of(2027, 1, 1, 0, 0)), any(Pageable.class));
+            then(userMediaRepository).should().findAllByUserAndCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(
+                    eq(user), eq(LocalDateTime.of(2027, 1, 1, 0, 0)), eq(LocalDateTime.of(2027, 2, 1, 0, 0)), any(Pageable.class));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"2026-1", "2026-13", "2026-00", "2026/12", "202612", "", "+12026-01", "2026-12-01"})
+        @DisplayName("month가 YYYY-MM이 아니면 GEN-002이고 쿼리는 나가지 않는다")
+        void invalidMonthRejected(String month) {
+            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+
+            assertThatThrownBy(() -> userMediaService.getMyMedia(PUBLIC_ID, 0, 10, month))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+            then(userMediaRepository).shouldHaveNoInteractions();
         }
 
         @Test
@@ -168,7 +215,7 @@ class UserMediaServiceTest {
         void negativePageRejected() {
             given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
 
-            assertThatThrownBy(() -> userMediaService.getMyMedia(PUBLIC_ID, -1, 10))
+            assertThatThrownBy(() -> userMediaService.getMyMedia(PUBLIC_ID, -1, 10, null))
                     .isInstanceOf(BusinessException.class)
                     .extracting("errorCode")
                     .isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);

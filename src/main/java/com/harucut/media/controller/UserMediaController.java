@@ -34,17 +34,22 @@ public class UserMediaController {
                     프레임을 하나도 저장 못 하는 것과 대조된다.
 
                     기간이 지난 사진은 목록에서 빠지고 `totalElements` 에도 안 잡힌다. 지워진 것은 아니다.
+
+                    `month=YYYY-MM` 을 주면 그 달(KST, `createdAt` 기준) 사진만 준다 — 달력 보기용.
+                    정렬·페이징·응답 모양·보관 기간 제외는 같다(보관 기간이 그 달 중간에 걸리면 그 뒤 것만).
                     """)
     @ApiErrors({
-            "GEN-002: page 가 0 미만이거나 size 가 1 미만",
+            "GEN-002: page 가 0 미만이거나 size 가 1 미만, month 가 YYYY-MM 이 아님",
             "GEN-031: 토큰은 유효한데 그 계정이 사라짐"
     })
     @GetMapping
     public Response<PageResponse<UserMediaResponse>> getMyMedia(
             @AuthenticationPrincipal AuthenticatedUser principal,
             @Parameter(description = "페이지 번호 (0부터)", example = "0") @RequestParam(defaultValue = "0") int page,
-            @Parameter(description = "페이지 크기 (1 이상)", example = "10") @RequestParam(defaultValue = "10") int size) {
-        return Response.ok(userMediaService.getMyMedia(principal.publicId(), page, size));
+            @Parameter(description = "페이지 크기 (1 이상)", example = "10") @RequestParam(defaultValue = "10") int size,
+            @Parameter(description = "이 달(KST)만 — YYYY-MM. 없으면 전체", example = "2026-12")
+            @RequestParam(required = false) String month) {
+        return Response.ok(userMediaService.getMyMedia(principal.publicId(), page, size, month));
     }
 
     @Operation(

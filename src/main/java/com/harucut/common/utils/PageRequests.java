@@ -5,7 +5,7 @@ import com.harucut.common.exception.GlobalErrorCode;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 
-public class PageRequests {
+public final class PageRequests {
 
     private PageRequests() {
     }

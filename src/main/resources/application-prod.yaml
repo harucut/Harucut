@@ -1,5 +1,5 @@
 spring:
-  # 기존 운영 DB 는 baseline 편입(ADR-0005 §3) 전에 이 설정으로 뜨면 기동에서 죽는다 — 스키마가 망가지는 것보다 낫다
+  # 운영 DB 는 Flyway 에 편입돼 있다(ADR-0005). 편입하지 않은 DB 에 이 설정으로 뜨면 기동에서 죽는다 — 스키마가 망가지는 것보다 낫다
   flyway:
     enabled: ${FLYWAY_ENABLED:true}
   datasource:

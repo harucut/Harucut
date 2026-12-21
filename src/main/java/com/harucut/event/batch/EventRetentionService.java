@@ -83,7 +83,7 @@ public class EventRetentionService {
             purged += isolated("결과 정리", event, () -> purge(event.getId()), 0);
         }
         // 재생 기간이 지난 작업의 입력 행만 — 그 안에서는 같은 합성 요청을 다시 보내면 기존 작업을 돌려줘야 한다
-        Integer inputs = transaction.execute(status -> assetRepository.deleteSettledCaptureInputs(now().minus(CAPTURE_INPUT_REPLAY)));
+        Integer inputs = transaction.execute(status -> assetRepository.deleteSettledCaptureInputs(LocalDateTime.now(clock).minus(CAPTURE_INPUT_REPLAY)));
         int archived = 0;
         for (Event event : eventRepository.findAllByStatusIn(EnumSet.of(EventStatus.LIVE, EventStatus.CAPTURE_CLOSED))) {
             if (isolated("보관 종료", event, () -> archiveIfDone(event.getId()), false)) {
@@ -91,7 +91,7 @@ public class EventRetentionService {
             }
         }
         int cleaned = 0;
-        for (Event event : eventRepository.findAllByStatusAndArchivedAtBefore(EventStatus.ARCHIVED, now().minus(CLEANUP_AFTER_ARCHIVE))) {
+        for (Event event : eventRepository.findAllByStatusAndArchivedAtBefore(EventStatus.ARCHIVED, LocalDateTime.now(clock).minus(CLEANUP_AFTER_ARCHIVE))) {
             if (isolated("부가 행 정리", event, () -> {
                 cleanupArchived(event.getId());
                 return true;
@@ -123,7 +123,7 @@ public class EventRetentionService {
                 if (retentionDays == null) {
                     return 0;
                 }
-                LocalDateTime now = now();
+                LocalDateTime now = LocalDateTime.now(clock);
                 List<ComposeJob> jobs = composeJobRepository.findPurgeable(eventId, now, PageRequest.of(0, batchSize));
                 for (ComposeJob job : jobs) {
                     // purged_at 만 원자적으로 — 엔티티를 고쳐 저장하면 그사이 커밋된 삭제 요청(deleted_at)을 덮는다
@@ -152,11 +152,11 @@ public class EventRetentionService {
             }
             // 상시 캠페인은 운영자가 촬영을 끝내야(CAPTURE_CLOSED) 대상이 된다 — 종료 시각으로 저절로 닫지 않는다(ADR-0009 §4)
             boolean captureOver = event.getStatus() == EventStatus.CAPTURE_CLOSED
-                    || (!event.isAlwaysOn() && event.getCaptureEndsAt() != null && !now().isBefore(event.getCaptureEndsAt()));
+                    || (!event.isAlwaysOn() && event.getCaptureEndsAt() != null && !LocalDateTime.now(clock).isBefore(event.getCaptureEndsAt()));
             if (!captureOver || !composeJobRepository.lockVisibleJobIds(eventId).isEmpty()) {
                 return false;
             }
-            event.archive(now());
+            event.archive(LocalDateTime.now(clock));
             return true;
         }));
     }
@@ -169,10 +169,6 @@ public class EventRetentionService {
                     .filter(device -> !device.isRevoked())
                     .forEach(BoothDevice::revoke);
         });
-    }
-
-    private LocalDateTime now() {
-        return LocalDateTime.now(clock);
     }
 
     public record Result(int purgedResults, int deletedCaptureInputs, int archivedEvents, int cleanedEvents) {

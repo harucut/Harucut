@@ -35,10 +35,7 @@ public class RefreshTokenService {
             throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
         }
 
-        // refresh 토큰에는 기기 세션이 반드시 실린다
-        if (claims.sessionId() == null) {
-            throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
-        }
+        // refresh 토큰에는 기기 세션이 반드시 실린다 — 없으면 parse 가 AUTH-011 로 거절한다
         IssuedToken candidate = jwtTokenService.createRefreshToken(claims.publicId(), claims.sessionId());
         RotationResult result = repository.rotate(claims.publicId(), claims.sessionId(), refreshToken, candidate);
 
@@ -68,15 +65,12 @@ public class RefreshTokenService {
 
     /** 이 refresh 토큰의 기기 세션만 끊는다 — 그 기기의 로그아웃 */
     public void revokeSession(JwtClaims refreshClaims) {
-        if (refreshClaims.sessionId() != null) {
-            repository.delete(refreshClaims.publicId(), refreshClaims.sessionId());
-        }
+        repository.delete(refreshClaims.publicId(), refreshClaims.sessionId());
     }
 
-    /** 이 refresh 토큰이 지금 살아 있는 기기 세션의 것인가. 세션이 없는 옛 형식 토큰은 아니다 */
+    /** 이 refresh 토큰이 지금 살아 있는 기기 세션의 것인가 */
     public boolean isCurrent(JwtClaims refreshClaims, String presented) {
-        return refreshClaims.sessionId() != null
-                && repository.isCurrent(refreshClaims.publicId(), refreshClaims.sessionId(), presented);
+        return repository.isCurrent(refreshClaims.publicId(), refreshClaims.sessionId(), presented);
     }
 
     /** 모든 기기 세션을 끊는다 — 전체 로그아웃·비밀번호 변경·탈퇴 */

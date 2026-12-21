@@ -33,7 +33,7 @@ public interface AssetRepository extends JpaRepository<Asset, Long> {
     // 작업에 묶인 서버 생성 문구 — 같은 멱등키 재요청이 문구 스냅샷을 대조한다
     @Query("select a from Asset a where a.boundComposeJobId = :jobId "
             + "and a.purpose = com.harucut.asset.enums.AssetPurpose.TEXT_RENDER and a.origin = com.harucut.asset.enums.AssetOrigin.SERVER")
-    java.util.Optional<Asset> findServerTextRenderByJob(@Param("jobId") Long jobId);
+    Optional<Asset> findServerTextRenderByJob(@Param("jobId") Long jobId);
 
     // 이 key 들 중 자산 행이 있는 것 — 자산이 된 key 는 프레임 정리가 아니라 미참조 자산 정리 배치가 지운다
     @Query("select a.s3Key from Asset a where a.s3Key in :keys")

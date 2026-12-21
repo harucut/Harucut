@@ -1,5 +1,7 @@
 package com.harucut.support.mysql;
 
+import com.harucut.support.ComposeFixtures;
+import com.harucut.support.EventFixtures;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.entitlement.dto.EntitlementDtos;
 import com.harucut.entitlement.exception.EntitlementErrorCode;
@@ -7,13 +9,9 @@ import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.entitlement.service.ContractService;
 import com.harucut.entitlement.service.EntitlementService;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.entity.Event;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.enums.FrameType;
-import com.harucut.media.compose.ComposeSpec;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.participant.entity.Participant;
@@ -24,26 +22,17 @@ import com.harucut.user.repository.UserRepository;
 import com.harucut.workspace.dto.WorkspaceResponse;
 import com.harucut.workspace.service.WorkspaceService;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
 import java.time.OffsetDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -51,20 +40,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * ADR-0009 §5 검수(O04) — 기업 잔량 1·두 행사 각각 배분 잔량 있음에서 동시 접수 2건 → 정확히 1건만 성공(실제 MySQL).
  * 부모 행을 잡아 둔 채 두 예약을 출발시켜 둘 다 부모 UPDATE 에서 기다리게 하고 푼다. 진 쪽은 교착이 아니라 ENT-002 여야 한다.
  */
-@Tag("mysql")
-@Testcontainers
-@SpringBootTest(properties = {
-        "spring.flyway.enabled=true",
-        "spring.jpa.hibernate.ddl-auto=validate",
-})
-@ActiveProfiles("test")
+@MysqlTest
 @DisplayName("기업 총량·행사 배분 동시 접수 — 실제 MySQL")
 class AllocationConcurrencyMysqlTest {
 
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql();
 
     @Autowired private EntitlementService entitlementService;
     @Autowired private ContractService contractService;
@@ -100,7 +82,7 @@ class AllocationConcurrencyMysqlTest {
         Long jobA = job(a, "a-1");
         Long jobB = job(b, "b-1");
 
-        List<Throwable> failures = raceBehind(() -> entitlementRepository.lockById(parent),
+        List<Throwable> failures = Races.raceBehind(transactionManager, () -> entitlementRepository.lockById(parent),
                 () -> entitlementService.reserve(jobA, a),
                 () -> entitlementService.reserve(jobB, b));
 
@@ -117,7 +99,7 @@ class AllocationConcurrencyMysqlTest {
         String child = contractService.allocate(s.admin().getPublicId(), s.parentId(), new EntitlementDtos.AllocationRequest(s.a().getPublicId(), 6))
                 .entitlementId();
 
-        List<Throwable> failures = raceBehind(() -> entitlementRepository.lockById(s.parent()),
+        List<Throwable> failures = Races.raceBehind(transactionManager, () -> entitlementRepository.lockById(s.parent()),
                 () -> contractService.resize(s.admin().getPublicId(), child, new EntitlementDtos.AllocationResizeRequest(3)),
                 () -> contractService.resize(s.admin().getPublicId(), child, new EntitlementDtos.AllocationResizeRequest(3)));
 
@@ -131,7 +113,7 @@ class AllocationConcurrencyMysqlTest {
     void concurrentDuplicateAllocation() throws Exception {
         Setup s = setup("dup", 10);
 
-        List<Throwable> failures = raceBehind(() -> entitlementRepository.lockById(s.parent()),
+        List<Throwable> failures = Races.raceBehind(transactionManager, () -> entitlementRepository.lockById(s.parent()),
                 () -> contractService.allocate(s.admin().getPublicId(), s.parentId(), new EntitlementDtos.AllocationRequest(s.a().getPublicId(), 4)),
                 () -> contractService.allocate(s.admin().getPublicId(), s.parentId(), new EntitlementDtos.AllocationRequest(s.a().getPublicId(), 4)));
 
@@ -150,7 +132,7 @@ class AllocationConcurrencyMysqlTest {
                 .entitlementId();
         contractService.allocate(s.admin().getPublicId(), s.parentId(), new EntitlementDtos.AllocationRequest(s.b().getPublicId(), 2));
 
-        List<Throwable> failures = raceBehind(() -> entitlementRepository.lockById(s.parent()),
+        List<Throwable> failures = Races.raceBehind(transactionManager, () -> entitlementRepository.lockById(s.parent()),
                 () -> contractService.revoke(s.admin().getPublicId(), child, "취소"),
                 () -> contractService.revoke(s.admin().getPublicId(), child, "취소"));
 
@@ -167,7 +149,7 @@ class AllocationConcurrencyMysqlTest {
 
         // 부모 인덱스의 맨 끝 빈 구간을 먼저 잡아 두 배분의 insert 를 멈춰 세운다 — 범위 잠금 읽기로 중복을 검사하면
         // 두 배분이 그 구간에 gap lock 을 함께 잡은 채 서로의 insert 를 기다려 교착된다
-        List<Throwable> failures = raceBehind(() -> jdbcTemplate.queryForList(
+        List<Throwable> failures = Races.raceBehind(transactionManager, () -> jdbcTemplate.queryForList(
                         "select entitlement_id from entitlement where parent_entitlement_id = ? for update", Long.MAX_VALUE),
                 () -> contractService.allocate(first.admin().getPublicId(), first.parentId(), new EntitlementDtos.AllocationRequest(first.a().getPublicId(), 3)),
                 () -> contractService.allocate(second.admin().getPublicId(), second.parentId(), new EntitlementDtos.AllocationRequest(second.a().getPublicId(), 3)));
@@ -191,7 +173,7 @@ class AllocationConcurrencyMysqlTest {
         Long contractId = contractRepository.findByPublicId(contract.contractId()).orElseThrow().getId();
         String parentId = entitlementRepository.findAllByContractId(contractId).getFirst().getPublicId();
 
-        List<Throwable> failures = raceBehind(() -> contractRepository.lockStatus(contractId),
+        List<Throwable> failures = Races.raceBehind(transactionManager, () -> contractRepository.lockStatus(contractId),
                 () -> contractService.allocate(admin.getPublicId(), parentId, new EntitlementDtos.AllocationRequest(a.getPublicId(), 3)),
                 () -> contractService.changeStatus(admin.getPublicId(), contract.contractId(), com.harucut.entitlement.enums.ContractStatus.ENDED));
 
@@ -218,57 +200,14 @@ class AllocationConcurrencyMysqlTest {
 
     private Event event(User owner, WorkspaceResponse org, String slug) {
         EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings(slug, slug, null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings(slug, slug));
         return eventRepository.findByPublicId(created.eventId()).orElseThrow();
     }
 
     private Long job(Event event, String key) {
         Participant participant = participantRepository.save(Participant.byod(event.getId()));
         return composeJobRepository.save(ComposeJob.forParticipant(participant.getId(), "uploads/events/e/", 1L, key,
-                List.of("a", "b", "c", "d"), new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#FFF"),
-                        FrameType.CLASSIC.getLayout().slots(), List.of(false, false, false, false), List.of()),
+                List.of("a", "b", "c", "d"), ComposeFixtures.spec(),
                 event.getId(), null, null, null)).getId();
-    }
-
-    private List<Throwable> raceBehind(Runnable lock, Runnable a, Runnable b) throws Exception {
-        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
-        CountDownLatch locked = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-        CompletableFuture<Void> holder = CompletableFuture.runAsync(() -> transaction.executeWithoutResult(status -> {
-            lock.run();
-            locked.countDown();
-            await(release);
-        }));
-        assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
-        CompletableFuture<Throwable> first = CompletableFuture.supplyAsync(() -> attempt(a));
-        CompletableFuture<Throwable> second = CompletableFuture.supplyAsync(() -> attempt(b));
-        Thread.sleep(1000);   // 둘 다 부모 UPDATE 에서 기다리는 중
-        release.countDown();
-        holder.get(20, TimeUnit.SECONDS);
-        List<Throwable> failures = new ArrayList<>();
-        for (CompletableFuture<Throwable> f : List.of(first, second)) {
-            Throwable failure = f.get(30, TimeUnit.SECONDS);
-            if (failure != null) {
-                failures.add(failure);
-            }
-        }
-        return failures;
-    }
-
-    private static Throwable attempt(Runnable action) {
-        try {
-            action.run();
-            return null;
-        } catch (RuntimeException e) {
-            return e;
-        }
-    }
-
-    private static void await(CountDownLatch latch) {
-        try {
-            latch.await(20, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 }

@@ -1,7 +1,8 @@
 package com.harucut.project;
 
-import com.harucut.common.exception.BusinessException;
-import com.harucut.common.exception.ErrorCode;
+import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventFixtures;
+import static com.harucut.support.ApiAssertions.assertCode;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EffectiveSettingsResponse;
@@ -13,9 +14,6 @@ import com.harucut.event.entity.EventExperienceVersion;
 import com.harucut.event.repository.EventExperienceVersionRepository;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.project.dto.ProjectDtos;
@@ -31,7 +29,6 @@ import com.harucut.workspace.enums.WorkspaceType;
 import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.WorkspaceService;
 import jakarta.persistence.EntityManager;
-import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -47,7 +44,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /*
  * P3-1 — 프로젝트와 브랜드 기본값 상속을 실제 JPA 로 본다(ADR-0009 §2).
@@ -83,8 +79,7 @@ class ProjectIntegrationTest {
         org = workspaceService.createOrganization(owner.getPublicId(), "웨딩홀");
         TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId());
         frameVersionId = frameVersionService.publish(owner.getPublicId(), frameService.createFrame(owner.getPublicId(),
-                new FrameCreateRequest("프레임", null, S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", FrameType.CLASSIC,
-                        null, null, new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId())).frameId())
+                FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId())
                 .frameVersionId();
     }
 
@@ -130,8 +125,7 @@ class ProjectIntegrationTest {
                 objectMapper.convertValue(Map.of("theme", Map.of("colors", Map.of("bg", "#333333"))),
                         com.harucut.event.dto.InheritableSettings.class)));
 
-        EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(), new EventSettings("행사", "inherit-1",
-                null, null, null, null, null, null, null, null, null, null, project.projectId(), null));
+        EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(), EventFixtures.settings("행사", "inherit-1", project.projectId()));
         assertThat(created.settings().projectId()).isEqualTo(project.projectId());
         assertThat(created.settings().resultRetentionDays()).isEqualTo(60);
         assertThat(created.settings().byodEnabled()).isTrue();   // 어디에도 없으면 서버 기본값
@@ -197,8 +191,7 @@ class ProjectIntegrationTest {
         projectService.patch(owner.getPublicId(), project.projectId(), json(Map.of("archived", true)));
         // 이미 그 프로젝트인 행사는 그대로 둔다(다시 같은 값을 보내도 된다)
         assertThat(patch(event, Map.of("projectId", project.projectId())).settings().projectId()).isEqualTo(project.projectId());
-        assertCode(() -> eventService.create(owner.getPublicId(), org.workspaceId(), new EventSettings("x", "rules-2",
-                null, null, null, null, null, null, null, null, null, null, project.projectId(), null)), ProjectErrorCode.PROJECT_ARCHIVED);
+        assertCode(() -> eventService.create(owner.getPublicId(), org.workspaceId(), EventFixtures.settings("x", "rules-2", project.projectId())), ProjectErrorCode.PROJECT_ARCHIVED);
         assertCode(() -> eventService.cloneEvent(owner.getPublicId(), event.eventId(), "복제", "rules-3"), ProjectErrorCode.PROJECT_ARCHIVED);
 
         eventService.publish(owner.getPublicId(), event.eventId());
@@ -210,8 +203,7 @@ class ProjectIntegrationTest {
         WorkspaceResponse strangerOrg = workspaceService.createOrganization(stranger.getPublicId(), "남의 공간");
         ProjectDtos.Project foreign = projectService.create(stranger.getPublicId(), strangerOrg.workspaceId(),
                 new ProjectDtos.CreateRequest("남의 것", null));
-        assertCode(() -> eventService.create(owner.getPublicId(), org.workspaceId(), new EventSettings("x", "rules-4",
-                null, null, null, null, null, null, null, null, null, null, foreign.projectId(), null)), GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertCode(() -> eventService.create(owner.getPublicId(), org.workspaceId(), EventFixtures.settings("x", "rules-4", foreign.projectId())), GlobalErrorCode.INVALID_INPUT_VALUE);
         assertCode(() -> projectService.patch(owner.getPublicId(), foreign.projectId(), json(Map.of("name", "x"))), GlobalErrorCode.NOT_FOUND);
     }
 
@@ -219,8 +211,7 @@ class ProjectIntegrationTest {
     @DisplayName("맞지 않는 값({\"resultRetentionDays\":\"invalid\"} 등)은 500 이 아니라 400 GEN-002 — 공간·프로젝트 기본값, 행사 PATCH")
     void malformedValuesAreBadRequest() {
         ProjectDtos.Project project = projectService.create(owner.getPublicId(), org.workspaceId(), new ProjectDtos.CreateRequest("봄", null));
-        EventResponse event = eventService.create(owner.getPublicId(), org.workspaceId(), new EventSettings("행사", "malformed-1",
-                null, null, null, null, null, null, null, null, null, null, null, null));
+        EventResponse event = eventService.create(owner.getPublicId(), org.workspaceId(), EventFixtures.settings("행사", "malformed-1"));
 
         assertCode(() -> projectService.patchWorkspaceDefaults(owner.getPublicId(), org.workspaceId(),
                 objectMapper.readTree("{\"resultRetentionDays\":\"invalid\"}")), GlobalErrorCode.INVALID_INPUT_VALUE);
@@ -231,12 +222,8 @@ class ProjectIntegrationTest {
     }
 
     private EventResponse ready(String slug, String projectId) {
-        EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(), new EventSettings("행사", slug,
-                null, null, null, null, null, null, null, null, null, null, projectId, null));
-        return patch(created, Map.of(
-                "allowedLayouts", List.of("CLASSIC"),
-                "frames", List.of(Map.of("frameVersionId", frameVersionId, "layoutType", "CLASSIC", "isDefault", true)),
-                "consentItems", List.of(Map.of("code", "c", "version", 1, "title", "t", "required", true, "body", "b"))));
+        EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(), EventFixtures.settings("행사", slug, projectId));
+        return patch(created, EventFixtures.publishable(frameVersionId));
     }
 
     private EventResponse patch(EventResponse event, Map<String, Object> settings) {
@@ -254,9 +241,5 @@ class ProjectIntegrationTest {
 
     private JsonNode json(Map<String, Object> value) {
         return objectMapper.valueToTree(value);
-    }
-
-    private static void assertCode(ThrowableAssert.ThrowingCallable call, ErrorCode code) {
-        assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(code));
     }
 }

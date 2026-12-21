@@ -53,8 +53,8 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-restclient'   // 카카오 unlink 아웃바운드 호출용 RestClient.Builder 자동구성
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-data-redis'
-    // 스키마 변경의 단일 출처. 기본은 꺼져 있다(spring.flyway.enabled) — 운영 baseline 편입 전에는
-    // ddl-auto update 가 계속 스키마를 맞춘다. docs/adr-0005-flyway-adoption.md
+    // 스키마 변경의 단일 출처. 운영(prod)은 Flyway 켬 + ddl-auto validate 다. 공통 기본은 꺼져 있어(spring.flyway.enabled)
+    // 로컬은 ddl-auto update, 시험은 H2 create-drop 으로 뜬다. docs/adr-0005-flyway-adoption.md
     implementation 'org.springframework.boot:spring-boot-starter-flyway'
     runtimeOnly 'org.flywaydb:flyway-mysql'
     implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.1.0'   // Boot 4.1 대응 버전. 2.x는 Boot 3 전용이라 여기서는 안 뜬다

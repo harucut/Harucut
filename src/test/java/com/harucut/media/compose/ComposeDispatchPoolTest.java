@@ -1,7 +1,6 @@
 package com.harucut.media.compose;
 
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.enums.FrameType;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.support.UserFixtures;
@@ -63,7 +62,7 @@ class ComposeDispatchPoolTest {
                 transactionTemplate.executeWithoutResult(status -> {
                     Long jobId = saveJob();
                     eventPublisher.publishEvent(new ComposeRequestedEvent(jobId, spec(), keys(), "uploads/r.jpg", "uploads/t.jpg",
-                            ImageFormat.JPEG));
+                            ImageFormat.JPEG, null, null, null));
                     await(allHoldConnections);   // 셋 다 커넥션을 쥔 채 함께 커밋한다
                 });
                 return System.nanoTime() - startedAt;
@@ -89,8 +88,7 @@ class ComposeDispatchPoolTest {
     }
 
     private static ComposeSpec spec() {
-        return new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#112233"), FrameType.CLASSIC.getLayout().slots(),
-                List.of(false, false, false, false), List.of());
+        return ComposeFixtures.spec("#112233");
     }
 
     private static void await(CyclicBarrier barrier) {

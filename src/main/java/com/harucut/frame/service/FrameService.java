@@ -23,7 +23,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -34,9 +33,6 @@ import java.util.stream.Stream;
 @RequiredArgsConstructor
 public class FrameService {
 
-    private static final Set<WorkspaceRole> FRAME_EDIT_ROLES =
-            Set.of(WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.DESIGNER);
-    private static final Set<WorkspaceRole> FRAME_READ_ROLES = EnumSet.allOf(WorkspaceRole.class);
 
     private final FrameRepository frameRepository;
     private final WorkspaceRepository workspaceRepository;
@@ -61,7 +57,7 @@ public class FrameService {
     public FrameResponse createFrame(String publicId, FrameCreateRequest request) {
         String workspacePublicId = request.workspaceId() != null
                 ? request.workspaceId()
-                : workspaceService.personalWorkspaceOf(getUser(publicId).getId()).getPublicId();
+                : workspaceService.personalWorkspaceOf(userRepository.getByPublicId(publicId).getId()).getPublicId();
         return new TransactionTemplate(transactionManager)
                 .execute(status -> createFrameLocked(publicId, workspacePublicId, request));
     }
@@ -70,7 +66,7 @@ public class FrameService {
         workspaceRepository.lockByPublicId(workspacePublicId);
         User user = userRepository.lockByPublicId(publicId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-        Workspace workspace = workspaceService.requireRole(workspacePublicId, user.getId(), FRAME_EDIT_ROLES);
+        Workspace workspace = workspaceService.requireRole(workspacePublicId, user.getId(), WorkspaceRole.DESIGNERS);
         if (workspace.isPersonal()) {
             frameSubscriptionPolicy.assertFrameRetentionLimit(user.getId(), (int) frameRepository.countPersonalByUser(user));
         } else {
@@ -86,8 +82,8 @@ public class FrameService {
     /** 조직 공간의 프레임 목록 — 멤버 누구나. 만든 사람과 무관하게 공간의 프레임 전부(최신순) */
     @Transactional(readOnly = true)
     public List<FrameResponse> getWorkspaceFrames(String publicId, String workspacePublicId) {
-        User user = getUser(publicId);
-        Workspace workspace = workspaceService.requireRole(workspacePublicId, user.getId(), FRAME_READ_ROLES);
+        User user = userRepository.getByPublicId(publicId);
+        Workspace workspace = workspaceService.requireRole(workspacePublicId, user.getId(), WorkspaceRole.ALL);
         return frameRepository.findAllWithComponentsByWorkspaceId(workspace.getId()).stream()
                 .map(frameComponentAssembler::toFrameResponse)
                 .toList();
@@ -95,7 +91,7 @@ public class FrameService {
 
     @Transactional(readOnly = true)
     public List<FrameResponse> getMyFrames(String publicId) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         LocalDateTime cutoff = frameSubscriptionPolicy.resolveHistoryCutoff(user.getId());
         Integer cap = frameSubscriptionPolicy.resolveFrameRetentionCap(user.getId());
 
@@ -115,7 +111,7 @@ public class FrameService {
     @Transactional(readOnly = true)
     public FrameResponse getFrame(String publicId, Long frameId) {
         return frameComponentAssembler.toFrameResponse(
-                getComposableFrame(getUser(publicId), frameId));
+                getComposableFrame(userRepository.getByPublicId(publicId), frameId));
     }
 
     // 네컷 합성이 쓸 프레임 — 단건 조회와 정확히 같은 관문을 통과한 엔티티를 내준다.
@@ -131,7 +127,7 @@ public class FrameService {
     }
 
     public FrameResponse updateFrame(String publicId, Long frameId, FrameCreateRequest request) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         Frame frame = getFrameById(frameId);
         // 수정에도 조회와 같은 관문 — 안 보이는 프레임은 덮어쓸 수도 없다(조직 공간이면 편집 역할)
         assertEditable(frame, user);
@@ -146,15 +142,10 @@ public class FrameService {
     }
 
     public void deleteFrame(String publicId, Long frameId) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         Frame frame = getFrameById(frameId);
         // 삭제는 소유권(조직 공간이면 편집 역할)만 — 숨겨진 프레임도 정리는 가능해야 한다
-        Optional<Workspace> organization = workspaceService.organization(frame.getWorkspaceId());
-        if (organization.isPresent()) {
-            workspaceService.requireRole(organization.get().getId(), user.getId(), FRAME_EDIT_ROLES);
-        } else {
-            validateOwner(frame, user);
-        }
+        assertOwnership(frame, user, WorkspaceRole.DESIGNERS);
 
         frameComponentAssembler.scheduleDeletion(frameComponentAssembler.collectAllKeys(frame));
         frameVersionCleaner.deleteForFrames(List.of(frame.getId()));   // 발행본·초안이 프레임을 FK 로 참조한다
@@ -178,11 +169,6 @@ public class FrameService {
         return frame;
     }
 
-    private User getUser(String publicId) {
-        return userRepository.findByPublicId(publicId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-    }
-
     private Frame getFrameById(Long frameId) {
         return frameRepository.findById(frameId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
@@ -200,23 +186,31 @@ public class FrameService {
     // 단건 조회 관문. 조직 공간 프레임이면 멤버면 된다(개인 요금제 판정 없음).
     // 개인 프레임이면 소유권 → 보관 기간 → 소프트 캡 순서
     private void assertReadable(Frame frame, User user) {
-        assertAccess(frame, user, FRAME_READ_ROLES);
+        assertAccess(frame, user, WorkspaceRole.ALL);
     }
 
     private void assertEditable(Frame frame, User user) {
-        assertAccess(frame, user, FRAME_EDIT_ROLES);
+        assertAccess(frame, user, WorkspaceRole.DESIGNERS);
     }
 
     private void assertAccess(Frame frame, User user, Set<WorkspaceRole> organizationRoles) {
-        Optional<Workspace> organization = workspaceService.organization(frame.getWorkspaceId());
-        if (organization.isPresent()) {
-            // 멤버가 아니거나 역할이 모자라면 404 — 남의 프레임과 같은 응답(존재 여부를 숨긴다)
-            workspaceService.requireRole(organization.get().getId(), user.getId(), organizationRoles);
+        if (assertOwnership(frame, user, organizationRoles)) {
             return;
         }
-        validateOwner(frame, user);
         frameSubscriptionPolicy.assertHistoryAccessible(user.getId(), frame.getCreatedAt());
         assertWithinRetentionCap(frame, user);
+    }
+
+    // 조직 공간 프레임이면 역할, 개인 프레임이면 소유자. 조직 공간 프레임이었으면 true(개인 요금제 판정이 없다)
+    private boolean assertOwnership(Frame frame, User user, Set<WorkspaceRole> organizationRoles) {
+        Optional<Workspace> organization = workspaceService.organization(frame.getWorkspaceId());
+        if (organization.isPresent()) {
+            // 멤버가 아니면 404 — 남의 프레임과 같은 응답(존재 여부를 숨긴다). 멤버인데 역할이 모자라면 403 GEN-021
+            workspaceService.requireRole(organization.get().getId(), user.getId(), organizationRoles);
+            return true;
+        }
+        validateOwner(frame, user);
+        return false;
     }
 
     // 소프트 캡 판정: 자기보다 최신인 프레임이 cap개 이상이면 이 프레임은 목록에서 잘린 상태다

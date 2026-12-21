@@ -23,7 +23,7 @@ import java.util.Map;
 @Component
 public class KakaoEmailVerifier {
 
-    static final String USER_ME_URI = "https://kapi.kakao.com/v2/user/me";
+    private static final String USER_ME_URI = "https://kapi.kakao.com/v2/user/me";
 
     private final RestClient restClient;
 
@@ -31,8 +31,8 @@ public class KakaoEmailVerifier {
      * 이 호출은 로그인 트랜잭션 안에서 일어난다(SocialLoginService.resolve). 카카오가 늦으면 DB 연결을 쥔 채
      * 기다리게 되므로 짧게 끊는다. 끊기면 잇지 않고 기존처럼 가입 경로로 간다.
      */
-    static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(2);
-    static final Duration READ_TIMEOUT = Duration.ofSeconds(3);
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(2);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(3);
 
     public KakaoEmailVerifier(RestClient.Builder restClientBuilder) {
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(

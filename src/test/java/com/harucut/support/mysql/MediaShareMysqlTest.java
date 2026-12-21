@@ -1,5 +1,6 @@
 package com.harucut.support.mysql;
 
+import static com.harucut.support.mysql.Races.await;
 import com.harucut.media.entity.UserMedia;
 import com.harucut.media.handler.UserMediaDeletionHandler;
 import com.harucut.media.repository.MediaShareRepository;
@@ -11,19 +12,15 @@ import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
 import java.util.UUID;
@@ -40,20 +37,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * (2) 토큰 컬럼은 ascii_bin — 서버 기본(utf8mb4_unicode_ci)이면 대소문자만 바꾼 토큰도 열린다.
  * (3) FK — H2 스키마에는 공유 행의 FK 가 없다(스칼라 id). 사진 삭제·탈퇴가 공유 행을 먼저 지워야 한다.
  */
-@Tag("mysql")
-@Testcontainers
-@SpringBootTest(properties = {
-        "spring.flyway.enabled=true",
-        "spring.jpa.hibernate.ddl-auto=validate",
-})
-@ActiveProfiles("test")
+@MysqlTest
 @DisplayName("사진 공유 링크 — 실제 MySQL")
 class MediaShareMysqlTest {
 
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql();
 
     @Autowired private UserMediaService userMediaService;
     @Autowired private UserMediaDeletionHandler userMediaDeletionHandler;
@@ -150,13 +140,5 @@ class MediaShareMysqlTest {
         StringBuilder swapped = new StringBuilder();
         token.chars().forEach(c -> swapped.append((char) (Character.isUpperCase(c) ? Character.toLowerCase(c) : Character.toUpperCase(c))));
         return swapped.toString();
-    }
-
-    private static void await(CountDownLatch latch) {
-        try {
-            latch.await(20, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 }

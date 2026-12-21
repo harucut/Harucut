@@ -16,13 +16,13 @@ import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.entitlement.repository.UsageLedgerRepository;
 import com.harucut.entitlement.repository.UsageReservationRepository;
 import com.harucut.event.entity.Event;
+import com.harucut.common.utils.Times;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -49,7 +49,7 @@ public class EntitlementService {
 
     @Transactional(readOnly = true)
     public Optional<Entitlement> applicable(Event event) {
-        LocalDateTime now = now();
+        LocalDateTime now = LocalDateTime.now(clock);
         return entitlementRepository.findCandidates(event.getWorkspaceId(), event.getId(), EntitlementStatus.ACTIVE).stream()
                 .filter(e -> e.activeAt(now))
                 .max(Comparator.comparing((Entitlement e) -> e.getScope() == EntitlementScope.EVENT)
@@ -103,11 +103,11 @@ public class EntitlementService {
                 .orElseThrow(() -> new BusinessException(EntitlementErrorCode.QUOTA_REACHED));
         // 행사 배분이면 부모 → 자식 순서로 둘 다. 하나라도 0 행이면 ENT-002 로 트랜잭션 전체가 롤백된다(부모만 차감되는 일 없음)
         for (Entitlement entitlement : chain(applied)) {
-            if (entitlementRepository.reserve(entitlement.getId(), now()) != 1) {
+            if (entitlementRepository.reserve(entitlement.getId(), LocalDateTime.now(clock)) != 1) {
                 throw new BusinessException(EntitlementErrorCode.QUOTA_REACHED);
             }
             reservationRepository.save(new UsageReservation(composeJobId, entitlement.getId()));
-            ledgerRepository.save(new UsageLedger(now(), entitlement.getId(), composeJobId, LedgerKind.RESERVE, 1));
+            ledgerRepository.save(new UsageLedger(LocalDateTime.now(clock), entitlement.getId(), composeJobId, LedgerKind.RESERVE, 1));
         }
     }
 
@@ -136,14 +136,14 @@ public class EntitlementService {
             } else {
                 entitlementRepository.release(reservation.getEntitlementId());
             }
-            ledgerRepository.save(new UsageLedger(now(), reservation.getEntitlementId(), composeJobId,
+            ledgerRepository.save(new UsageLedger(LocalDateTime.now(clock), reservation.getEntitlementId(), composeJobId,
                     to == ReservationStatus.COMMITTED ? LedgerKind.COMMIT : LedgerKind.RELEASE, 1));
         }
     }
 
     // 확정 사용량이 80·95·100% 를 처음 넘으면 그 시각을 남기고 감사 로그(ADR-0009 §4-1). 메일은 보내지 않는다
     private void recordAlerts(Long entitlementId) {
-        LocalDateTime now = now();
+        LocalDateTime now = LocalDateTime.now(clock);
         List<Integer> reached = new ArrayList<>();
         if (entitlementRepository.markAlert80(entitlementId, now) == 1) {
             reached.add(80);
@@ -173,7 +173,7 @@ public class EntitlementService {
                             .map(p -> new EntitlementDtos.EventUsage.Parent(p.getComposeQuota(), p.getUsed(), p.getReserved(), p.remaining()))
                             .orElse(null);
                     return new EntitlementDtos.EventUsage(
-                            new EntitlementDtos.EventUsage.Applied(e.getScope(), offset(e.getValidFrom()), offset(e.getValidTo()),
+                            new EntitlementDtos.EventUsage.Applied(e.getScope(), Times.offset(e.getValidFrom(), clock), Times.offset(e.getValidTo(), clock),
                                     e.getFeatures()),
                             e.getComposeQuota(), e.getUsed(), e.getReserved(), e.remaining(), e.getRetentionDays(),
                             e.getMaxBoothDevices(), alerts(e), parent);
@@ -181,31 +181,18 @@ public class EntitlementService {
                 .orElseGet(() -> new EntitlementDtos.EventUsage(null, 0, 0, 0, 0, null, null, List.of(), null));
     }
 
-    @Transactional(readOnly = true)
-    public EntitlementDtos.EventUsage usage(Event event) {
-        return usage(event, false);
-    }
-
     // 넘은 것만, 비율 오름차순
     private List<EntitlementDtos.EventUsage.Alert> alerts(Entitlement e) {
         List<EntitlementDtos.EventUsage.Alert> alerts = new ArrayList<>();
         if (e.getNotified80At() != null) {
-            alerts.add(new EntitlementDtos.EventUsage.Alert(80, offset(e.getNotified80At())));
+            alerts.add(new EntitlementDtos.EventUsage.Alert(80, Times.offset(e.getNotified80At(), clock)));
         }
         if (e.getNotified95At() != null) {
-            alerts.add(new EntitlementDtos.EventUsage.Alert(95, offset(e.getNotified95At())));
+            alerts.add(new EntitlementDtos.EventUsage.Alert(95, Times.offset(e.getNotified95At(), clock)));
         }
         if (e.getNotified100At() != null) {
-            alerts.add(new EntitlementDtos.EventUsage.Alert(100, offset(e.getNotified100At())));
+            alerts.add(new EntitlementDtos.EventUsage.Alert(100, Times.offset(e.getNotified100At(), clock)));
         }
         return alerts;
-    }
-
-    private LocalDateTime now() {
-        return LocalDateTime.now(clock);
-    }
-
-    private OffsetDateTime offset(LocalDateTime value) {
-        return value == null ? null : value.atZone(clock.getZone()).toOffsetDateTime();
     }
 }

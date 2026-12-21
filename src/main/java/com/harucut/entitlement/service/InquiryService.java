@@ -6,6 +6,7 @@ import com.harucut.config.RateLimiter;
 import com.harucut.entitlement.dto.EntitlementDtos;
 import com.harucut.entitlement.entity.Inquiry;
 import com.harucut.entitlement.repository.InquiryRepository;
+import com.harucut.common.utils.Times;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -54,7 +55,7 @@ public class InquiryService {
     private EntitlementDtos.Inquiry view(Inquiry i) {
         return new EntitlementDtos.Inquiry(i.getPublicId(), i.getContactName(), i.getEmail(), i.getPhone(),
                 i.getOrganizerType(), i.getChannels(), i.getExpectedDate(), i.getExpectedCount(), i.getMessage(),
-                i.getStatus(), i.getAssigneeNote(), i.getCreatedAt() == null ? null : i.getCreatedAt().atZone(clock.getZone()).toOffsetDateTime());
+                i.getStatus(), i.getAssigneeNote(), Times.offset(i.getCreatedAt(), clock));
     }
 
     private static String blankToNull(String value) {

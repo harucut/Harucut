@@ -1,11 +1,14 @@
 package com.harucut.frame.cell;
 
+import com.harucut.support.Images;
+import com.harucut.support.EventFixtures;
+import static com.harucut.support.ApiAssertions.data;
+import com.harucut.support.AccessCookies;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.config.RateLimiter;
 import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.service.EventService;
 import com.harucut.frame.dto.FrameVersionResponse;
 import com.harucut.frame.service.FrameVersionService;
@@ -14,7 +17,6 @@ import com.harucut.frame.repository.FrameVersionRepository;
 import com.harucut.frame.version.FrameSpecComposer;
 import com.harucut.frame.version.FrameSpecV2;
 import com.harucut.media.compose.ComposeSpec;
-import com.harucut.storage.dto.StoredObject;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.support.TestEntitlements;
@@ -39,14 +41,10 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -89,11 +87,8 @@ class FreeCellsIntegrationTest {
     void setUp() throws IOException {
         // 빈도 제한기는 가짜다 — 기본값(false)이면 개인 합성 상한(ComposeRateLimit)에 걸려 429 가 난다. 이 시험은 제한을 보지 않는다
         given(rateLimiter.tryAcquire(anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt(), any())).willReturn(true);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImageIO.write(new BufferedImage(64, 64, BufferedImage.TYPE_INT_RGB), "png", out);
-        byte[] png = out.toByteArray();
-        given(fileStorageService.head(anyString())).willReturn(Optional.of(new StoredObject(png.length, "image/png")));
-        given(fileStorageService.downloadBytes(anyString())).willReturn(png);
+        byte[] png = Images.png();
+        Images.stubStored(fileStorageService, png);
         given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
         given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/get");
 
@@ -201,12 +196,9 @@ class FreeCellsIntegrationTest {
 
     private String event(String slug, Long frameVersionId) {
         EventResponse created = eventService.create(designer.getPublicId(), workspace,
-                new EventSettings(slug, slug, null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings(slug, slug));
         eventService.patch(designer.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
-                objectMapper.valueToTree(Map.of(
-                        "allowedLayouts", List.of("CLASSIC"),
-                        "frames", List.of(Map.of("frameVersionId", frameVersionId, "layoutType", "CLASSIC", "isDefault", true)),
-                        "consentItems", List.of(Map.of("code", "photo", "version", 1, "title", "사진 동의", "required", true, "body", "본문"))))));
+                objectMapper.valueToTree(EventFixtures.publishable(frameVersionId, "photo", "사진 동의", "본문"))));
         return created.eventId();
     }
 
@@ -242,11 +234,6 @@ class FreeCellsIntegrationTest {
     }
 
     private String bearer() {
-        return "Bearer " + jwtTokenService.createAccessToken(designer.getPublicId(), designer.getUserRole(), designer.getUserStatus()).value();
-    }
-
-    private JsonNode data(MvcTestResult result, int status) {
-        assertThat(result).hasStatus(status);
-        return objectMapper.readTree(result.getResponse().getContentAsByteArray()).path("data");
+        return AccessCookies.bearer(jwtTokenService, designer);
     }
 }

@@ -1,10 +1,11 @@
 package com.harucut.workspace;
 
+import com.harucut.support.EventFixtures;
+import static com.harucut.support.ApiAssertions.assertCode;
+import static com.harucut.support.ApiAssertions.data;
+import com.harucut.support.AccessCookies;
 import com.harucut.audit.repository.AuditLogRepository;
-import com.harucut.auth.cookie.CookieManager;
 import com.harucut.auth.service.JwtTokenService;
-import com.harucut.common.exception.BusinessException;
-import com.harucut.common.exception.ErrorCode;
 import com.harucut.event.dto.EventResponse;
 import com.harucut.event.dto.EventSettings;
 import com.harucut.event.enums.OperationPermission;
@@ -14,6 +15,7 @@ import com.harucut.event.service.EventService;
 import com.harucut.project.dto.ProjectDtos;
 import com.harucut.project.service.ProjectService;
 import com.harucut.storage.service.FileStorageService;
+import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
 import com.harucut.user.enums.UserRole;
 import com.harucut.user.enums.UserStatus;
@@ -31,7 +33,6 @@ import com.harucut.workspace.service.InvitationService;
 import com.harucut.workspace.service.WorkspaceService;
 import jakarta.persistence.EntityManager;
 import jakarta.servlet.http.Cookie;
-import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -39,21 +40,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 
@@ -79,7 +76,6 @@ class WorkspaceKindIntegrationTest {
     @Autowired private WorkspaceMembershipRepository membershipRepository;
     @Autowired private AuditLogRepository auditLogRepository;
     @Autowired private JwtTokenService jwtTokenService;
-    @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private EntityManager entityManager;
 
     @MockitoBean private FileStorageService fileStorageService;
@@ -94,10 +90,9 @@ class WorkspaceKindIntegrationTest {
     @BeforeEach
     void setUp() {
         given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
-        admin = userRepository.save(User.localUser("admin@harucut.com", "e", "플랫폼 관리자"));
+        admin = userRepository.save(UserFixtures.localUser("admin@harucut.com", "e", UserStatus.ACTIVE, UserRole.ROLE_ADMIN));
         owner = userRepository.save(User.localUser("owner@harucut.com", "e", "대표"));
         entityManager.flush();
-        jdbcTemplate.update("update users set user_role = 'ROLE_ADMIN' where user_id = ?", admin.getId());
         entityManager.clear();
         WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "○○웨딩홀");
         workspaceId = org.workspaceId();
@@ -211,35 +206,10 @@ class WorkspaceKindIntegrationTest {
     }
 
     private static EventSettings settings(String name) {
-        return new EventSettings(name, "wk-" + UUID.randomUUID().toString().substring(0, 8),
-                null, null, null, null, null, null, null, null, null, null, null, null);
+        return EventFixtures.settings(name, "wk-" + UUID.randomUUID().toString().substring(0, 8));
     }
 
     private Cookie cookie(User user, UserRole role) {
-        return new Cookie(CookieManager.ACCESS_TOKEN, jwtTokenService.createAccessToken(user.getPublicId(), role, UserStatus.ACTIVE).value());
-    }
-
-    private JsonNode data(MvcTestResult result, int status) {
-        JsonNode body = body(result);
-        assertThat(result.getResponse().getStatus()).as(body.toString()).isEqualTo(status);
-        return body.path("data");
-    }
-
-    private void assertCode(MvcTestResult result, int status, String code) {
-        JsonNode body = body(result);
-        assertThat(result.getResponse().getStatus()).as(body.toString()).isEqualTo(status);
-        assertThat(body.path("code").asString()).isEqualTo(code);
-    }
-
-    private static void assertCode(ThrowableAssert.ThrowingCallable call, ErrorCode code) {
-        assertThatThrownBy(call).isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(code);
-    }
-
-    private JsonNode body(MvcTestResult result) {
-        try {
-            return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
+        return AccessCookies.of(jwtTokenService, user.getPublicId(), role, UserStatus.ACTIVE);
     }
 }

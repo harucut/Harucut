@@ -22,6 +22,7 @@ import com.harucut.workspace.exception.MemberErrorCode;
 import com.harucut.workspace.repository.WorkspaceInvitationRepository;
 import com.harucut.workspace.repository.WorkspaceMembershipRepository;
 import com.harucut.workspace.repository.WorkspaceRepository;
+import com.harucut.common.utils.Times;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,7 +30,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -85,7 +85,7 @@ public class EventGrantService {
 
     public MemberDtos.InvitationIssued inviteCustomer(String actorPublicId, String eventPublicId,
                                                       MemberDtos.EventInvitationRequest request) {
-        User actor = user(actorPublicId);
+        User actor = userRepository.getByPublicId(actorPublicId);
         Event event = eventRepository.findByPublicId(eventPublicId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         requireWithinOwn(policy.requireOperation(event, actor.getId(), OperationPermission.INVITE_CUSTOMERS), request.permissions(),
@@ -97,12 +97,12 @@ public class EventGrantService {
                 actor.getId()));
         auditLogService.record(actor.getId(), event.getWorkspaceId(), event.getId(), "CUSTOMER_INVITED", "INVITATION",
                 invitation.getPublicId(), Map.of("permissions", sorted(request.permissions())));
-        return new MemberDtos.InvitationIssued(invitation.getPublicId(), token, offset(expiresAt));
+        return new MemberDtos.InvitationIssued(invitation.getPublicId(), token, Times.offset(expiresAt, clock));
     }
 
     @Transactional(readOnly = true)
     public List<MemberDtos.EventGrantView> grants(String actorPublicId, String eventPublicId) {
-        User actor = user(actorPublicId);
+        User actor = userRepository.getByPublicId(actorPublicId);
         Event event = policy.requireOperation(actor.getId(), eventPublicId, OperationPermission.INVITE_CUSTOMERS);
         List<EventGrant> grants = grantRepository.findAllByEventIdOrderByIdAsc(event.getId());
         Map<Long, User> users = userRepository.findAllById(grants.stream().map(EventGrant::getUserId).toList()).stream()
@@ -114,7 +114,7 @@ public class EventGrantService {
 
     public MemberDtos.EventGrantView update(String actorPublicId, String eventPublicId, Long grantId,
                                             Set<PhotoPermission> permissions) {
-        User actor = user(actorPublicId);
+        User actor = userRepository.getByPublicId(actorPublicId);
         Event event = eventRepository.findByPublicId(eventPublicId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         EventAccessPolicy.Access access = policy.requireOperation(event, actor.getId(), OperationPermission.INVITE_CUSTOMERS);
@@ -135,7 +135,7 @@ public class EventGrantService {
     }
 
     public void delete(String actorPublicId, String eventPublicId, Long grantId) {
-        User actor = user(actorPublicId);
+        User actor = userRepository.getByPublicId(actorPublicId);
         Event event = eventRepository.findByPublicId(eventPublicId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         EventAccessPolicy.Access access = policy.requireOperation(event, actor.getId(), OperationPermission.INVITE_CUSTOMERS);
@@ -152,13 +152,13 @@ public class EventGrantService {
      */
     public MemberDtos.EventGrantView assignOperator(String actorPublicId, String eventPublicId, String targetPublicId,
                                                     Set<OperationPermission> operations) {
-        User actor = user(actorPublicId);
+        User actor = userRepository.getByPublicId(actorPublicId);
         Event event = eventRepository.findByPublicId(eventPublicId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         if (!policy.requireOperation(event, actor.getId(), null).admin()) {
             throw new BusinessException(GlobalErrorCode.FORBIDDEN, "운영자 배정은 공간 OWNER·ADMIN 만 할 수 있습니다.");
         }
-        User target = user(targetPublicId);
+        User target = userRepository.getByPublicId(targetPublicId);
         if (membershipRepository.findByWorkspaceIdAndUserIdAndStatus(event.getWorkspaceId(), target.getId(), MembershipStatus.ACTIVE)
                 .filter(m -> m.getRole() == WorkspaceRole.OPERATOR).isEmpty()) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "이 공간의 OPERATOR 멤버에게만 운영 권한을 줄 수 있습니다.");
@@ -184,7 +184,7 @@ public class EventGrantService {
      */
     @Transactional(readOnly = true)
     public List<MemberDtos.MyEvent> myEvents(String actorPublicId) {
-        User actor = user(actorPublicId);
+        User actor = userRepository.getByPublicId(actorPublicId);
         Map<Long, WorkspaceRole> roles = membershipRepository
                 .findAllByUserIdAndStatus(actor.getId(), MembershipStatus.ACTIVE).stream()
                 .collect(Collectors.toMap(WorkspaceMembership::getWorkspaceId, WorkspaceMembership::getRole));
@@ -247,12 +247,7 @@ public class EventGrantService {
 
     private MemberDtos.EventGrantView view(EventGrant grant, User user) {
         return new MemberDtos.EventGrantView(grant.getId(), user.getPublicId(), user.getUsername(), grant.getPermissions(),
-                grant.getOperations(), offset(grant.getCreatedAt()));
-    }
-
-    private User user(String publicId) {
-        return userRepository.findByPublicId(publicId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+                grant.getOperations(), Times.offset(grant.getCreatedAt(), clock));
     }
 
     private static List<String> sorted(Set<PhotoPermission> permissions) {
@@ -261,9 +256,5 @@ public class EventGrantService {
 
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.strip();
-    }
-
-    private OffsetDateTime offset(LocalDateTime value) {
-        return value == null ? null : value.atZone(clock.getZone()).toOffsetDateTime();
     }
 }

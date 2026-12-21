@@ -16,7 +16,7 @@ public record ParticipationProperties(
         // 부스 연결 코드 유효 시간과 실패 한도(넘으면 그 연결 거래를 닫는다)
         @DefaultValue("10m") Duration pairingCodeTtl,
         @DefaultValue("5") int pairingMaxAttempts,
-        // 행사당 회수되지 않은 부스 기기 수 — 계약·이용권 기반 한도는 P2B
+        // 행사당 회수되지 않은 부스 기기 수 — 적용 이용권에 부스 수가 있으면 그 값이 대신한다(BoothDeviceService)
         @DefaultValue("20") int maxBoothDevicesPerEvent,
         // 장애 때 새 세션·회차·업로드·합성 접수만 멈춘다(R5 L694, O23) — 이미 접수한 작업의 읽기·확정·정리는 그대로 돈다
         @DefaultValue("true") boolean acceptEnabled,

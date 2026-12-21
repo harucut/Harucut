@@ -22,6 +22,7 @@ import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
 import com.harucut.workspace.entity.Workspace;
 import com.harucut.workspace.repository.WorkspaceRepository;
+import com.harucut.common.utils.Times;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
@@ -66,7 +67,7 @@ public class ContractService {
     private final Clock clock;
 
     public EntitlementDtos.Contract create(String adminPublicId, EntitlementDtos.ContractRequest request) {
-        User admin = user(adminPublicId);
+        User admin = userRepository.getByPublicId(adminPublicId);
         Workspace workspace = organization(request.workspaceId());
         List<Long> eventIds = request.scope() == EntitlementScope.EVENT ? events(workspace, request.eventIds()) : List.of();
         if (request.paymentEvidence() != null && request.paymentEvidence().kind() == EvidenceKind.PORTONE
@@ -100,7 +101,7 @@ public class ContractService {
     }
 
     public EntitlementDtos.Contract changeStatus(String adminPublicId, String contractPublicId, ContractStatus to) {
-        User admin = user(adminPublicId);
+        User admin = userRepository.getByPublicId(adminPublicId);
         Contract contract = contractRepository.findByPublicId(contractPublicId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         if (!TRANSITIONS.get(contract.getStatus()).contains(to)) {
@@ -129,7 +130,7 @@ public class ContractService {
     // ── 수동 이용권(ManualGrant) ──────────────────────
 
     public EntitlementDtos.Entitlement grantManually(String adminPublicId, EntitlementDtos.ManualGrantRequest request) {
-        User admin = user(adminPublicId);
+        User admin = userRepository.getByPublicId(adminPublicId);
         Workspace workspace = organization(request.workspaceId());
         Long eventId = request.eventId() == null ? null : events(workspace, List.of(request.eventId())).getFirst();
         LocalDateTime from = local(request.validFrom());
@@ -168,7 +169,7 @@ public class ContractService {
     }
 
     public EntitlementDtos.Entitlement revoke(String adminPublicId, String entitlementPublicId, String reason) {
-        User admin = user(adminPublicId);
+        User admin = userRepository.getByPublicId(adminPublicId);
         Entitlement entitlement = entitlement(entitlementPublicId);
         LocalDateTime now = LocalDateTime.now(clock);
         String why = reason.strip();
@@ -177,14 +178,14 @@ public class ContractService {
             Long parentId = entitlement.getParentEntitlementId();
             entitlementRepository.lockById(parentId);
             Integer quota = entitlementRepository.lockActiveQuota(entitlement.getId()).stream().findFirst()
-                    .orElseThrow(() -> new BusinessException(EntitlementErrorCode.INVALID_TRANSITION, "이미 회수된 이용권"));
+                    .orElseThrow(ContractService::alreadyRevoked);
             if (entitlementRepository.revokeIfActive(entitlement.getId(), now, why) != 1) {
-                throw new BusinessException(EntitlementErrorCode.INVALID_TRANSITION, "이미 회수된 이용권");
+                throw alreadyRevoked();
             }
             entitlementRepository.deallocate(parentId, quota);
         } else {
             if (entitlementRepository.revokeIfActive(entitlement.getId(), now, why) != 1) {
-                throw new BusinessException(EntitlementErrorCode.INVALID_TRANSITION, "이미 회수된 이용권");
+                throw alreadyRevoked();
             }
             // 기업 총량을 회수하면 그 배분도 함께 끝난다 — 부모 행을 쥔 채 활성 자식을 잠금 읽기로 고른다(방금 커밋된 배분도 빠지지 않게)
             String derived = truncate("부모 이용권 회수: " + why, 500);
@@ -201,7 +202,7 @@ public class ContractService {
 
     /** 기업 총량(공간 범위·배분이 아닌 활성 이용권)에서 행사 하나에 떼어 준다. 합이 부모 한도를 넘으면 409 ENT-005 */
     public EntitlementDtos.Entitlement allocate(String adminPublicId, String parentPublicId, EntitlementDtos.AllocationRequest request) {
-        User admin = user(adminPublicId);
+        User admin = userRepository.getByPublicId(adminPublicId);
         Entitlement parent = entitlement(parentPublicId);
         if (parent.getStatus() != EntitlementStatus.ACTIVE || parent.getScope() != EntitlementScope.WORKSPACE || parent.isAllocation()) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "활성 공간 범위 이용권(기업 총량)에서만 배분할 수 있습니다.");
@@ -223,7 +224,7 @@ public class ContractService {
         boolean duplicated = entitlementRepository.findAllByParentEntitlementId(parent.getId()).stream()
                 .anyMatch(child -> child.getStatus() == EntitlementStatus.ACTIVE && event.getId().equals(child.getEventId()));
         if (duplicated) {
-            throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "이 행사에는 이미 배분이 있습니다 — 배분량을 바꾸세요.");
+            throw allocationExists();
         }
         int quota = request.composeQuota();
         if (entitlementRepository.allocate(parent.getId(), quota) != 1) {
@@ -235,7 +236,7 @@ public class ContractService {
                     event.getId(), quota, admin.getId()));
         } catch (DataIntegrityViolationException e) {
             // DB 불변식(활성 배분은 부모·행사마다 하나 — uk_entitlement_active_allocation)이 막았다. 트랜잭션째 되돌린다
-            throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "이 행사에는 이미 배분이 있습니다 — 배분량을 바꾸세요.");
+            throw allocationExists();
         }
         auditLogService.record(admin.getId(), parent.getWorkspaceId(), event.getId(), "ENTITLEMENT_ALLOCATED", "ENTITLEMENT",
                 child.getPublicId(), Map.of("parent", parent.getPublicId(), "composeQuota", quota));
@@ -244,10 +245,10 @@ public class ContractService {
 
     /** 배분량 바꾸기 — 늘리면 부모 합 검사(ENT-005), 줄이면 이미 사용·예약한 양 아래로는 ENT-006. 순서는 늘 부모 → 자식 */
     public EntitlementDtos.Entitlement resize(String adminPublicId, String childPublicId, EntitlementDtos.AllocationResizeRequest request) {
-        User admin = user(adminPublicId);
+        User admin = userRepository.getByPublicId(adminPublicId);
         Entitlement child = entitlement(childPublicId);
         if (!child.isAllocation()) {
-            throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "활성 행사 배분만 배분량을 바꿀 수 있습니다.");
+            throw notActiveAllocation();
         }
         Long parentId = child.getParentEntitlementId();
         int quota = request.composeQuota();
@@ -256,7 +257,7 @@ public class ContractService {
         // 그다음 부모 합을 줄인다 — 거절된 요청은 흔적을 남기지 않는다
         entitlementRepository.lockById(parentId);
         int current = entitlementRepository.lockActiveQuota(child.getId()).stream().findFirst()
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "활성 행사 배분만 배분량을 바꿀 수 있습니다."));
+                .orElseThrow(ContractService::notActiveAllocation);
         int delta = quota - current;
         if (delta > 0 && entitlementRepository.allocate(parentId, delta) != 1) {
             throw exceeds(parentId, delta);
@@ -283,6 +284,18 @@ public class ContractService {
     }
 
     // ── helpers ──────────────────────
+
+    private static BusinessException alreadyRevoked() {
+        return new BusinessException(EntitlementErrorCode.INVALID_TRANSITION, "이미 회수된 이용권");
+    }
+
+    private static BusinessException allocationExists() {
+        return new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "이 행사에는 이미 배분이 있습니다 — 배분량을 바꾸세요.");
+    }
+
+    private static BusinessException notActiveAllocation() {
+        return new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "활성 행사 배분만 배분량을 바꿀 수 있습니다.");
+    }
 
     private Workspace organization(String workspacePublicId) {
         Workspace workspace = workspaceRepository.findByPublicId(workspacePublicId)
@@ -324,9 +337,9 @@ public class ContractService {
         return new EntitlementDtos.Contract(c.getPublicId(), workspace.map(Workspace::getPublicId).orElse(null),
                 workspace.map(Workspace::getName).orElse(null), c.getContractorName(),
                 c.getScope(), c.eventIdList().stream().map(eventIds::get).filter(Objects::nonNull).toList(), c.getAmount(),
-                c.getCurrency(), offset(c.getStartsAt()), offset(c.getEndsAt()),
+                c.getCurrency(), Times.offset(c.getStartsAt(), clock), Times.offset(c.getEndsAt(), clock),
                 c.getEvidenceKind() == null ? null : new EntitlementDtos.Evidence(c.getEvidenceKind(), c.getEvidenceReference()),
-                offset(c.getPaymentVerifiedAt()), terms(c.terms()), c.getStatus(), offset(c.getCreatedAt()));
+                Times.offset(c.getPaymentVerifiedAt(), clock), terms(c.terms()), c.getStatus(), Times.offset(c.getCreatedAt(), clock));
     }
 
     private EntitlementDtos.Entitlement view(Entitlement e) {
@@ -338,22 +351,14 @@ public class ContractService {
                 workspace.map(Workspace::getName).orElse(null), eventId,
                 e.getSource(), contractId, new EntitlementDtos.Terms(e.getComposeQuota(), e.getRetentionDays(),
                 e.getMaxBoothDevices(), e.getMaxLiveEvents(), e.getFeatures()), e.getUsed(), e.getReserved(),
-                offset(e.getValidFrom()), offset(e.getValidTo()), e.getStatus(), e.getGrantorNote(), e.getRevokeReason(),
+                Times.offset(e.getValidFrom(), clock), Times.offset(e.getValidTo(), clock), e.getStatus(), e.getGrantorNote(), e.getRevokeReason(),
                 e.getParentEntitlementId() == null ? null
                         : entitlementRepository.findById(e.getParentEntitlementId()).map(Entitlement::getPublicId).orElse(null),
                 e.getAllocatedQuota());
     }
 
-    private User user(String publicId) {
-        return userRepository.findByPublicId(publicId).orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-    }
-
     private LocalDateTime local(OffsetDateTime value) {
         return value.atZoneSameInstant(clock.getZone()).toLocalDateTime();
-    }
-
-    private OffsetDateTime offset(LocalDateTime value) {
-        return value == null ? null : value.atZone(clock.getZone()).toOffsetDateTime();
     }
 
     private static String truncate(String value, int max) {

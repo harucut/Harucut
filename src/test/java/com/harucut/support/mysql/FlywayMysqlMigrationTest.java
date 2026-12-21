@@ -3,15 +3,11 @@ package com.harucut.support.mysql;
 import com.harucut.frame.service.SystemFrameSeeder;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
 import java.util.List;
@@ -26,21 +22,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 기본 test 에서는 빠진다(Docker 필요). ./gradlew mysqlTest
  * 새 migration 을 추가하는 PR 은 이 테스트를 돌린 결과를 적는다.
  */
-@Tag("mysql")
-@Testcontainers
-@SpringBootTest(properties = {
-        "spring.flyway.enabled=true",
-        "spring.jpa.hibernate.ddl-auto=validate",
-})
-@ActiveProfiles("test")
+@MysqlTest
 @DisplayName("Flyway migration — 실제 MySQL")
 class FlywayMysqlMigrationTest {
 
     // 운영과 같은 메이저 버전·문자셋으로 띄운다 (docker-compose.yml)
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql();
 
     @Autowired
     private Flyway flyway;

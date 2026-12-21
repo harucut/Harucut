@@ -51,8 +51,6 @@ public class AssetService {
     // 이 경로에서 받는 용도. CAPTURE_INPUT 은 참가자 경로(P2A) 전용이다
     private static final Set<AssetPurpose> CREATOR_PURPOSES =
             Set.of(AssetPurpose.FRAME_ASSET, AssetPurpose.TEXT_RENDER, AssetPurpose.PROFILE, AssetPurpose.PAGE_THEME_ASSET);
-    private static final Set<WorkspaceRole> UPLOAD_ROLES =
-            Set.of(WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.DESIGNER);
 
     // 발급한 PUT 이 끝난 뒤 전송 지연까지
     private static final Duration PUT_LATE_MARGIN = Duration.ofMinutes(5);
@@ -94,13 +92,13 @@ public class AssetService {
             throw new BusinessException(GlobalErrorCode.UNSUPPORTED_MEDIA_TYPE,
                     request.purpose() + " 은 " + request.contentType() + " 를 받지 않습니다.");
         }
-        String extension = request.contentType().validateExtension(extensionOf(request.filename()));
+        String extension = request.contentType().validateExtension(S3Keys.bareExtension(request.filename()));
 
         Asset asset = transactions.execute(status -> {
-            User user = getUser(publicId);
+            User user = userRepository.getByPublicId(publicId);
             Workspace workspace = request.workspaceId() == null
                     ? workspaceService.personalWorkspaceOf(user.getId())
-                    : workspaceService.requireRole(request.workspaceId(), user.getId(), UPLOAD_ROLES);
+                    : workspaceService.requireRole(request.workspaceId(), user.getId(), WorkspaceRole.DESIGNERS);
             String assetPublicId = Asset.newPublicId();
             // 사용자 폴더 아래 — 기존 소유권 검사(S3Keys.assertOwnedBy)와 Lambda IAM(uploads/*)이 그대로 맞는다
             String key = S3Keys.userRoot(user.getPublicId()) + "assets/" + assetPublicId + "." + extension;
@@ -108,9 +106,7 @@ public class AssetService {
                     key, request.contentType().getMimeType(), request.fileSize(), user.getId()));
         });
 
-        PresignedPut put = fileStorageService.presignPut(asset.getS3Key(), asset.getContentType(),
-                asset.getDeclaredSize(), properties.upload().putTtl(), properties.upload().conditionalPut());
-        return new UploadIntentResponse(asset.getPublicId(), put.url(), "PUT", put.headers(), put.expiresAt());
+        return intentFor(asset);
     }
 
     /**
@@ -130,6 +126,10 @@ public class AssetService {
         Asset asset = transactions.execute(status -> assetRepository.save(Asset.captureInput(assetPublicId,
                 eventId, participantId, runId, slotIndex, key, contentType.getMimeType(), fileSize)));
 
+        return intentFor(asset);
+    }
+
+    private UploadIntentResponse intentFor(Asset asset) {
         PresignedPut put = fileStorageService.presignPut(asset.getS3Key(), asset.getContentType(),
                 asset.getDeclaredSize(), properties.upload().putTtl(), properties.upload().conditionalPut());
         return new UploadIntentResponse(asset.getPublicId(), put.url(), "PUT", put.headers(), put.expiresAt());
@@ -238,7 +238,7 @@ public class AssetService {
         if (stored.contentType() != null && stored.contentType().startsWith("image/")) {
             return stored.contentType();
         }
-        String extension = extensionOf(key).toLowerCase();
+        String extension = S3Keys.bareExtension(key).toLowerCase();
         for (ContentType type : ContentType.values()) {
             if (type.getExtensions().contains(extension)) {
                 return type.getMimeType();
@@ -281,7 +281,7 @@ public class AssetService {
 
     // 업로더 본인이거나 그 공간의 멤버만 본다. 아니면 존재도 알리지 않는다(404)
     private Asset findAccessible(String publicId, String assetPublicId) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         return assetRepository.findByPublicId(assetPublicId)
                 .filter(asset -> user.getId().equals(asset.getUploadedByUserId())
                         || workspaceService.isMember(asset.getWorkspaceId(), user.getId()))
@@ -311,16 +311,6 @@ public class AssetService {
             }
         }
         return null;   // 판정에서 "선언 형식 불명"으로 거부된다
-    }
-
-    private static String extensionOf(String filename) {
-        int dot = filename.lastIndexOf('.');
-        return (dot == -1 || dot == filename.length() - 1) ? "" : filename.substring(dot + 1);
-    }
-
-    private User getUser(String publicId) {
-        return userRepository.findByPublicId(publicId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
     }
 
     /** rejection 이 null 이면 asset 은 VERIFIED 다 */

@@ -1,6 +1,5 @@
 package com.harucut.subscription.store;
 
-import com.harucut.auth.service.JwtTokenService;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.payment.enums.OrderStatus;
 import com.harucut.payment.gateway.PgProvider;
@@ -24,13 +23,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
-import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -51,14 +47,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @DisplayName("스토어 알림 — 통합(요청마다 커밋)")
-class StoreNotificationIntegrationTest {
+class StoreNotificationIntegrationTest extends StoreIntegrationTestSupport {
 
-    private static final String PLUS = "harucut.plus.monthly";
-    private static final String PRO = "harucut.pro.monthly";
-
-    @Autowired private MockMvcTester mvc;
-    @Autowired private ObjectMapper objectMapper;
-    @Autowired private JwtTokenService jwtTokenService;
     @Autowired private UserRepository userRepository;
     @Autowired private UserSubscriptionRepository subscriptionRepository;
     @Autowired private StorePurchaseRepository purchaseRepository;
@@ -152,7 +142,7 @@ class StoreNotificationIntegrationTest {
     }
 
     @Test
-    @DisplayName("#43 P1: 환불(REVOKED)·자동갱신 끔(CANCELED)으로 기록된 구매의 옛 증빙을 다시 내도 되돌리지 못한다 — 등록 SUBS-007, 복원은 건너뜀, 더 늦게 끝나는 새 갱신 증빙만 반영")
+    @DisplayName("환불(REVOKED)·자동갱신 끔(CANCELED)으로 기록된 구매의 옛 증빙을 다시 내도 되돌리지 못한다 — 등록 SUBS-007, 복원은 건너뜀, 더 늦게 끝나는 새 갱신 증빙만 반영")
     void staleProofCannotRevertStoredState() {
         String proof = proof("tx-20", PLUS, later, Map.of());
         assertThat(purchase(user, "APP_STORE", PLUS, proof)).hasStatusOk();
@@ -175,7 +165,7 @@ class StoreNotificationIntegrationTest {
     }
 
     @Test
-    @DisplayName("#43 P2: 저장 PRO 구매에 늦게 온 옛 PLUS 알림 — 상품·기한을 남기면 등급도 PRO 를 남긴다")
+    @DisplayName("저장 PRO 구매에 늦게 온 옛 PLUS 알림 — 상품·기한을 남기면 등급도 PRO 를 남긴다")
     void staleNotificationKeepsStoredTier() {
         assertThat(purchase(user, "APP_STORE", PRO, proof("tx-21", PRO, later, Map.of()))).hasStatusOk();
 
@@ -190,7 +180,7 @@ class StoreNotificationIntegrationTest {
     }
 
     @Test
-    @DisplayName("#43 재리뷰 P1: 환불 알림을 먼저 처리한 뒤 처리 순서가 뒤바뀐 옛 갱신 알림(같은 기한·더 이른 기한)은 환불을 되돌리지 못한다 — 애플의 환불 취소(REFUND_REVERSED)·더 늦게 끝나는 새 거래만 푼다")
+    @DisplayName("환불 알림을 먼저 처리한 뒤 처리 순서가 뒤바뀐 옛 갱신 알림(같은 기한·더 이른 기한)은 환불을 되돌리지 못한다 — 애플의 환불 취소(REFUND_REVERSED)·더 늦게 끝나는 새 거래만 푼다")
     void staleRenewalAfterRefundKeepsRevoked() {
         assertThat(purchase(user, "APP_STORE", PLUS, proof("tx-30", PLUS, later, Map.of()))).hasStatusOk();
         String beforeRefund = LocalDateTime.now().toString();   // 이 시각에 서명됐지만 늦게 도착하는 옛 갱신 알림
@@ -208,7 +198,7 @@ class StoreNotificationIntegrationTest {
     }
 
     @Test
-    @DisplayName("#43 재리뷰2 P2: 다음 기간 갱신이 저장된 뒤 이전 기간 거래의 환불 알림 — 지금 기간은 그대로 유지")
+    @DisplayName("다음 기간 갱신이 저장된 뒤 이전 기간 거래의 환불 알림 — 지금 기간은 그대로 유지")
     void refundOfEarlierPeriodKeepsCurrent() {
         assertThat(purchase(user, "APP_STORE", PLUS, proof("tx-50", PLUS, later, Map.of()))).hasStatusOk();
         LocalDateTime next = later.plusMonths(1);
@@ -226,7 +216,7 @@ class StoreNotificationIntegrationTest {
     }
 
     @Test
-    @DisplayName("#43 재리뷰2 P1: 첫 웹 결제 — 출처 검사 뒤 스토어로 등록됐으면 주문을 만들지 않고 SUBS-009, 주문을 만든 뒤 등록됐으면 청구 성공해도 스토어 구독을 웹으로 덮지 않는다")
+    @DisplayName("첫 웹 결제 — 출처 검사 뒤 스토어로 등록됐으면 주문을 만들지 않고 SUBS-009, 주문을 만든 뒤 등록됐으면 청구 성공해도 스토어 구독을 웹으로 덮지 않는다")
     void initialWebChargeVersusStore() {
         // 1) 주문 만들기 전에 스토어 등록
         assertThat(purchase(user, "APP_STORE", PLUS, proof("tx-60", PLUS, later, Map.of()))).hasStatusOk();
@@ -256,7 +246,7 @@ class StoreNotificationIntegrationTest {
     }
 
     @Test
-    @DisplayName("#43 재리뷰3 P1: 앱이 등록하기 전에 온 환불 — 주인 없는 행으로 남고, 그보다 먼저 서명된 원래 증빙으로 등록하면 SUBS-007·복원은 건너뜀, 더 나중의 새 거래만 열린다")
+    @DisplayName("앱이 등록하기 전에 온 환불 — 주인 없는 행으로 남고, 그보다 먼저 서명된 원래 증빙으로 등록하면 SUBS-007·복원은 건너뜀, 더 나중의 새 거래만 열린다")
     void refundBeforeRegistration() {
         String original = proof("tx-70", PLUS, later, Map.of());   // 환불 전에 서명된 원래 증빙
         notify("n-70", "REFUND", transaction("tx-70", later, Map.of("revoked", true)));
@@ -278,7 +268,7 @@ class StoreNotificationIntegrationTest {
     }
 
     @Test
-    @DisplayName("#43 재리뷰3 P2: 자동갱신 끔(나중 서명) 뒤에 늦게 온 옛 갱신 알림(먼저 서명, 같은 기한)은 갱신 설정을 되돌리지 못한다")
+    @DisplayName("자동갱신 끔(나중 서명) 뒤에 늦게 온 옛 갱신 알림(먼저 서명, 같은 기한)은 갱신 설정을 되돌리지 못한다")
     void staleRenewalCannotReenableAutoRenew() {
         assertThat(purchase(user, "APP_STORE", PLUS, proof("tx-71", PLUS, later, Map.of()))).hasStatusOk();
         String older = LocalDateTime.now().toString();
@@ -291,7 +281,7 @@ class StoreNotificationIntegrationTest {
     }
 
     @Test
-    @DisplayName("#43 재리뷰4 P2: 다음 기간 갱신(먼저 서명)이 늦고 이전 기간 환불(나중 서명)이 먼저 와도 — 기간 먼저: 늦게 끝나는 거래는 서명 시각과 상관없이 새 기간으로 반영")
+    @DisplayName("다음 기간 갱신(먼저 서명)이 늦고 이전 기간 환불(나중 서명)이 먼저 와도 — 기간 먼저: 늦게 끝나는 거래는 서명 시각과 상관없이 새 기간으로 반영")
     void laterPeriodWinsRegardlessOfSignedOrder() {
         assertThat(purchase(user, "APP_STORE", PLUS, proof("tx-80", PLUS, later, Map.of()))).hasStatusOk();
         LocalDateTime next = later.plusMonths(1);
@@ -308,7 +298,7 @@ class StoreNotificationIntegrationTest {
     }
 
     @Test
-    @DisplayName("#43 재리뷰4 P2: 탈퇴로 구독 행이 없는 주인의 구매 알림 — 구매 상태와 수신 기록만 남기고 200(재전송도 같은 실패를 되풀이하지 않음)")
+    @DisplayName("탈퇴로 구독 행이 없는 주인의 구매 알림 — 구매 상태와 수신 기록만 남기고 200(재전송도 같은 실패를 되풀이하지 않음)")
     void notificationForDeletedOwner() {
         assertThat(purchase(user, "APP_STORE", PLUS, proof("tx-81", PLUS, later, Map.of()))).hasStatusOk();
         jdbcTemplate.update("delete from user_subscription where user_id = ?", user.getId());
@@ -323,31 +313,8 @@ class StoreNotificationIntegrationTest {
                 });
     }
 
-    private String proof(String storeKey, String productId, LocalDateTime expiresAt, Map<String, Object> extra) {
-        return "mock:" + objectMapper.writeValueAsString(transaction(storeKey, expiresAt, extra, productId));
-    }
-
     private Map<String, Object> transaction(String storeKey, LocalDateTime expiresAt, Map<String, Object> extra) {
         return transaction(storeKey, expiresAt, extra, PLUS);
-    }
-
-    private MvcTestResult restore(User who, String platform, List<Map<String, String>> items) {
-        return mvc.post().uri("/api/auth/subscriptions/store-purchases/restore").contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(Map.of("platform", platform, "items", items)))
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + jwtTokenService
-                        .createAccessToken(who.getPublicId(), who.getUserRole(), who.getUserStatus()).value())
-                .exchange();
-    }
-
-    private static Map<String, Object> transaction(String storeKey, LocalDateTime expiresAt, Map<String, Object> extra, String productId) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("storeKey", storeKey);
-        body.put("productId", productId);
-        body.put("expiresAt", expiresAt.toString());
-        body.putAll(extra);
-        // 서명 시각 — 만든 순간으로 고정한다(같은 증빙을 다시 내면 같은 시각이다)
-        body.putIfAbsent("signedAt", LocalDateTime.now().toString());
-        return body;
     }
 
     private void notify(String id, String type, Map<String, Object> transaction) {
@@ -367,14 +334,6 @@ class StoreNotificationIntegrationTest {
                 "subscriptionNotification", Map.of("notificationType", 2, "purchaseToken", purchaseToken, "subscriptionId", PLUS)));
         return objectMapper.writeValueAsString(Map.of("message", Map.of("data", Base64.getEncoder().encodeToString(data.getBytes()),
                 "messageId", "m-1")));
-    }
-
-    private MvcTestResult purchase(User who, String platform, String productId, String proof) {
-        return mvc.post().uri("/api/auth/subscriptions/store-purchases").contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(Map.of("platform", platform, "productId", productId, "proof", proof)))
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + jwtTokenService
-                        .createAccessToken(who.getPublicId(), who.getUserRole(), who.getUserStatus()).value())
-                .exchange();
     }
 
     private MvcTestResult postWebhook(String uri, String body) {

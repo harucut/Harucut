@@ -1,5 +1,7 @@
 package com.harucut.event.retention;
 
+import com.harucut.support.ComposeFixtures;
+import com.harucut.support.FrameFixtures;
 import com.harucut.asset.entity.Asset;
 import com.harucut.asset.repository.AssetRepository;
 import com.harucut.booth.entity.BoothDevice;
@@ -18,12 +20,8 @@ import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.EventService;
 import com.harucut.event.service.PhotoService;
 import com.harucut.event.service.PublicEventService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
-import com.harucut.media.compose.ComposeSpec;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.enums.ComposeStatus;
 import com.harucut.media.repository.ComposeJobRepository;
@@ -183,8 +181,7 @@ class EventRetentionIntegrationTest {
         Event second = publishedEvent(userRepository.save(User.localUser("other@harucut.com", "e", "다른 운영자")), "retention-2");
         Participant otherParticipant = participantRepository.save(Participant.byod(second.getId()));
         ComposeJob other = composeJobRepository.save(ComposeJob.forParticipant(otherParticipant.getId(), "uploads/events/e2/", 1L,
-                "other", List.of("a", "b", "c", "d"), new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#FFF"),
-                        FrameType.CLASSIC.getLayout().slots(), List.of(false, false, false, false), List.of()),
+                "other", List.of("a", "b", "c", "d"), ComposeFixtures.spec(),
                 second.getId(), null, null, 1L));
         composeJobRepository.markDone(other.getId(), "uploads/r/other.jpg", ComposeStatus.PENDING, ComposeStatus.DONE);
         entityManager.flush();
@@ -263,8 +260,7 @@ class EventRetentionIntegrationTest {
         Event campaign = publishedEvent(userRepository.save(User.localUser("c@harucut.com", "e", "캠페인")), "always-on", EventKind.ALWAYS_ON);
         Participant campaignParticipant = participantRepository.save(Participant.byod(campaign.getId()));
         ComposeJob old = composeJobRepository.save(ComposeJob.forParticipant(campaignParticipant.getId(), "uploads/events/c/", 1L, "c-old",
-                List.of("a", "b", "c", "d"), new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#FFF"),
-                        FrameType.CLASSIC.getLayout().slots(), List.of(false, false, false, false), List.of()),
+                List.of("a", "b", "c", "d"), ComposeFixtures.spec(),
                 campaign.getId(), null, null, 1L));
         composeJobRepository.markDone(old.getId(), "uploads/r/c-old.jpg", ComposeStatus.PENDING, ComposeStatus.DONE);
         entityManager.flush();
@@ -296,9 +292,7 @@ class EventRetentionIntegrationTest {
     private Event publishedEvent(User owner, String slug, EventKind kind) {
         WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "웨딩홀");
         TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId());
-        Long frameId = frameService.createFrame(owner.getPublicId(), new FrameCreateRequest("프레임", null,
-                S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", FrameType.CLASSIC, null, null,
-                new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId())).frameId();
+        Long frameId = frameService.createFrame(owner.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
         Long frameVersionId = frameVersionService.publish(owner.getPublicId(), frameId).frameVersionId();
         EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(),
                 new EventSettings("행사", slug, null, null, null, null, null, null, null, null, null, null, null, kind));
@@ -316,8 +310,7 @@ class EventRetentionIntegrationTest {
 
     private ComposeJob job(String key) {
         return composeJobRepository.save(ComposeJob.forParticipant(participant.getId(), "uploads/events/e/", 1L, key,
-                List.of("a", "b", "c", "d"), new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#FFF"),
-                        FrameType.CLASSIC.getLayout().slots(), List.of(false, false, false, false), List.of()),
+                List.of("a", "b", "c", "d"), ComposeFixtures.spec(),
                 event.getId(), null, null, 1L));
     }
 

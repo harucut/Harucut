@@ -80,12 +80,9 @@ spring:
             issuer-uri: https://appleid.apple.com
             user-name-attribute: sub
 
-  batch:
-    job:
-      enabled: false
-
-  # Flyway — 기본 OFF. 운영 스키마를 V1 기준선에 명시적으로 편입(baseline)하기 전에는 켜지 않는다.
-  # 켜는 순간 ddl-auto 도 validate 로 바꿔야 한다 (둘이 동시에 스키마를 고치면 안 된다).
+  # Flyway — 공통 기본은 OFF 다. 운영(prod 프로파일)은 켜고 ddl-auto 를 validate 로 둔다(application-prod.yaml).
+  # 로컬은 ddl-auto update, 시험은 H2 create-drop 이라 Flyway 를 돌리지 않는다.
+  # 켜는 프로파일은 ddl-auto 도 validate 여야 한다 (둘이 동시에 스키마를 고치면 안 된다).
   # baseline-on-migrate 는 쓰지 않는다 — 잘못된 DB 를 조용히 기준선으로 삼는 보호 해제다.
   # docs/adr-0005-flyway-adoption.md
   flyway:
@@ -183,7 +180,7 @@ payment:
 springdoc:
   swagger-ui:
     path: /swagger-ui.html
-    # 엔드포인트가 60개가 넘는다. 다 펼쳐 놓으면 찾기가 더 어렵다.
+    # 엔드포인트가 150개가 넘는다. 다 펼쳐 놓으면 찾기가 더 어렵다.
     doc-expansion: none
     # tags-sorter 를 두지 않는다. OpenApiConfig.tags() 에 적은 순서가 그대로 표시 순서가 된다.
     operations-sorter: method

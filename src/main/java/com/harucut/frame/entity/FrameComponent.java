@@ -87,6 +87,29 @@ public class FrameComponent extends BaseEntity {
         this.style = style == null ? Map.of() : style;
     }
 
+    // "안 보냈다"(null)의 번역 규칙 — 응답·합성 상한 검사·발행본이 같은 값을 읽는다.
+    // media 의 ComposeSpecAssembler 에도 같은 규칙이 한 벌 더 있다(같이 바꿔야 한다)
+    public double effectiveWidth() {
+        return width == null ? 0.0 : width;
+    }
+
+    public double effectiveHeight() {
+        return height == null ? 0.0 : height;
+    }
+
+    public double effectiveScale() {
+        return scale == null ? 1.0 : scale;
+    }
+
+    // 프론트 drawThemeOverlay 와 같은 읽기: styleJson.opacity 가 숫자면 0~1 로 자르고, 아니면 1
+    public double opacity() {
+        Object raw = style.get("opacity");
+        if (raw instanceof Number number) {
+            return Math.min(1.0, Math.max(0.0, number.doubleValue()));
+        }
+        return 1.0;
+    }
+
     // Frame.addComponent만 부르도록 package-private — 외부 패키지에서 연관관계를 임의로 끊을 수 없다
     void assignFrame(Frame frame) {
         this.frame = frame;

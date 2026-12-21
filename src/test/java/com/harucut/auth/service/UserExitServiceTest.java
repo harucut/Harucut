@@ -1,5 +1,6 @@
 package com.harucut.auth.service;
 
+import com.harucut.support.FixedClockConfig;
 import com.harucut.workspace.service.WorkspaceService;
 import org.mockito.InOrder;
 import com.harucut.auth.exception.AuthErrorCode;
@@ -27,6 +28,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
+import com.harucut.storage.service.S3Deleter;
+import com.harucut.workspace.exception.MemberErrorCode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -62,7 +65,7 @@ class UserExitServiceTest {
     private OAuth2UnlinkService unlinkService;
 
     @Mock
-    private com.harucut.storage.service.S3Deleter s3Deleter;
+    private S3Deleter s3Deleter;
 
     @Mock
     private WorkspaceService workspaceService;
@@ -71,7 +74,7 @@ class UserExitServiceTest {
 
     @BeforeEach
     void setUp() {
-        Clock clock = Clock.fixed(NOW.atZone(ZONE).toInstant(), ZONE);
+        Clock clock = FixedClockConfig.at(NOW);
         service = new UserExitService(userRepository, refreshTokenService, clock,
                 List.of(firstHandler, secondHandler), List.of(unlinkService), s3Deleter, workspaceService);
     }
@@ -95,14 +98,14 @@ class UserExitServiceTest {
         @DisplayName("조직 공간의 마지막 OWNER 면 MEMBER-004 — 탈퇴 상태로 넘어가지 않는다(R5 L561)")
         void lastOwnerCannotExit() {
             given(userRepository.findIdByPublicId(PUBLIC_ID)).willReturn(Optional.of(7L));
-            org.mockito.BDDMockito.willThrow(new com.harucut.common.exception.BusinessException(com.harucut.workspace.exception.MemberErrorCode.LAST_OWNER))
+            willThrow(new BusinessException(MemberErrorCode.LAST_OWNER))
                     .given(workspaceService).requireNotLastOwner(7L);
 
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.requestExit(PUBLIC_ID))
-                    .isInstanceOf(com.harucut.common.exception.BusinessException.class);
+            assertThatThrownBy(() -> service.requestExit(PUBLIC_ID))
+                    .isInstanceOf(BusinessException.class);
 
             // 본인 행을 잠그기 전에 막힌다 — 탈퇴 상태로 바꿀 행을 건드리지 않는다
-            then(userRepository).should(org.mockito.Mockito.never()).lockByPublicId(PUBLIC_ID);
+            then(userRepository).should(never()).lockByPublicId(PUBLIC_ID);
             then(refreshTokenService).shouldHaveNoInteractions();
         }
 

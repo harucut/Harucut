@@ -5,6 +5,7 @@ import com.harucut.asset.enums.AssetPurpose;
 import com.harucut.asset.repository.AssetRepository;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.frame.exception.FrameErrorCode;
+import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.workspace.service.WorkspaceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Component;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -25,7 +27,7 @@ import java.util.stream.Collectors;
 public class FrameAssetResolver {
 
     private final AssetRepository assetRepository;
-    private final com.harucut.media.repository.ComposeJobRepository composeJobRepository;
+    private final ComposeJobRepository composeJobRepository;
     private final WorkspaceService workspaceService;
 
     public Asset require(String assetPublicId, AssetPurpose purpose, Long ownerUserId) {
@@ -39,13 +41,7 @@ public class FrameAssetResolver {
     public Asset requireForDraft(String assetPublicId, Long ownerUserId) {
         Asset asset = assetRepository.findByPublicId(assetPublicId)
                 .orElseThrow(() -> notUsable("없는 자산: " + assetPublicId));
-        if (!asset.isVerified()) {
-            throw notUsable("미검증 자산: " + assetPublicId);
-        }
-        if (!ownerUserId.equals(asset.getUploadedByUserId())
-                && !workspaceService.isMember(asset.getWorkspaceId(), ownerUserId)) {
-            throw notUsable("남의 자산: " + assetPublicId);
-        }
+        checkUsable(asset, null, ownerUserId);
         return asset;
     }
 
@@ -59,8 +55,8 @@ public class FrameAssetResolver {
         return asset;
     }
 
-    public java.util.Set<String> assetBackedKeys(Collection<String> keys) {
-        return keys.isEmpty() ? java.util.Set.of() : java.util.Set.copyOf(assetRepository.findExistingKeys(keys));
+    public Set<String> assetBackedKeys(Collection<String> keys) {
+        return keys.isEmpty() ? Set.of() : Set.copyOf(assetRepository.findExistingKeys(keys));
     }
 
     /** 자산 행이 있는 이미지의 픽셀 합 — 예전 key 만 있는 이미지는 크기를 몰라 세지 않는다 */
@@ -69,10 +65,10 @@ public class FrameAssetResolver {
     }
 
     /** 끝나지 않은 합성의 스냅샷이 가리키는 key */
-    public java.util.Set<String> keysUsedByPendingJobs(Collection<String> keys) {
+    public Set<String> keysUsedByPendingJobs(Collection<String> keys) {
         return keys.stream()
                 .filter(key -> composeJobRepository.countPendingWithSpecLike("%" + key + "%") > 0)
-                .collect(java.util.stream.Collectors.toSet());
+                .collect(Collectors.toSet());
     }
 
     /** 이 key 가 그 공간의 검증된 자산인가 — 조직 공간 프레임은 다른 멤버가 올린 자산 key 를 문자열로도 받는다 */
@@ -96,11 +92,12 @@ public class FrameAssetResolver {
                 .collect(Collectors.toMap(Asset::getId, Asset::getPublicId, (a, b) -> a));
     }
 
+    // purpose 가 null 이면 용도를 묻지 않는다(초안)
     private void checkUsable(Asset asset, AssetPurpose purpose, Long ownerUserId) {
         if (!asset.isVerified()) {
             throw notUsable("미검증 자산: " + asset.getPublicId());
         }
-        if (asset.getPurpose() != purpose) {
+        if (purpose != null && asset.getPurpose() != purpose) {
             throw notUsable("용도 불일치: " + asset.getPurpose() + " ≠ " + purpose);
         }
         if (ownerUserId != null

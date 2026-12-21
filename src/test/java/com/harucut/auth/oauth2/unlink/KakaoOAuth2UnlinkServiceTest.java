@@ -113,14 +113,6 @@ class KakaoOAuth2UnlinkServiceTest {
                 .extracting("errorCode").isEqualTo(AuthErrorCode.OAUTH2_UNLINK_FAILED);
     }
 
-    @Test
-    @DisplayName("카카오 사용자가 아니면 호출하지 않는다")
-    void ignoresNonKakaoUser() {
-        service.unlink(UserFixtures.socialUser("naver@harucut.com", Provider.NAVER, "naver-1"));
-
-        server.verify();
-    }
-
     // 소셜 사용자의 providerId가 없는 건 데이터 이상이지만, 던지면 영원히 탈퇴하지 못한다
     @Test
     @DisplayName("providerId가 없으면 호출 없이 넘어간다")

@@ -30,7 +30,6 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 편집기 문서의 서버 초안 (ADR-0006 §5). 로그인한 제작자만 쓴다 — 일반 게스트는 이 경로가 없다.
@@ -41,8 +40,6 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class FrameDraftService {
 
-    private static final Set<WorkspaceRole> EDIT_ROLES =
-            Set.of(WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.DESIGNER);
     private static final String NEW_FRAME = "new";
 
     private final FrameDraftRepository frameDraftRepository;
@@ -56,7 +53,7 @@ public class FrameDraftService {
     private final Clock clock;
 
     public DraftResponse create(String publicId, DraftCreateRequest request) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         String document = serialize(request.document());
         if (request.frameId() != null) {
             frameService.getEditableFrame(user, request.frameId());
@@ -66,14 +63,14 @@ public class FrameDraftService {
 
         FrameDraft draft = frameDraftRepository.save(
                 FrameDraft.create(workspace.getId(), user.getId(), request.frameId(), document));
-        assets.forEach(asset -> frameDraftAssetRepository.save(new FrameDraftAsset(draft.getId(), asset.getId())));
+        saveAssetRefs(draft, assets);
         return DraftResponse.full(draft, request.document());
     }
 
     /** 한 공간의 초안만 — 생략하면 개인 공간. 개인·조직 편집기가 서로의 새 프레임 초안을 복구하지 않게(R5 L258) */
     @Transactional(readOnly = true)
     public List<DraftResponse> list(String publicId, String frameIdFilter, String workspacePublicId) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         Long workspaceId = workspaceOf(user, workspacePublicId).getId();
         List<FrameDraft> drafts;
         if (frameIdFilter == null) {
@@ -91,17 +88,17 @@ public class FrameDraftService {
     private Workspace workspaceOf(User user, String workspacePublicId) {
         return workspacePublicId == null
                 ? workspaceService.personalWorkspaceOf(user.getId())
-                : workspaceService.requireRole(workspacePublicId, user.getId(), EDIT_ROLES);
+                : workspaceService.requireRole(workspacePublicId, user.getId(), WorkspaceRole.DESIGNERS);
     }
 
     @Transactional(readOnly = true)
     public DraftResponse get(String publicId, String draftId) {
-        FrameDraft draft = find(getUser(publicId), draftId);
+        FrameDraft draft = find(userRepository.getByPublicId(publicId), draftId);
         return DraftResponse.full(draft, objectMapper.readTree(draft.getDocument()));
     }
 
     public DraftResponse update(String publicId, String draftId, DraftUpdateRequest request) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         FrameDraft draft = find(user, draftId);
         String document = serialize(request.document());
         List<Asset> assets = resolveAssets(request.assetIds(), user.getId());
@@ -114,14 +111,14 @@ public class FrameDraftService {
                     Map.of("revision", current.getRevision(), "updatedAt", current.getUpdatedAt()));
         }
         frameDraftAssetRepository.deleteByFrameDraftIdIn(List.of(draft.getId()));
-        assets.forEach(asset -> frameDraftAssetRepository.save(new FrameDraftAsset(draft.getId(), asset.getId())));
+        saveAssetRefs(draft, assets);
 
         FrameDraft saved = frameDraftRepository.findById(draft.getId()).orElseThrow();
         return DraftResponse.full(saved, request.document());
     }
 
     public void delete(String publicId, String draftId) {
-        FrameDraft draft = find(getUser(publicId), draftId);
+        FrameDraft draft = find(userRepository.getByPublicId(publicId), draftId);
         frameDraftAssetRepository.deleteByFrameDraftIdIn(List.of(draft.getId()));
         frameDraftRepository.deleteByIdIn(List.of(draft.getId()));
     }
@@ -134,6 +131,10 @@ public class FrameDraftService {
                     "초안 " + bytes + "바이트 > 상한 " + properties.maxBytes());
         }
         return json;
+    }
+
+    private void saveAssetRefs(FrameDraft draft, List<Asset> assets) {
+        assets.forEach(asset -> frameDraftAssetRepository.save(new FrameDraftAsset(draft.getId(), asset.getId())));
     }
 
     private List<Asset> resolveAssets(List<String> assetIds, Long userId) {
@@ -157,10 +158,5 @@ public class FrameDraftService {
         } catch (NumberFormatException e) {
             throw new BusinessException(GlobalErrorCode.TYPE_MISMATCH, "frameId 는 숫자이거나 new 여야 한다: " + value);
         }
-    }
-
-    private User getUser(String publicId) {
-        return userRepository.findByPublicId(publicId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
     }
 }

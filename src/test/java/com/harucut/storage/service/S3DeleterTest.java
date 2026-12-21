@@ -23,7 +23,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 
-// FrameAssetManagerTest에서 이사 온 테스트 — 거르기·발행 로직이 storage 공용 부품이 되면서 함께 왔다
 @ExtendWith(MockitoExtension.class)
 @DisplayName("S3Deleter")
 class S3DeleterTest {

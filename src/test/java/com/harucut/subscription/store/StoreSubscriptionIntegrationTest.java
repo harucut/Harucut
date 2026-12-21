@@ -1,12 +1,10 @@
 package com.harucut.subscription.store;
 
-import com.harucut.auth.service.JwtTokenService;
+import static com.harucut.support.ApiAssertions.assertCode;
 import com.harucut.payment.entity.PaymentOrder;
 import com.harucut.payment.repository.PaymentOrderRepository;
 import com.harucut.subscription.entity.UserSubscription;
 import com.harucut.subscription.enums.PlanTier;
-import com.harucut.subscription.enums.SubscriptionSource;
-import com.harucut.subscription.enums.SubscriptionStatus;
 import com.harucut.subscription.repository.UserSubscriptionRepository;
 import com.harucut.subscription.store.repository.StorePurchaseRepository;
 import com.harucut.user.entity.User;
@@ -17,16 +15,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -40,14 +33,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("test")
 @Transactional
 @DisplayName("스토어 구독 — 통합")
-class StoreSubscriptionIntegrationTest {
+class StoreSubscriptionIntegrationTest extends StoreIntegrationTestSupport {
 
-    private static final String PLUS = "harucut.plus.monthly";
-    private static final String PRO = "harucut.pro.monthly";
-
-    @Autowired private MockMvcTester mvc;
-    @Autowired private ObjectMapper objectMapper;
-    @Autowired private JwtTokenService jwtTokenService;
     @Autowired private UserRepository userRepository;
     @Autowired private UserSubscriptionRepository subscriptionRepository;
     @Autowired private StorePurchaseRepository purchaseRepository;
@@ -140,7 +127,7 @@ class StoreSubscriptionIntegrationTest {
     }
 
     @Test
-    @DisplayName("#43 재리뷰 P1: 웹 기간이 끝나 갱신 주문(CREATED)이 준비된 뒤 스토어로 등록하면 그 주문을 지운다 — 청구 단계가 집지 못한다")
+    @DisplayName("웹 기간이 끝나 갱신 주문(CREATED)이 준비된 뒤 스토어로 등록하면 그 주문을 지운다 — 청구 단계가 집지 못한다")
     void storeSwitchDropsPendingWebRenewal() {
         UserSubscription subscription = subscriptionRepository.findByUserId(user.getId()).orElseThrow();
         subscription.activatePaid(PlanTier.PLUS, LocalDateTime.now().minusMonths(1), LocalDateTime.now().minusHours(1));
@@ -153,53 +140,6 @@ class StoreSubscriptionIntegrationTest {
 
         assertThat(paymentOrderRepository.findById(pending.getId())).isEmpty();
         assertThat(paymentOrderRepository.findById(paid.getId())).isPresent();   // 끝난 주문은 그대로
-    }
-
-    private String proof(String storeKey, String productId, LocalDateTime expiresAt, Map<String, Object> extra) {
-        return "mock:" + objectMapper.writeValueAsString(transaction(storeKey, expiresAt, extra, productId));
-    }
-
-    private Map<String, Object> transaction(String storeKey, LocalDateTime expiresAt, Map<String, Object> extra) {
-        return transaction(storeKey, expiresAt, extra, PLUS);
-    }
-
-    private static Map<String, Object> transaction(String storeKey, LocalDateTime expiresAt, Map<String, Object> extra, String productId) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("storeKey", storeKey);
-        body.put("productId", productId);
-        body.put("expiresAt", expiresAt.toString());
-        body.putAll(extra);
-        // 서명 시각 — 만든 순간으로 고정한다(같은 증빙을 다시 내면 같은 시각이다)
-        body.putIfAbsent("signedAt", LocalDateTime.now().toString());
-        return body;
-    }
-
-
-
-    private MvcTestResult purchase(User who, String platform, String productId, String proof) {
-        return call(who, "/api/auth/subscriptions/store-purchases",
-                objectMapper.writeValueAsString(Map.of("platform", platform, "productId", productId, "proof", proof)));
-    }
-
-    private MvcTestResult restore(User who, String platform, List<Map<String, String>> items) {
-        return call(who, "/api/auth/subscriptions/store-purchases/restore",
-                objectMapper.writeValueAsString(Map.of("platform", platform, "items", items)));
-    }
-
-    private MvcTestResult call(User who, String uri, String body) {
-        return mvc.post().uri(uri).contentType(MediaType.APPLICATION_JSON).content(body)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + jwtTokenService
-                        .createAccessToken(who.getPublicId(), who.getUserRole(), who.getUserStatus()).value())
-                .exchange();
-    }
-
-
-    private static void assertCode(MvcTestResult result, int status, String code) {
-        assertThat(result).hasStatus(status).bodyJson().hasPathSatisfying("$.code", v -> assertThat(v).isEqualTo(code));
-    }
-
-    private UserSubscription subscription(User who) {
-        return subscriptionRepository.findByUserId(who.getId()).orElseThrow();
     }
 
     private User save(String email) {

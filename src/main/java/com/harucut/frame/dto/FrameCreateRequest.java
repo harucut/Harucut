@@ -92,7 +92,7 @@ public record FrameCreateRequest(
                 ⚠️ 자유 칸 프레임은 합성 렌더가 준비될 때까지(`compose.free-cells.enabled`) 행사 게시·합성이 409 `FRAME-008` 이다 — 저장·초안·발행본은 된다."""))
         List<PhotoCell> cells
 ) {
-    // 자유 칸이 없던 시절의 생성자 — 기존 호출부·테스트 호환
+    // 자유 칸이 없던 시절의 생성자 — 운영 코드는 부르지 않는다(Jackson 은 정식 생성자를 쓴다). 테스트 호환
     public FrameCreateRequest(String title, String description, String previewKey, FrameType frameType,
                               Integer canvasWidth, Integer canvasHeight, BackgroundAttributes background,
                               List<Boolean> cellCutouts, List<ComponentRequest> components, Long version, String workspaceId) {
@@ -100,19 +100,12 @@ public record FrameCreateRequest(
                 cellCutouts, components, version, workspaceId, null);
     }
 
-    // version·workspaceId 가 없던 시절의 생성자 — 기존 호출부·테스트 호환
+    // version·workspaceId 가 없던 시절의 생성자 — 운영 코드는 부르지 않는다. 테스트 호환
     public FrameCreateRequest(String title, String description, String previewKey, FrameType frameType,
                               Integer canvasWidth, Integer canvasHeight, BackgroundAttributes background,
                               List<Boolean> cellCutouts, List<ComponentRequest> components) {
         this(title, description, previewKey, frameType, canvasWidth, canvasHeight, background,
                 cellCutouts, components, null, null);
-    }
-
-    public FrameCreateRequest(String title, String description, String previewKey, FrameType frameType,
-                              Integer canvasWidth, Integer canvasHeight, BackgroundAttributes background,
-                              List<Boolean> cellCutouts, List<ComponentRequest> components, Long version) {
-        this(title, description, previewKey, frameType, canvasWidth, canvasHeight, background,
-                cellCutouts, components, version, null);
     }
 
     // "description 없으면 빈 문자열로 저장" 규칙의 소유자
@@ -191,7 +184,7 @@ public record FrameCreateRequest(
             @Schema(description = "편집기 잠금. 저장·재열기용이며 인가 근거가 아니다. 생략하면 false", example = "false")
             Boolean locked
     ) {
-        // 자산 참조·잠금이 없던 시절의 생성자 — 기존 호출부·테스트 호환
+        // 자산 참조·잠금이 없던 시절의 생성자 — 운영 코드는 부르지 않는다. 테스트 호환
         public ComponentRequest(String id, ComponentType type, String source, String renderedKey,
                                 Double x, Double y, Double width, Double height, Double scale,
                                 Double rotation, Integer zIndex, Map<String, Object> styleJson) {

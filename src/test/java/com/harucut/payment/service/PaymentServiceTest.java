@@ -1,5 +1,6 @@
 package com.harucut.payment.service;
 
+import com.harucut.support.FixedClockConfig;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.payment.dto.SubscribeRequest;
@@ -33,7 +34,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Optional;
@@ -77,7 +77,7 @@ class PaymentServiceTest {
         service = new PaymentService(paymentGateway, paymentTransactionService, paymentOrderRepository,
                 userRepository, userSubscriptionRepository,
                 new PlanPricingProperties(0, 3900, 9900),
-                Clock.fixed(NOW.atZone(ZONE).toInstant(), ZONE));
+                FixedClockConfig.at(NOW));
     }
 
     @Nested

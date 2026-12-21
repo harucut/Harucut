@@ -1,5 +1,6 @@
 package com.harucut.auth.batch;
 
+import com.harucut.support.FixedClockConfig;
 import com.harucut.auth.service.UserExitService;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
@@ -39,7 +40,7 @@ class UserDeletionSchedulerTest {
 
     @BeforeEach
     void setUp() {
-        Clock clock = Clock.fixed(NOW.atZone(ZONE).toInstant(), ZONE);
+        Clock clock = FixedClockConfig.at(NOW);
         scheduler = new UserDeletionScheduler(userRepository, userExitService, clock);
     }
 

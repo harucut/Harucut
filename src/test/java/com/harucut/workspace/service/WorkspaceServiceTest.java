@@ -1,5 +1,6 @@
 package com.harucut.workspace.service;
 
+import com.harucut.support.UserFixtures;
 import com.harucut.asset.repository.AssetRepository;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
@@ -114,13 +115,12 @@ class WorkspaceServiceTest {
     @Test
     @DisplayName("listMine: 개인 공간을 보장한 뒤 활성 멤버십의 공간과 역할을 돌려준다")
     void listMine() {
-        User user = User.localUser("me@harucut.com", "encoded", "나");
-        ReflectionTestUtils.setField(user, "id", USER_ID);
-        given(userRepository.findByPublicId(user.getPublicId())).willReturn(Optional.of(user));
+        User user = UserFixtures.withId(User.localUser("me@harucut.com", "encoded", "나"), USER_ID);
+        given(userRepository.getByPublicId(user.getPublicId())).willReturn(user);
         given(workspaceRepository.findByPersonalOwnerUserId(USER_ID)).willReturn(Optional.of(personal));
         given(membershipRepository.findAllByUserIdAndStatus(USER_ID, MembershipStatus.ACTIVE))
                 .willReturn(List.of(WorkspaceMembership.owner(10L, USER_ID)));
-        given(workspaceRepository.findAllByIdIn(anyList())).willReturn(List.of(personal));
+        given(workspaceRepository.findAllById(anyList())).willReturn(List.of(personal));
 
         List<WorkspaceResponse> mine = workspaceService.listMine(user.getPublicId());
 
@@ -134,9 +134,8 @@ class WorkspaceServiceTest {
     @Test
     @DisplayName("createOrganization: 조직 공간을 만들고 만든 사람을 OWNER 로 넣는다")
     void createOrganization() {
-        User user = User.localUser("me@harucut.com", "encoded", "나");
-        ReflectionTestUtils.setField(user, "id", USER_ID);
-        given(userRepository.findByPublicId(user.getPublicId())).willReturn(Optional.of(user));
+        User user = UserFixtures.withId(User.localUser("me@harucut.com", "encoded", "나"), USER_ID);
+        given(userRepository.getByPublicId(user.getPublicId())).willReturn(user);
         given(workspaceRepository.save(org.mockito.ArgumentMatchers.any())).willAnswer(invocation -> {
             Workspace saved = invocation.getArgument(0);
             ReflectionTestUtils.setField(saved, "id", 20L);
@@ -180,14 +179,15 @@ class WorkspaceServiceTest {
         }
 
         @Test
-        @DisplayName("역할이 모자라도 404 다")
+        @DisplayName("멤버인데 역할이 모자라면 403 이다")
         void insufficientRole() {
             given(workspaceRepository.findByPublicId("Ws")).willReturn(Optional.of(personal));
             given(membershipRepository.findByWorkspaceIdAndUserIdAndStatus(10L, USER_ID, MembershipStatus.ACTIVE))
                     .willReturn(Optional.of(WorkspaceMembership.owner(10L, USER_ID)));
 
             assertThatThrownBy(() -> workspaceService.requireRole("Ws", USER_ID, Set.of(WorkspaceRole.VIEWER)))
-                    .isInstanceOf(BusinessException.class);
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(GlobalErrorCode.FORBIDDEN);
         }
 
         @Test
@@ -196,7 +196,8 @@ class WorkspaceServiceTest {
             given(workspaceRepository.findByPublicId("Nope")).willReturn(Optional.empty());
 
             assertThatThrownBy(() -> workspaceService.requireRole("Nope", USER_ID, Set.of(WorkspaceRole.OWNER)))
-                    .isInstanceOf(BusinessException.class);
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(GlobalErrorCode.NOT_FOUND);
             then(membershipRepository).should(never()).findByWorkspaceIdAndUserIdAndStatus(
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.any());

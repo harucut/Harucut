@@ -1,5 +1,6 @@
 package com.harucut.asset.service;
 
+import com.harucut.support.UserFixtures;
 import com.harucut.asset.dto.AssetResponse;
 import com.harucut.asset.dto.UploadIntentRequest;
 import com.harucut.asset.dto.UploadIntentResponse;
@@ -81,9 +82,8 @@ class AssetServiceTest {
         service = new AssetService(assetRepository, userRepository, workspaceService, fileStorageService, org.mockito.Mockito.mock(com.harucut.storage.service.S3Deleter.class),
                 properties, Clock.fixed(NOW, ZoneOffset.UTC), transactionManager);
 
-        user = User.localUser("me@harucut.com", "encoded", "나");
-        ReflectionTestUtils.setField(user, "id", 1L);
-        given(userRepository.findByPublicId(user.getPublicId())).willReturn(Optional.of(user));
+        user = UserFixtures.withId(User.localUser("me@harucut.com", "encoded", "나"), 1L);
+        given(userRepository.getByPublicId(user.getPublicId())).willReturn(user);
         personal = Workspace.personal(1L);
         ReflectionTestUtils.setField(personal, "id", 10L);
         given(workspaceService.personalWorkspaceOf(1L)).willReturn(personal);
@@ -237,9 +237,8 @@ class AssetServiceTest {
         @Test
         @DisplayName("업로더도 공간 멤버도 아니면 404")
         void notAccessible() {
-            User other = User.localUser("other@harucut.com", "encoded", "남");
-            ReflectionTestUtils.setField(other, "id", 2L);
-            given(userRepository.findByPublicId(other.getPublicId())).willReturn(Optional.of(other));
+            User other = UserFixtures.withId(User.localUser("other@harucut.com", "encoded", "남"), 2L);
+            given(userRepository.getByPublicId(other.getPublicId())).willReturn(other);
             given(workspaceService.isMember(10L, 2L)).willReturn(false);
 
             assertThatThrownBy(() -> service.complete(other.getPublicId(), "As8kLm2Pq9Xz"))

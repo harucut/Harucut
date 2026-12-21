@@ -19,10 +19,18 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.time.Duration;
+import org.mockito.Answers;
+import org.springframework.dao.TransientDataAccessResourceException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("NaverOAuth2UnlinkService")
@@ -40,17 +48,17 @@ class NaverOAuth2UnlinkServiceTest {
     @Mock
     private UserExitService userExitService;
 
-    @Mock(answer = org.mockito.Answers.RETURNS_DEEP_STUBS)
-    private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+    @Mock(answer = Answers.RETURNS_DEEP_STUBS)
+    private StringRedisTemplate redisTemplate;
 
     private NaverOAuth2UnlinkService service;
 
     @BeforeEach
     void setUp() {
         // 기본은 처음 보는 통보다
-        org.mockito.Mockito.lenient().when(redisTemplate.opsForValue().setIfAbsent(
-                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.any(java.time.Duration.class))).thenReturn(true);
+        lenient().when(redisTemplate.opsForValue().setIfAbsent(
+                anyString(), anyString(),
+                any(Duration.class))).thenReturn(true);
         service = new NaverOAuth2UnlinkService(decryptor, userRepository, userExitService, clockAt(1755450000L + 60), redisTemplate);
     }
 
@@ -67,7 +75,7 @@ class NaverOAuth2UnlinkServiceTest {
         NaverUnlinkRequest oldMillis = new NaverUnlinkRequest("client-id", "encrypted", String.valueOf((now - 2 * 3600) * 1000), "signature");
         NaverUnlinkRequest future = new NaverUnlinkRequest("client-id", "encrypted", String.valueOf((now + 3600) * 1000), "signature");
         NaverUnlinkRequest freshMillis = new NaverUnlinkRequest("client-id", "encrypted", String.valueOf((now - 30) * 1000), "signature");
-        given(decryptor.verifyAndDecrypt(org.mockito.ArgumentMatchers.any())).willReturn("naver-123");
+        given(decryptor.verifyAndDecrypt(any())).willReturn("naver-123");
         User user = UserFixtures.socialUser("naver@harucut.com", Provider.NAVER, "naver-123");
         given(userRepository.findByProviderAndProviderId(Provider.NAVER, "naver-123")).willReturn(Optional.of(user));
         NaverOAuth2UnlinkService at = new NaverOAuth2UnlinkService(decryptor, userRepository, userExitService, clockAt(now), redisTemplate);
@@ -86,8 +94,8 @@ class NaverOAuth2UnlinkServiceTest {
     void ignoresDuplicateNotification() {
         given(decryptor.verifyAndDecrypt(REQUEST)).willReturn("naver-123");
         given(redisTemplate.opsForValue().setIfAbsent(
-                org.mockito.ArgumentMatchers.eq("naver-unlink:seen:signature"), org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.any(java.time.Duration.class))).willReturn(false);
+                eq("naver-unlink:seen:signature"), anyString(),
+                any(Duration.class))).willReturn(false);
 
         service.unlink(REQUEST);
 
@@ -101,10 +109,10 @@ class NaverOAuth2UnlinkServiceTest {
     void forgetsMarkerWhenHandlingFails() {
         given(decryptor.verifyAndDecrypt(REQUEST)).willReturn("naver-123");
         given(userRepository.findByProviderAndProviderId(Provider.NAVER, "naver-123"))
-                .willThrow(new org.springframework.dao.TransientDataAccessResourceException("db down"));
+                .willThrow(new TransientDataAccessResourceException("db down"));
 
         assertThatThrownBy(() -> service.unlink(REQUEST))
-                .isInstanceOf(org.springframework.dao.TransientDataAccessResourceException.class);
+                .isInstanceOf(TransientDataAccessResourceException.class);
 
         then(redisTemplate).should().delete("naver-unlink:seen:signature");
         then(userExitService).shouldHaveNoInteractions();

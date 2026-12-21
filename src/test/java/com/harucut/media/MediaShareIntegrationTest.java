@@ -1,6 +1,8 @@
 package com.harucut.media;
 
-import com.harucut.auth.cookie.CookieManager;
+import static com.harucut.support.ApiAssertions.assertCode;
+import static com.harucut.support.ApiAssertions.data;
+import com.harucut.support.AccessCookies;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.config.RateLimiter;
 import com.harucut.media.entity.UserMedia;
@@ -30,7 +32,6 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -83,8 +84,7 @@ class MediaShareIntegrationTest {
         owner = userRepository.save(User.localUser("sharer@harucut.com", "e", "공유하는 사람"));
         key = S3Keys.userRoot(owner.getPublicId()) + "fourcuts/job-1.jpg";
         mediaId = userMediaRepository.save(UserMedia.of(owner, key, "우리 넷.jpg")).getId();
-        ownerCookie = new Cookie(CookieManager.ACCESS_TOKEN,
-                jwtTokenService.createAccessToken(owner.getPublicId(), UserRole.ROLE_USER, UserStatus.ACTIVE).value());
+        ownerCookie = AccessCookies.of(jwtTokenService, owner.getPublicId(), UserRole.ROLE_USER, UserStatus.ACTIVE);
     }
 
     @Test
@@ -131,8 +131,7 @@ class MediaShareIntegrationTest {
     @DisplayName("남의 사진은 링크를 못 만든다(404 GEN-031), 로그인 없이도 못 만든다(401)")
     void onlyOwnerCreates() {
         User stranger = userRepository.save(User.localUser("stranger@harucut.com", "e", "남"));
-        Cookie strangerCookie = new Cookie(CookieManager.ACCESS_TOKEN,
-                jwtTokenService.createAccessToken(stranger.getPublicId(), UserRole.ROLE_USER, UserStatus.ACTIVE).value());
+        Cookie strangerCookie = AccessCookies.of(jwtTokenService, stranger.getPublicId(), UserRole.ROLE_USER, UserStatus.ACTIVE);
 
         assertCode(mvc.post().uri("/api/auth/user/media/{id}/share-link", mediaId).cookie(strangerCookie).exchange(), 404, "GEN-031");
         assertThat(mvc.post().uri("/api/auth/user/media/{id}/share-link", mediaId).exchange()).hasStatus(401);
@@ -201,25 +200,5 @@ class MediaShareIntegrationTest {
         StringBuilder swapped = new StringBuilder();
         token.chars().forEach(c -> swapped.append((char) (Character.isUpperCase(c) ? Character.toLowerCase(c) : Character.toUpperCase(c))));
         return swapped.toString();
-    }
-
-    private JsonNode data(MvcTestResult result, int status) {
-        JsonNode body = body(result);
-        assertThat(result.getResponse().getStatus()).as(body.toString()).isEqualTo(status);
-        return body.path("data");
-    }
-
-    private void assertCode(MvcTestResult result, int status, String code) {
-        JsonNode body = body(result);
-        assertThat(result.getResponse().getStatus()).as(body.toString()).isEqualTo(status);
-        assertThat(body.path("code").asString()).isEqualTo(code);
-    }
-
-    private JsonNode body(MvcTestResult result) {
-        try {
-            return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
     }
 }

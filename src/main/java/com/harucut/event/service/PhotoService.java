@@ -21,8 +21,8 @@ import com.harucut.storage.config.StorageProperties;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.storage.service.S3Deleter;
-import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
+import com.harucut.common.utils.Times;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -66,11 +66,11 @@ public class PhotoService {
     public PhotoDtos.PhotoPage page(String actorPublicId, String eventPublicId, String cursor, Integer limit,
                                     OffsetDateTime from, OffsetDateTime to, ParticipantChannel channel,
                                     Long frameVersionId, ComposeStatus status) {
-        Event event = policy.requirePhoto(userId(actorPublicId), eventPublicId, PhotoPermission.VIEW_PHOTOS);
+        Event event = policy.requirePhoto(userRepository.getByPublicId(actorPublicId).getId(), eventPublicId, PhotoPermission.VIEW_PHOTOS);
         int size = limit == null ? DEFAULT_LIMIT : Math.clamp(limit, 1, MAX_LIMIT);
         Cursor after = Cursor.decode(cursor);
         List<Object[]> rows = composeJobRepository.findEventPhotos(event.getId(), LocalDateTime.now(clock), status, channel, frameVersionId,
-                local(from), local(to), after == null ? null : after.createdAt(), after == null ? null : after.id(),
+                Times.local(from, clock), Times.local(to, clock), after == null ? null : after.createdAt(), after == null ? null : after.id(),
                 PageRequest.of(0, size + 1));
         boolean more = rows.size() > size;
         List<PhotoDtos.Photo> items = new ArrayList<>();
@@ -84,7 +84,7 @@ public class PhotoService {
 
     @Transactional(readOnly = true)
     public DownloadUrlResponse download(String actorPublicId, String eventPublicId, Long photoId) {
-        Event event = policy.requirePhoto(userId(actorPublicId), eventPublicId, PhotoPermission.DOWNLOAD_PHOTOS);
+        Event event = policy.requirePhoto(userRepository.getByPublicId(actorPublicId).getId(), eventPublicId, PhotoPermission.DOWNLOAD_PHOTOS);
         ComposeJob job = photoOf(event, photoId);
         if (job.getStatus() != ComposeStatus.DONE || job.getResultKey() == null) {
             throw new BusinessException(ResultErrorCode.NOT_READY);
@@ -92,12 +92,12 @@ public class PhotoService {
         String filename = event.getName() + "-" + job.getId() + S3Keys.extensionOf(job.getResultKey());
         String url = fileStorageService.generatePresignedDownloadUrl(job.getResultKey(), filename,
                 storageProperties.download().getTtl());
-        return new DownloadUrlResponse(url, offset(LocalDateTime.now(clock).plus(storageProperties.download().getTtl())));
+        return new DownloadUrlResponse(url, Times.offset(LocalDateTime.now(clock).plus(storageProperties.download().getTtl()), clock));
     }
 
     /** 삭제 요청 — 목록·ZIP·결과 링크에서 즉시 빠지고 결과·썸네일은 커밋 후 지운다 */
     public void delete(String actorPublicId, String eventPublicId, Long photoId) {
-        Long actorId = userId(actorPublicId);
+        Long actorId = userRepository.getByPublicId(actorPublicId).getId();
         Event event = policy.requirePhoto(actorId, eventPublicId, PhotoPermission.DELETE_PHOTOS);
         ComposeJob job = photoOf(event, photoId);
         // deleted_at 만 원자적으로 — 엔티티를 고쳐 저장하면 그사이 커밋된 완료(DONE·resultKey)를 낡은 값으로 덮는다
@@ -121,7 +121,7 @@ public class PhotoService {
 
     /** 결과 링크 회수 — 그 사진의 링크를 전부 끊는다. 사진은 지우지 않는다. 사유는 감사에 남는다 */
     public ResultAccessRevokeResponse revokeResultAccess(String actorPublicId, String eventPublicId, Long photoId, String reason) {
-        Long actorId = userId(actorPublicId);
+        Long actorId = userRepository.getByPublicId(actorPublicId).getId();
         Event event = policy.requirePhoto(actorId, eventPublicId, PhotoPermission.DELETE_PHOTOS);
         ComposeJob job = photoOf(event, photoId);
         int revoked = resultService.revokeAccess(job);
@@ -142,7 +142,7 @@ public class PhotoService {
                 ? fileStorageService.generatePresignedGetUrl(ComposeService.thumbnailKeyFor(job), storageProperties.download().getTtl())
                 : null;
         PhotoDtos.Failure failure = job.getStatus() == ComposeStatus.FAILED ? failure(job.getFailureReason()) : null;
-        return new PhotoDtos.Photo(job.getId(), job.getStatus(), offset(job.getCreatedAt()), channel,
+        return new PhotoDtos.Photo(job.getId(), job.getStatus(), Times.offset(job.getCreatedAt(), clock), channel,
                 job.getFrameVersionId(), thumbnailUrl, failure);
     }
 
@@ -156,19 +156,6 @@ public class PhotoService {
             return new PhotoDtos.Failure("TIMEOUT", true);
         }
         return new PhotoDtos.Failure("COMPOSE_FAILED", true);
-    }
-
-    private Long userId(String publicId) {
-        return userRepository.findByPublicId(publicId).map(User::getId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-    }
-
-    private LocalDateTime local(OffsetDateTime value) {
-        return value == null ? null : value.atZoneSameInstant(clock.getZone()).toLocalDateTime();
-    }
-
-    private OffsetDateTime offset(LocalDateTime value) {
-        return value == null ? null : value.atZone(clock.getZone()).toOffsetDateTime();
     }
 
     // 불투명 커서 — (created_at, id) 를 base64url 로. 서버만 해석한다

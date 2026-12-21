@@ -1,18 +1,15 @@
 package com.harucut.media.controller;
 
-import com.harucut.auth.cookie.CookieManager;
-import com.harucut.auth.security.CustomAccessDeniedHandler;
-import com.harucut.auth.security.CustomAuthenticationEntryPoint;
+import com.harucut.support.AccessCookies;
+import com.harucut.support.SecuredWebMvcTest;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.common.response.PageResponse;
-import com.harucut.config.SecurityConfig;
 import com.harucut.media.dto.MediaShareLinkResponse;
 import com.harucut.media.dto.UserMediaResponse;
 import com.harucut.media.service.UserMediaService;
 import com.harucut.subscription.exception.SubscriptionErrorCode;
-import com.harucut.support.FixedClockConfig;
 import com.harucut.support.SecurityBeansMockSupport;
 import com.harucut.user.enums.UserRole;
 import com.harucut.user.enums.UserStatus;
@@ -21,11 +18,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
@@ -36,10 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 
-@WebMvcTest(UserMediaController.class)
-@Import({SecurityConfig.class, CustomAuthenticationEntryPoint.class, CustomAccessDeniedHandler.class,
-        JwtTokenService.class, FixedClockConfig.class})
-@ActiveProfiles("test")
+@SecuredWebMvcTest(UserMediaController.class)
 @DisplayName("UserMediaController")
 class UserMediaControllerTest extends SecurityBeansMockSupport {
 
@@ -216,8 +207,7 @@ class UserMediaControllerTest extends SecurityBeansMockSupport {
     }
 
     private Cookie accessCookie() {
-        return new Cookie(CookieManager.ACCESS_TOKEN, jwtTokenService
-                .createAccessToken(PUBLIC_ID, UserRole.ROLE_USER, UserStatus.ACTIVE).value());
+        return AccessCookies.of(jwtTokenService, PUBLIC_ID, UserRole.ROLE_USER, UserStatus.ACTIVE);
     }
 
     // thumbnailUrl null = 썸네일 없는 옛 행 — 직렬화 계약(필드 생략)을 listOk가 검증한다

@@ -38,12 +38,6 @@ public record ComposeLambdaPayload(
         String inputFingerprint
 ) {
 
-    // 시도 번호·계약 도입 전 호출부 — 예전 계약으로 간다
-    public ComposeLambdaPayload(String bucket, Long jobId, ComposeSpec spec, List<String> sourceKeys, String resultKey,
-                                String thumbnailKey, ImageFormat outputFormat) {
-        this(bucket, jobId, spec, sourceKeys, resultKey, thumbnailKey, outputFormat, null, null, null);
-    }
-
     public boolean verifiedPair() {
         return contract != null && contract >= ComposeOutputContract.VERIFIED_PAIR;
     }

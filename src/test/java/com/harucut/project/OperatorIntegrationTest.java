@@ -1,8 +1,9 @@
 package com.harucut.project;
 
+import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventFixtures;
+import static com.harucut.support.ApiAssertions.assertCode;
 import com.harucut.booth.service.BoothDeviceService;
-import com.harucut.common.exception.BusinessException;
-import com.harucut.common.exception.ErrorCode;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventPatchRequest;
@@ -17,9 +18,6 @@ import com.harucut.event.service.EventAccessPolicy;
 import com.harucut.event.service.EventGrantService;
 import com.harucut.event.service.EventService;
 import com.harucut.event.service.PhotoService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.project.dto.ProjectDtos;
@@ -40,7 +38,6 @@ import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.InvitationService;
 import com.harucut.workspace.service.MembershipService;
 import com.harucut.workspace.service.WorkspaceService;
-import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -52,12 +49,10 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.EnumSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /*
  * P3-2 — 공간 역할 OPERATOR 와 행사·프로젝트 단위 운영 권한 위임(ADR-0009 §3).
@@ -108,8 +103,7 @@ class OperatorIntegrationTest {
         invitationService.accept(operator.getPublicId(), membershipService.invite(owner.getPublicId(), org.workspaceId(),
                 new MemberDtos.MemberInvitationRequest(WorkspaceRole.OPERATOR, null)).inviteToken());
         frameVersionId = frameVersionService.publish(owner.getPublicId(), frameService.createFrame(owner.getPublicId(),
-                new FrameCreateRequest("프레임", null, S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", FrameType.CLASSIC,
-                        null, null, new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId())).frameId())
+                FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId())
                 .frameVersionId();
     }
 
@@ -299,22 +293,15 @@ class OperatorIntegrationTest {
 
     private EventResponse ready(String slug, String projectId) {
         EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(), settings(slug, projectId));
-        return patch(owner, created, Map.of(
-                "allowedLayouts", List.of("CLASSIC"),
-                "frames", List.of(Map.of("frameVersionId", frameVersionId, "layoutType", "CLASSIC", "isDefault", true)),
-                "consentItems", List.of(Map.of("code", "c", "version", 1, "title", "t", "required", true, "body", "b"))));
+        return patch(owner, created, EventFixtures.publishable(frameVersionId));
     }
 
     private static EventSettings settings(String slug, String projectId) {
-        return new EventSettings("행사", slug, null, null, null, null, null, null, null, null, null, null, projectId, null);
+        return EventFixtures.settings("행사", slug, projectId);
     }
 
     private EventResponse patch(User actor, EventResponse event, Map<String, Object> settings) {
         int version = eventService.get(owner.getPublicId(), event.eventId()).settingsVersion();
         return eventService.patch(actor.getPublicId(), event.eventId(), new EventPatchRequest(version, objectMapper.valueToTree(settings)));
-    }
-
-    private static void assertCode(ThrowableAssert.ThrowingCallable call, ErrorCode code) {
-        assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(code));
     }
 }

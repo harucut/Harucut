@@ -1,26 +1,20 @@
 package com.harucut.auth.controller;
 
+import com.harucut.support.SecuredWebMvcTest;
 import com.harucut.auth.cookie.CookieManager;
 import com.harucut.auth.dto.NaverUnlinkRequest;
 import com.harucut.auth.exception.AuthErrorCode;
 import com.harucut.auth.oauth2.unlink.NaverOAuth2UnlinkService;
-import com.harucut.auth.security.CustomAccessDeniedHandler;
-import com.harucut.auth.security.CustomAuthenticationEntryPoint;
-import com.harucut.auth.service.JwtTokenService;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
-import com.harucut.config.SecurityConfig;
-import com.harucut.support.FixedClockConfig;
 import com.harucut.support.SecurityBeansMockSupport;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
@@ -30,10 +24,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
 
-@WebMvcTest(NaverOAuth2UnlinkController.class)
-@Import({SecurityConfig.class, CustomAuthenticationEntryPoint.class, CustomAccessDeniedHandler.class,
-        JwtTokenService.class, CookieManager.class, FixedClockConfig.class})
-@ActiveProfiles("test")
+@SecuredWebMvcTest(NaverOAuth2UnlinkController.class)
+@Import(CookieManager.class)
 @DisplayName("NaverOAuth2UnlinkController")
 class NaverOAuth2UnlinkControllerTest extends SecurityBeansMockSupport {
 

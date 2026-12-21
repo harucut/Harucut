@@ -1,11 +1,11 @@
 package com.harucut.export;
 
-import com.harucut.common.exception.BusinessException;
-import com.harucut.common.exception.ErrorCode;
+import com.harucut.support.ComposeFixtures;
+import com.harucut.support.EventFixtures;
+import static com.harucut.support.ApiAssertions.assertCode;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.entity.Event;
 import com.harucut.event.enums.PhotoPermission;
 import com.harucut.event.exception.PhotoErrorCode;
@@ -20,9 +20,6 @@ import com.harucut.export.exception.ExportErrorCode;
 import com.harucut.export.repository.ExportJobRepository;
 import com.harucut.export.service.ExportService;
 import com.harucut.export.service.ExportWorker;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.enums.FrameType;
-import com.harucut.media.compose.ComposeSpec;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.enums.ComposeStatus;
 import com.harucut.media.repository.ComposeJobRepository;
@@ -41,7 +38,6 @@ import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.InvitationService;
 import com.harucut.workspace.service.WorkspaceService;
 import jakarta.persistence.EntityManager;
-import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -74,7 +70,6 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -142,7 +137,7 @@ class ExportIntegrationTest {
         // 묶음 다운로드는 계약 기능 BULK_DOWNLOAD 가 필요하다(P2B-5)
         TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId());
         EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings("민지 ♥ 준호", "export-event", null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("민지 ♥ 준호", "export-event"));
         event = eventRepository.findByPublicId(created.eventId()).orElseThrow();
         Participant participant = participantRepository.save(Participant.byod(event.getId()));
         first = done(participant, "k1", "uploads/events/e/results/1.jpg");
@@ -377,8 +372,7 @@ class ExportIntegrationTest {
 
     private ComposeJob job(Participant participant, String key) {
         return composeJobRepository.save(ComposeJob.forParticipant(participant.getId(), "uploads/events/e/", 1L, key,
-                List.of("a", "b", "c", "d"), new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#FFF"),
-                        FrameType.CLASSIC.getLayout().slots(), List.of(false, false, false, false), List.of()),
+                List.of("a", "b", "c", "d"), ComposeFixtures.spec(),
                 event.getId(), null, null, 41L));
     }
 
@@ -391,9 +385,5 @@ class ExportIntegrationTest {
             }
         }
         return entries;
-    }
-
-    private static void assertCode(ThrowableAssert.ThrowingCallable call, ErrorCode code) {
-        assertThatThrownBy(call).isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(code);
     }
 }

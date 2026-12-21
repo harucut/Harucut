@@ -1,25 +1,19 @@
 package com.harucut.config;
 
-import com.harucut.booth.exception.BoothErrorCode;
 import com.harucut.booth.repository.BoothDeviceRepository;
 import com.harucut.common.exception.ErrorCode;
 import com.harucut.common.exception.GlobalErrorCode;
-import com.harucut.common.response.Response;
-import com.harucut.media.exception.MediaErrorCode;
+import com.harucut.common.response.ErrorResponses;
 import com.harucut.media.repository.MediaShareRepository;
 import com.harucut.participant.config.ParticipationProperties;
-import com.harucut.participant.exception.ParticipantErrorCode;
 import com.harucut.participant.repository.ParticipantRepository;
 import com.harucut.participant.repository.ParticipantSessionRepository;
-import com.harucut.result.exception.ResultErrorCode;
 import com.harucut.result.repository.ResultAccessRepository;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.MediaType;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -31,8 +25,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 
 /**
@@ -76,8 +68,8 @@ public class EventSecurityConfig {
                         })
                         .referrerPolicy(referrer -> referrer.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER)))
                 .exceptionHandling(handling -> handling
-                        .authenticationEntryPoint((request, response, e) -> write(objectMapper, response, codeFor(request)))
-                        .accessDeniedHandler((request, response, e) -> write(objectMapper, response, codeFor(request))))
+                        .authenticationEntryPoint((request, response, e) -> ErrorResponses.write(objectMapper, response, codeFor(request)))
+                        .accessDeniedHandler((request, response, e) -> ErrorResponses.write(objectMapper, response, codeFor(request))))
                 .addFilterBefore(new EventCredentialFilter(sessionRepository, participantRepository,
                         resultAccessRepository, boothDeviceRepository, mediaShareRepository,
                         rateLimiter, clientIpResolver, participationProperties.publicRequestsPerMinute(), readOnly, clock), UsernamePasswordAuthenticationFilter.class)
@@ -98,27 +90,8 @@ public class EventSecurityConfig {
         if (Boolean.TRUE.equals(request.getAttribute(EventCredentialFilter.RATE_LIMITED))) {
             return GlobalErrorCode.TOO_MANY_REQUESTS;
         }
-        String path = request.getRequestURI();
-        if (path.startsWith("/api/participant/")) {
-            return ParticipantErrorCode.SESSION_INVALID;
-        }
-        if (path.startsWith("/api/public/results")) {
-            return ResultErrorCode.TOKEN_INVALID;
-        }
-        // 토큰이 없거나 틀려도 닫힌 링크와 같은 코드다 — 링크가 있었는지 새지 않게
-        if (path.startsWith("/api/public/media-shares")) {
-            return MediaErrorCode.SHARE_CLOSED;
-        }
-        if (path.startsWith("/api/booth/")) {
-            return BoothErrorCode.DEVICE_UNAVAILABLE;
-        }
-        return GlobalErrorCode.FORBIDDEN;
-    }
-
-    private static void write(ObjectMapper objectMapper, HttpServletResponse response, ErrorCode code) throws IOException {
-        response.setStatus(code.getHttpStatus().value());
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        objectMapper.writeValue(response.getOutputStream(), Response.error(code));
+        return EventCredentialKind.forPath(request.getRequestURI())
+                .map(EventCredentialKind::invalidCode)
+                .orElse(GlobalErrorCode.FORBIDDEN);
     }
 }

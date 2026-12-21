@@ -1,5 +1,12 @@
 package com.harucut.participant;
 
+import com.harucut.support.Images;
+import static com.harucut.support.Images.png;
+import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventFixtures;
+import static com.harucut.support.ApiAssertions.assertCode;
+import static com.harucut.support.ApiAssertions.body;
+import static com.harucut.support.ApiAssertions.data;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.entitlement.enums.Feature;
 import com.harucut.event.service.EventFeatures;
@@ -9,16 +16,11 @@ import com.harucut.config.RateLimiter;
 import com.harucut.event.batch.EventRetentionService;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.media.service.ComposeService;
 import com.harucut.storage.dto.PresignedPut;
-import com.harucut.storage.dto.StoredObject;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.user.entity.User;
@@ -47,9 +49,6 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -119,27 +118,20 @@ class ParticipantFlowIntegrationTest {
         given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
         given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/get-short");
         png = png();
-        given(fileStorageService.head(anyString())).willReturn(Optional.of(new StoredObject(png.length, "image/png")));
-        given(fileStorageService.downloadBytes(anyString())).willReturn(png);
+        Images.stubStored(fileStorageService, png);
 
         User operator = userRepository.save(User.localUser("op@harucut.com", "encoded", "운영자"));
         operatorPublicId = operator.getPublicId();
         WorkspaceResponse org = workspaceService.createOrganization(operator.getPublicId(), "웨딩팀");
         TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId());
-        frameId = frameService.createFrame(operator.getPublicId(), new FrameCreateRequest("프레임", null,
-                S3Keys.userRoot(operator.getPublicId()) + "frames/p.png", FrameType.CLASSIC, null, null,
-                new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId())).frameId();
+        frameId = frameService.createFrame(operator.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(operator.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
         frameVersionId = frameVersionService.publish(operator.getPublicId(), frameId).frameVersionId();
 
         slug = "wedding-" + UUID.randomUUID().toString().substring(0, 8);
         EventResponse created = eventService.create(operator.getPublicId(), org.workspaceId(),
-                new EventSettings("민지 ♥ 준호", slug, null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("민지 ♥ 준호", slug));
         eventService.patch(operator.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
-                objectMapper.valueToTree(Map.of(
-                        "allowedLayouts", List.of("CLASSIC"),
-                        "frames", List.of(Map.of("frameVersionId", frameVersionId, "layoutType", "CLASSIC", "isDefault", true)),
-                        "consentItems", List.of(Map.of("code", "photo-collection", "version", 1,
-                                "title", "사진 수집 동의", "required", true, "body", "신랑신부가 사진을 받습니다."))))));
+                objectMapper.valueToTree(EventFixtures.publishable(frameVersionId, "photo-collection", "사진 수집 동의", "신랑신부가 사진을 받습니다."))));
         eventService.publish(operator.getPublicId(), created.eventId());
         eventId = created.eventId();
     }
@@ -234,14 +226,7 @@ class ParticipantFlowIntegrationTest {
         String token = activeParticipant();
         String runId = data(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId)
                 .header(TOKEN_HEADER, token).exchange(), 201).path("captureRunId").asString();
-        List<String> assetIds = new ArrayList<>();
-        for (int slot = 0; slot < 4; slot++) {
-            String assetId = data(post("/api/participant/events/" + eventId + "/upload-intents", token,
-                    Map.of("captureRunId", runId, "slotIndex", slot, "contentType", "PNG", "fileSize", png.length)), 201)
-                    .path("assetId").asString();
-            ok(mvc.post().uri("/api/participant/assets/{id}/complete", assetId).header(TOKEN_HEADER, token).exchange());
-            assetIds.add(assetId);
-        }
+        List<String> assetIds = uploadFour(token, runId);
         Map<String, Object> compose = Map.of("captureRunId", runId, "frameVersionId", frameVersionId,
                 "sourceAssetIds", assetIds, "idempotencyKey", "key-replay");
         long jobId = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, compose), 202).path("jobId").asLong();
@@ -262,14 +247,7 @@ class ParticipantFlowIntegrationTest {
         String token = activeParticipant();
         String runId = data(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId)
                 .header(TOKEN_HEADER, token).exchange(), 201).path("captureRunId").asString();
-        List<String> assetIds = new ArrayList<>();
-        for (int slot = 0; slot < 4; slot++) {
-            String assetId = data(post("/api/participant/events/" + eventId + "/upload-intents", token,
-                    Map.of("captureRunId", runId, "slotIndex", slot, "contentType", "PNG", "fileSize", png.length)), 201)
-                    .path("assetId").asString();
-            ok(mvc.post().uri("/api/participant/assets/{id}/complete", assetId).header(TOKEN_HEADER, token).exchange());
-            assetIds.add(assetId);
-        }
+        List<String> assetIds = uploadFour(token, runId);
         JsonNode accepted = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, Map.of("captureRunId", runId,
                 "frameVersionId", frameVersionId, "sourceAssetIds", assetIds, "idempotencyKey", "key-delivery")), 202);
         long jobId = accepted.path("jobId").asLong();
@@ -416,12 +394,7 @@ class ParticipantFlowIntegrationTest {
     void missingObjectIsNotAccepted() throws Exception {
         String token = activeParticipant();
         String runId = run(token);
-        List<String> assetIds = new ArrayList<>();
-        for (int slot = 0; slot < 4; slot++) {
-            String assetId = intent(token, runId, slot);
-            ok(mvc.post().uri("/api/participant/assets/{id}/complete", assetId).header(TOKEN_HEADER, token).exchange());
-            assetIds.add(assetId);
-        }
+        List<String> assetIds = uploadFour(token, runId);
         given(fileStorageService.head(anyString())).willReturn(Optional.empty());
 
         assertCode(post("/api/participant/events/" + eventId + "/compose-jobs", token, Map.of("captureRunId", runId,
@@ -447,12 +420,7 @@ class ParticipantFlowIntegrationTest {
     void myResultsThumbnail() throws Exception {
         String token = activeParticipant();
         String runId = run(token);
-        List<String> assetIds = new ArrayList<>();
-        for (int slot = 0; slot < 4; slot++) {
-            String assetId = intent(token, runId, slot);
-            ok(mvc.post().uri("/api/participant/assets/{id}/complete", assetId).header(TOKEN_HEADER, token).exchange());
-            assetIds.add(assetId);
-        }
+        List<String> assetIds = uploadFour(token, runId);
         long jobId = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, Map.of("captureRunId", runId,
                 "frameVersionId", frameVersionId, "sourceAssetIds", assetIds, "idempotencyKey", "key-thumb")), 202).path("jobId").asLong();
 
@@ -515,12 +483,7 @@ class ParticipantFlowIntegrationTest {
     void revokeResultAccess() throws Exception {
         String token = activeParticipant();
         String runId = run(token);
-        List<String> assetIds = new ArrayList<>();
-        for (int slot = 0; slot < 4; slot++) {
-            String assetId = intent(token, runId, slot);
-            ok(mvc.post().uri("/api/participant/assets/{id}/complete", assetId).header(TOKEN_HEADER, token).exchange());
-            assetIds.add(assetId);
-        }
+        List<String> assetIds = uploadFour(token, runId);
         JsonNode accepted = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, Map.of("captureRunId", runId,
                 "frameVersionId", frameVersionId, "sourceAssetIds", assetIds, "idempotencyKey", "key-revoke")), 202);
         long jobId = accepted.path("jobId").asLong();
@@ -557,12 +520,7 @@ class ParticipantFlowIntegrationTest {
     void myResultsFailureCode() throws Exception {
         String token = activeParticipant();
         String runId = run(token);
-        List<String> assetIds = new ArrayList<>();
-        for (int slot = 0; slot < 4; slot++) {
-            String assetId = intent(token, runId, slot);
-            ok(mvc.post().uri("/api/participant/assets/{id}/complete", assetId).header(TOKEN_HEADER, token).exchange());
-            assetIds.add(assetId);
-        }
+        List<String> assetIds = uploadFour(token, runId);
         long jobId = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, Map.of("captureRunId", runId,
                 "frameVersionId", frameVersionId, "sourceAssetIds", assetIds, "idempotencyKey", "key-failed")), 202).path("jobId").asLong();
 
@@ -579,14 +537,7 @@ class ParticipantFlowIntegrationTest {
         String token = activeParticipant();
         String runId = data(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId)
                 .header(TOKEN_HEADER, token).exchange(), 201).path("captureRunId").asString();
-        List<String> assetIds = new ArrayList<>();
-        for (int slot = 0; slot < 4; slot++) {
-            String assetId = data(post("/api/participant/events/" + eventId + "/upload-intents", token,
-                    Map.of("captureRunId", runId, "slotIndex", slot, "contentType", "PNG", "fileSize", png.length)), 201)
-                    .path("assetId").asString();
-            ok(mvc.post().uri("/api/participant/assets/{id}/complete", assetId).header(TOKEN_HEADER, token).exchange());
-            assetIds.add(assetId);
-        }
+        List<String> assetIds = uploadFour(token, runId);
         // 다른 트랜잭션의 보관 종료가 커밋된 상황 — 영속성 컨텍스트를 거치지 않고 행만 바꾼다
         entityManager.flush();
         jdbcTemplate.update("update event set status = 'ARCHIVED', archived_at = ? where public_id = ?", LocalDateTime.now(), eventId);
@@ -658,6 +609,17 @@ class ParticipantFlowIntegrationTest {
                 .header(TOKEN_HEADER, token).exchange(), 201).path("captureRunId").asString();
     }
 
+    // 입력 4장을 올리고 검증까지 끝낸다
+    private List<String> uploadFour(String token, String runId) {
+        List<String> assetIds = new ArrayList<>();
+        for (int slot = 0; slot < 4; slot++) {
+            String assetId = intent(token, runId, slot);
+            ok(mvc.post().uri("/api/participant/assets/{id}/complete", assetId).header(TOKEN_HEADER, token).exchange());
+            assetIds.add(assetId);
+        }
+        return assetIds;
+    }
+
     private String intent(String token, String runId, int slot) {
         return data(post("/api/participant/events/" + eventId + "/upload-intents", token,
                 Map.of("captureRunId", runId, "slotIndex", slot, "contentType", "PNG", "fileSize", png.length)), 201)
@@ -681,31 +643,5 @@ class ParticipantFlowIntegrationTest {
 
     private JsonNode ok(MvcTestResult result) {
         return data(result, 200);
-    }
-
-    private JsonNode data(MvcTestResult result, int status) {
-        JsonNode body = body(result);
-        assertThat(result.getResponse().getStatus()).as(body.toString()).isEqualTo(status);
-        return body.path("data");
-    }
-
-    private void assertCode(MvcTestResult result, int status, String code) {
-        JsonNode body = body(result);
-        assertThat(result.getResponse().getStatus()).as(body.toString()).isEqualTo(status);
-        assertThat(body.path("code").asString()).isEqualTo(code);
-    }
-
-    private JsonNode body(MvcTestResult result) {
-        try {
-            return objectMapper.readTree(result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    private static byte[] png() throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImageIO.write(new BufferedImage(64, 64, BufferedImage.TYPE_INT_RGB), "png", out);
-        return out.toByteArray();
     }
 }

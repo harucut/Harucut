@@ -13,7 +13,6 @@ import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.EventAccessPolicy;
 import com.harucut.export.dto.ExportDtos;
 import com.harucut.export.entity.ExportJob;
-import com.harucut.export.entity.ExportJobItem;
 import com.harucut.export.enums.ExportScope;
 import com.harucut.export.exception.ExportErrorCode;
 import com.harucut.export.repository.ExportJobItemRepository;
@@ -25,11 +24,11 @@ import com.harucut.project.repository.ProjectRepository;
 import com.harucut.result.dto.DownloadUrlResponse;
 import com.harucut.storage.config.StorageProperties;
 import com.harucut.storage.service.FileStorageService;
-import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
 import com.harucut.workspace.entity.Workspace;
 import com.harucut.workspace.enums.WorkspaceRole;
 import com.harucut.workspace.service.WorkspaceService;
+import com.harucut.common.utils.Times;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
@@ -38,14 +37,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -59,9 +55,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class MultiExportService {
 
-    private static final DateTimeFormatter FILE_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
-    private static final Set<WorkspaceRole> ADMIN_ROLES = EnumSet.of(WorkspaceRole.OWNER, WorkspaceRole.ADMIN);
-    private static final Set<WorkspaceRole> PROJECT_ROLES = EnumSet.of(WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.OPERATOR);
 
     private final ExportService exportService;
     private final ExportJobRepository exportJobRepository;
@@ -96,7 +89,7 @@ public class MultiExportService {
     }
 
     public ExportDtos.Export create(String actorPublicId, ExportScope kind, String scopePublicId, ExportDtos.MultiExportRequest request) {
-        Long actorId = userId(actorPublicId);
+        Long actorId = userRepository.getByPublicId(actorPublicId).getId();
         Scope scope = scope(actorId, kind, scopePublicId);
         List<Event> events = events(scope, request.eventIds());
         requirePermissions(actorId, events);
@@ -107,15 +100,10 @@ public class MultiExportService {
                 break;
             }
         }
-        if (targets.isEmpty() || targets.size() > exportService.maxPhotos()) {
-            throw new BusinessException(ExportErrorCode.INVALID_SELECTION,
-                    "묶을 사진 " + targets.size() + "장 — 1장 이상 " + exportService.maxPhotos() + "장 이하여야 합니다.");
-        }
+        exportService.requireCount(targets);
         ExportJob export = exportJobRepository.save(ExportJob.pendingMulti(kind, scope.workspace().getId(), scope.workspace().getPublicId(),
                 scope.projectId(), actorId, targets.size()));
-        for (int i = 0; i < targets.size(); i++) {
-            itemRepository.save(new ExportJobItem(export.getId(), targets.get(i).getId(), i));
-        }
+        exportService.saveItems(export, targets);
         auditLogService.record(actorId, scope.workspace().getId(), null, "EXPORT_CREATED", "EXPORT", export.getPublicId(),
                 Map.of("scope", kind.name(), "events", events.size(), "photoCount", targets.size()));
         eventPublisher.publishEvent(new ExportRequestedEvent(export.getId()));
@@ -124,7 +112,7 @@ public class MultiExportService {
 
     @Transactional(readOnly = true)
     public List<ExportDtos.Export> mine(String actorPublicId, ExportScope kind, String scopePublicId) {
-        Long actorId = userId(actorPublicId);
+        Long actorId = userRepository.getByPublicId(actorPublicId).getId();
         Scope scope = scope(actorId, kind, scopePublicId);
         return exportJobRepository.findByWorkspaceIdAndScopeAndProjectIdAndRequestedByUserIdOrderByIdDesc(
                         scope.workspace().getId(), kind, scope.projectId(), actorId, PageRequest.of(0, 20))
@@ -137,25 +125,20 @@ public class MultiExportService {
      */
     @Transactional(noRollbackFor = BusinessException.class)
     public DownloadUrlResponse download(String actorPublicId, ExportScope kind, String scopePublicId, String exportPublicId) {
-        Long actorId = userId(actorPublicId);
+        Long actorId = userRepository.getByPublicId(actorPublicId).getId();
         Scope scope = scope(actorId, kind, scopePublicId);
         ExportJob export = own(scope, actorId, exportPublicId);
-        switch (export.getStatus()) {
-            case PENDING, RUNNING -> throw new BusinessException(ExportErrorCode.NOT_READY);
-            case FAILED, EXPIRED -> throw new BusinessException(ExportErrorCode.GONE);
-            case DONE -> {
-            }
-        }
+        ExportService.requireDone(export);
         requirePermissions(actorId, eventRepository.findAllById(countByEvent(export).keySet()));
         LocalDateTime now = LocalDateTime.now(clock);
         if (!now.isBefore(export.getExpiresAt()) || itemRepository.containsUnavailable(export.getId(), now)) {
             exportService.expire(export);
             throw new BusinessException(ExportErrorCode.GONE);
         }
-        String filename = scope.name() + "-" + export.getCreatedAt().atZone(clock.getZone()).format(FILE_DATE) + ".zip";
+        String filename = exportService.zipFilename(scope.name(), export);
         String url = fileStorageService.generatePresignedDownloadUrl(export.getS3Key(), filename, storageProperties.download().getTtl());
         auditLogService.record(actorId, scope.workspace().getId(), null, "EXPORT_DOWNLOADED", "EXPORT", export.getPublicId(), null);
-        return new DownloadUrlResponse(url, exportService.offset(LocalDateTime.now(clock).plus(storageProperties.download().getTtl())));
+        return new DownloadUrlResponse(url, Times.offset(LocalDateTime.now(clock).plus(storageProperties.download().getTtl()), clock));
     }
 
     // 범위 관문 — 프로젝트: 공간 OWNER·ADMIN 또는 그 프로젝트 멤버(OPERATOR), 공간: OWNER·ADMIN. 멤버가 아니면 404, 역할이 모자라면 403
@@ -163,14 +146,14 @@ public class MultiExportService {
         if (kind == ExportScope.PROJECT) {
             Project project = projectRepository.findByPublicId(scopePublicId)
                     .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-            Workspace workspace = workspaceService.requireRole(project.getWorkspaceId(), actorId, PROJECT_ROLES);
-            boolean admin = workspaceService.roleOf(workspace.getId(), actorId).filter(ADMIN_ROLES::contains).isPresent();
+            Workspace workspace = workspaceService.requireRole(project.getWorkspaceId(), actorId, WorkspaceRole.OPERATORS);
+            boolean admin = workspaceService.roleOf(workspace.getId(), actorId).filter(WorkspaceRole.ADMINS::contains).isPresent();
             if (!admin && projectMembershipRepository.findByProjectIdAndUserId(project.getId(), actorId).isEmpty()) {
                 throw new BusinessException(GlobalErrorCode.NOT_FOUND);
             }
             return new Scope(kind, workspace, project);
         }
-        Workspace workspace = workspaceService.requireRole(scopePublicId, actorId, ADMIN_ROLES);
+        Workspace workspace = workspaceService.requireRole(scopePublicId, actorId, WorkspaceRole.ADMINS);
         return new Scope(kind, workspace, null);
     }
 
@@ -225,10 +208,5 @@ public class MultiExportService {
                         entry.getValue().intValue()))
                 .toList();
         return exportService.view(export, included);
-    }
-
-    private Long userId(String publicId) {
-        return userRepository.findByPublicId(publicId).map(User::getId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
     }
 }

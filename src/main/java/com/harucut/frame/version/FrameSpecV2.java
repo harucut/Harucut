@@ -38,10 +38,6 @@ public record FrameSpecV2(
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Layout(FrameType frameType, List<Slot> slots, List<Cell> cells) {
-
-        public Layout(FrameType frameType, List<Slot> slots) {
-            this(frameType, slots, null);
-        }
     }
 
     /** 자유 사진 칸 — slotId 는 slots 와 같은 순서(s1~s4), shotIndex 는 이 칸에 넣을 촬영 순번 */

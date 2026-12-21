@@ -84,15 +84,13 @@ public class ComposeService {
     private static final int SPEC_JSON_MAX_CHARS = 8000;
 
     public ComposeJobResponse requestCompose(String publicId, ComposeRequest request) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
 
         // 멱등 재생: 더블클릭·재시도는 기존 Job을 그대로 받는다 — 새 실행 없음.
         // 정확히 동시에 온 중복은 (user, key) unique가 막는다 (한쪽은 실패하지만 데이터는 안전)
         // 원본은 정규화된 key로 저장하고, 검사도 그 값으로 한다 — URL로 감싼 남의 key 차단.
         // 재생 판정(지문 비교)도 저장된 값과 같은 모양으로 비교해야 하므로 먼저 정규화한다
-        List<String> sourceKeys = request.sourceKeys().stream()
-                .map(S3Keys::normalizeToKey)
-                .toList();
+        List<String> sourceKeys = normalizedSourceKeys(request);
 
         Optional<ComposeJob> existing = composeJobRepository.findByIdempotencyScopeAndIdempotencyKey(
                 ComposeJob.personalScope(user.getId()), request.idempotencyKey());
@@ -141,10 +139,8 @@ public class ComposeService {
     // 다시 읽어 지문을 비교한다. 승자가 없으면 다른 제약 위반이라 null 을 돌려 호출자가 원래 예외를 던진다
     @Transactional(readOnly = true)
     public ComposeJobResponse replayAfterConflict(String publicId, ComposeRequest request) {
-        User user = getUser(publicId);
-        List<String> sourceKeys = request.sourceKeys().stream()
-                .map(S3Keys::normalizeToKey)
-                .toList();
+        User user = userRepository.getByPublicId(publicId);
+        List<String> sourceKeys = normalizedSourceKeys(request);
         return composeJobRepository.findByIdempotencyScopeAndIdempotencyKey(
                         ComposeJob.personalScope(user.getId()), request.idempotencyKey())
                 .map(job -> replay(job, request, sourceKeys))
@@ -194,7 +190,7 @@ public class ComposeService {
 
     @Transactional(readOnly = true)
     public ComposeJobResponse getJob(String publicId, Long jobId) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         ComposeJob job = composeJobRepository.findByIdAndUser(jobId, user)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         return personalJobResponse(job);
@@ -404,8 +400,9 @@ public class ComposeService {
         }
     }
 
-    private User getUser(String publicId) {
-        return userRepository.findByPublicId(publicId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+    private static List<String> normalizedSourceKeys(ComposeRequest request) {
+        return request.sourceKeys().stream()
+                .map(S3Keys::normalizeToKey)
+                .toList();
     }
 }

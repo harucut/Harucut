@@ -46,7 +46,7 @@ public record PageTheme(
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Branding(
             @Schema(description = "하루컷 UI 표시 숨김 — 이용권 기능 WHITE_LABEL 이 있어야 게시된다") Boolean hideHarucutBranding,
-            @Schema(description = "완성 이미지 로고 정책. P2B 는 저장·발행만(합성 반영은 P5)", allowableValues = {"NONE", "ORGANIZER_LOGO"})
+            @Schema(description = "완성 이미지 로고 정책. ORGANIZER_LOGO 면 주최자 로고를 완성 이미지 오른쪽 아래에 얹는다", allowableValues = {"NONE", "ORGANIZER_LOGO"})
             String outputLogo
     ) {
     }

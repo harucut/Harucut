@@ -43,8 +43,8 @@ public class WorkspaceService {
     private final EventGrantRepository grantRepository;
 
     /**
-     * 사용자의 개인 공간. 없으면 만든다 — V2 migration 이 기존 사용자를 백필하지만, flyway 가 꺼진 운영에서는
-     * Hibernate update 가 테이블만 만들고 백필은 돌지 않으므로 지연 생성이 기본 경로다.
+     * 사용자의 개인 공간. 없으면 만든다 — 가입 때 만들지 않으므로 처음 쓸 때의 지연 생성이 기본 경로다
+     * (V2 migration 은 그때 있던 사용자만 백필했다).
      */
     public Workspace personalWorkspaceOf(Long userId) {
         return workspaceRepository.findByPersonalOwnerUserId(userId)
@@ -75,13 +75,13 @@ public class WorkspaceService {
     }
 
     public List<WorkspaceResponse> listMine(String publicId) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         personalWorkspaceOf(user.getId());
 
         List<WorkspaceMembership> memberships =
                 membershipRepository.findAllByUserIdAndStatus(user.getId(), MembershipStatus.ACTIVE);
         Map<Long, Workspace> workspaces = workspaceRepository
-                .findAllByIdIn(memberships.stream().map(WorkspaceMembership::getWorkspaceId).toList())
+                .findAllById(memberships.stream().map(WorkspaceMembership::getWorkspaceId).toList())
                 .stream()
                 .collect(Collectors.toMap(Workspace::getId, Function.identity()));
 
@@ -103,12 +103,24 @@ public class WorkspaceService {
         return workspace;
     }
 
+    /** {@link #requireRole(String, Long, Collection)} 과 같은 판정 — 통과한 역할을 함께 돌려줘 호출자가 멤버십을 다시 읽지 않는다 */
+    @Transactional(readOnly = true)
+    public Access requireAccess(String workspacePublicId, Long userId, Collection<WorkspaceRole> allowed) {
+        Workspace workspace = workspaceRepository.findByPublicId(workspacePublicId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+        return new Access(workspace, requireMember(workspace.getId(), userId, allowed));
+    }
+
+    /** 공간과 그 공간에서의 내 활성 역할 */
+    public record Access(Workspace workspace, WorkspaceRole role) {
+    }
+
     /**
      * 조직 공간을 만든다. 만든 사람이 OWNER. 행사는 조직 공간에만 만들 수 있다 — 개인 공간은 회원 탈퇴 때 통째로
      * 지워지는데, 행사 사진을 개인 탈퇴로 연쇄 삭제하지 않기 위해서다(R5 14절). 계약 CMS(P2B) 전의 최소 경로다.
      */
     public WorkspaceResponse createOrganization(String publicId, String name) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         Workspace workspace = workspaceRepository.save(Workspace.organization(name));
         membershipRepository.save(WorkspaceMembership.owner(workspace.getId(), user.getId()));
         return WorkspaceResponse.of(workspace, WorkspaceRole.OWNER);
@@ -124,13 +136,14 @@ public class WorkspaceService {
     }
 
     // 멤버가 아니면 404(공간이 있다는 것도 숨긴다), 멤버인데 역할이 모자라면 403 GEN-021(ADR-0009 §3 「범위 안 권한 부족」)
-    private void requireMember(Long workspaceId, Long userId, Collection<WorkspaceRole> allowed) {
+    private WorkspaceRole requireMember(Long workspaceId, Long userId, Collection<WorkspaceRole> allowed) {
         WorkspaceRole role = membershipRepository.findByWorkspaceIdAndUserIdAndStatus(workspaceId, userId, MembershipStatus.ACTIVE)
                 .map(WorkspaceMembership::getRole)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         if (!allowed.contains(role)) {
             throw new BusinessException(GlobalErrorCode.FORBIDDEN, "이 공간에서 할 수 없는 일입니다(" + role + ").");
         }
+        return role;
     }
 
     /** 조직 공간이면 그 공간. 개인 공간·없는 id·null 이면 빈 값 — 프레임이 "공간의 것"인지 가르는 판정 */
@@ -216,10 +229,5 @@ public class WorkspaceService {
     // 이 회원들 중 탈퇴를 신청하지 않은 사람 — 회원 id 순 잠금 읽기. 빈 목록이면 쿼리를 건너뛴다(IN () 는 SQL 오류)
     private Set<Long> lockStaying(List<Long> userIds) {
         return userIds.isEmpty() ? Set.of() : Set.copyOf(userRepository.lockStayingIds(userIds));
-    }
-
-    private User getUser(String publicId) {
-        return userRepository.findByPublicId(publicId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
     }
 }

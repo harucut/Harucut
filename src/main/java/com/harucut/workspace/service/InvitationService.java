@@ -2,7 +2,6 @@ package com.harucut.workspace.service;
 
 import com.harucut.audit.service.AuditLogService;
 import com.harucut.common.exception.BusinessException;
-import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.common.utils.OpaqueTokens;
 import com.harucut.event.entity.Event;
 import com.harucut.event.entity.EventGrant;
@@ -51,7 +50,7 @@ public class InvitationService {
 
     @Transactional(readOnly = true)
     public MemberDtos.InvitationPreview preview(String actorPublicId, String token) {
-        User actor = user(actorPublicId);
+        User actor = userRepository.getByPublicId(actorPublicId);
         WorkspaceInvitation invitation = requireAcceptable(token, actor);
         Workspace workspace = workspaceRepository.findById(invitation.getWorkspaceId()).orElseThrow();
         String eventName = invitation.getEventId() == null ? null
@@ -63,7 +62,7 @@ public class InvitationService {
     }
 
     public MemberDtos.InvitationAccepted accept(String actorPublicId, String token) {
-        User actor = user(actorPublicId);
+        User actor = userRepository.getByPublicId(actorPublicId);
         WorkspaceInvitation invitation = requireAcceptable(token, actor);
         Workspace workspace = workspaceRepository.findById(invitation.getWorkspaceId()).orElseThrow();
         // 이미 같은 권한이면 토큰을 쓰지 않고 거절한다 — 같은 링크를 다른 사람에게 다시 건넬 수 있게
@@ -119,10 +118,5 @@ public class InvitationService {
         }
         // consume 이 영속성 컨텍스트를 비웠다 — 다시 읽어 수락자를 적는다
         invitationRepository.findById(invitation.getId()).ifPresent(fresh -> fresh.accepted(actor.getId(), LocalDateTime.now(clock)));
-    }
-
-    private User user(String publicId) {
-        return userRepository.findByPublicId(publicId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
     }
 }

@@ -31,7 +31,7 @@ public class WorkspaceController {
     @Operation(
             summary = "접근 가능한 공간 목록",
             description = """
-                    프레임·자산·초안이 속하는 공간. P1 에서는 **개인 공간 하나**가 나온다.
+                    프레임·자산·초안이 속하는 공간. 개인 공간 하나와 내가 멤버인 조직 공간이 나온다.
                     처음 부르면 개인 공간이 없던 사용자에게도 만들어진다.
                     """)
     @GetMapping

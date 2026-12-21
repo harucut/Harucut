@@ -89,12 +89,12 @@ public class ComposeSpecAssembler {
         return new ComposeSpec.Layer(
                 source,
                 component.getX(), component.getY(),
-                component.getWidth() == null ? 0.0 : component.getWidth(),
-                component.getHeight() == null ? 0.0 : component.getHeight(),
-                component.getScale() == null ? 1.0 : component.getScale(),
+                component.effectiveWidth(),
+                component.effectiveHeight(),
+                component.effectiveScale(),
                 component.getRotation(),
                 component.getZIndex(),
-                opacityOf(component));
+                component.opacity());
     }
 
     // 자산 참조(assetId·renderedAssetId·배경 assetId)는 부르지 않는다 — 저장 때 FrameAssetResolver 가 공간 멤버십까지 봤다
@@ -102,14 +102,5 @@ public class ComposeSpecAssembler {
         if (owner != null) {
             S3Keys.assertOwnedBy(key, owner);
         }
-    }
-
-    // 프론트 drawThemeOverlay와 같은 읽기: styleJson.opacity가 숫자면 0~1로 잘라 쓰고, 아니면 1
-    private double opacityOf(FrameComponent component) {
-        Object raw = component.getStyle().get("opacity");
-        if (raw instanceof Number number) {
-            return Math.min(1.0, Math.max(0.0, number.doubleValue()));
-        }
-        return 1.0;
     }
 }

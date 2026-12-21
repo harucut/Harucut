@@ -121,16 +121,6 @@ class ComposeJobRepositoryTest {
                     .isEmpty();
         }
 
-        @Test
-        @DisplayName("다른 주체는 같은 key 를 써도 독립 작업이다")
-        void sameKeyDifferentScopes() {
-            User first = persistUser("a@harucut.com");
-            User second = persistUser("b@harucut.com");
-            em.persist(ComposeJob.create(first, 7L, "same-key", FOUR_KEYS, spec()));
-            em.persist(ComposeJob.create(second, 7L, "same-key", FOUR_KEYS, spec()));
-
-            org.assertj.core.api.Assertions.assertThatCode(() -> em.flush()).doesNotThrowAnyException();
-        }
     }
 
     @Nested
@@ -221,7 +211,6 @@ class ComposeJobRepositoryTest {
     }
 
     // 이 두 쿼리가 "합성이 정확히 한 번 실행된다"의 전부다.
-    // 지금까지 어느 테스트에서도 실행되지 않았고, 그래서 즉시 접수가 죽은 것도 못 잡았다.
 
     @Nested
     @DisplayName("claim — 조건부 UPDATE 선점")

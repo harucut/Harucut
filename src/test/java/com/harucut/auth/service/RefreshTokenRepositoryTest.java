@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import org.springframework.data.redis.core.ValueOperations;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -22,6 +23,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
 
 /** 결과 문자열 → 타입 매핑만 본다. Lua 의 실제 동작은 실제 Redis 로 시험한다(RefreshSessionRedisTest) */
 @ExtendWith(MockitoExtension.class)
@@ -60,18 +62,18 @@ class RefreshTokenRepositoryTest {
     @DisplayName("isCurrent: 지금 토큰과 유예 중인 앞 토큰은 살아 있고, 끊긴 세션·다른 토큰은 아니다")
     void isCurrent() {
         @SuppressWarnings("unchecked")
-        org.springframework.data.redis.core.ValueOperations<String, String> values =
-                org.mockito.Mockito.mock(org.springframework.data.redis.core.ValueOperations.class);
+        ValueOperations<String, String> values =
+                mock(ValueOperations.class);
         given(redisTemplate.opsForValue()).willReturn(values);
         given(values.get("REFRESH_TOKEN:USER:p:s")).willReturn("current");
         given(values.get("REFRESH_TOKEN:USER:p:gone")).willReturn(null);
         given(redisTemplate.hasKey("REFRESH_GRACE:previous")).willReturn(true);
         given(redisTemplate.hasKey("REFRESH_GRACE:stolen")).willReturn(false);
 
-        org.assertj.core.api.Assertions.assertThat(repository.isCurrent("p", "s", "current")).isTrue();
-        org.assertj.core.api.Assertions.assertThat(repository.isCurrent("p", "s", "previous")).isTrue();
-        org.assertj.core.api.Assertions.assertThat(repository.isCurrent("p", "s", "stolen")).isFalse();
-        org.assertj.core.api.Assertions.assertThat(repository.isCurrent("p", "gone", "current")).isFalse();
+        assertThat(repository.isCurrent("p", "s", "current")).isTrue();
+        assertThat(repository.isCurrent("p", "s", "previous")).isTrue();
+        assertThat(repository.isCurrent("p", "s", "stolen")).isFalse();
+        assertThat(repository.isCurrent("p", "gone", "current")).isFalse();
     }
 
     @Test

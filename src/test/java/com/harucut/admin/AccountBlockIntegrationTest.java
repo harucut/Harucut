@@ -1,10 +1,11 @@
 package com.harucut.admin;
 
+import com.harucut.support.AccessCookies;
 import com.harucut.audit.repository.AuditLogRepository;
-import com.harucut.auth.cookie.CookieManager;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.auth.service.RefreshTokenRepository;
 import com.harucut.storage.service.FileStorageService;
+import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
 import com.harucut.user.enums.UserRole;
 import com.harucut.user.enums.UserStatus;
@@ -63,10 +64,9 @@ class AccountBlockIntegrationTest {
     @BeforeEach
     void setUp() {
         given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/profile");
-        admin = userRepository.save(User.localUser("admin@harucut.com", "e", "관리자"));
+        admin = userRepository.save(UserFixtures.localUser("admin@harucut.com", "e", UserStatus.ACTIVE, UserRole.ROLE_ADMIN));
         member = userRepository.save(User.localUser("member@harucut.com", "e", "회원"));
         entityManager.flush();
-        jdbcTemplate.update("update users set user_role = 'ROLE_ADMIN' where user_id = ?", admin.getId());
         entityManager.clear();
         adminCookie = cookie(admin.getPublicId(), UserRole.ROLE_ADMIN, UserStatus.ACTIVE);
         memberCookie = cookie(member.getPublicId(), UserRole.ROLE_USER, UserStatus.ACTIVE);
@@ -271,6 +271,6 @@ class AccountBlockIntegrationTest {
     }
 
     private Cookie cookie(String publicId, UserRole role, UserStatus status) {
-        return new Cookie(CookieManager.ACCESS_TOKEN, jwtTokenService.createAccessToken(publicId, role, status).value());
+        return AccessCookies.of(jwtTokenService, publicId, role, status);
     }
 }

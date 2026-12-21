@@ -163,7 +163,7 @@ class ComposeHandlerTest {
     }
 
     @Test
-    @DisplayName("outputFormat 없는 옛 payload는 PNG 로 떨어진다 — Lambda 선배포 안전장치")
+    @DisplayName("outputFormat·jobId 없는 옛 payload는 PNG 로 떨어지고 그대로 그린다 — Lambda 선배포 안전장치")
     void legacyPayloadWithoutOutputFormat() throws IOException {
         ComposeSpec spec = new ComposeSpec(40, 40,
                 new BackgroundAttributes.Color("#FFFFFF"),
@@ -171,8 +171,8 @@ class ComposeHandlerTest {
         given(s3Client.getObjectAsBytes(any(GetObjectRequest.class)))
                 .willReturn(ResponseBytes.fromByteArray(
                         GetObjectResponse.builder().build(), solidPng(10, 10, Color.RED)));
-        // 필드 자체가 없는 JSON — 포맷 도입 전 서버의 wire 포맷 그대로.
-        // 이게 깨지면 옛 서버가 보낸 .png 키에 JPEG 바이트가 들어간다
+        // 필드 자체가 없는 JSON — 포맷·jobId 도입 전 서버의 wire 포맷 그대로.
+        // 이게 깨지면 옛 서버가 보낸 .png 키에 JPEG 바이트가 들어간다. jobId 는 핸들러가 읽지 않으므로 없어도 결과가 같다
         String legacyJson = MAPPER.writeValueAsString(Map.of(
                 "bucket", BUCKET, "spec", spec, "sourceKeys", SOURCE_KEYS,
                 "resultKey", RESULT_KEY, "thumbnailKey", THUMB_KEY));
@@ -186,6 +186,8 @@ class ComposeHandlerTest {
         then(s3Client).should(times(2)).putObject(requestCaptor.capture(), bodyCaptor.capture());
         assertThat(requestCaptor.getAllValues().get(0).contentType()).isEqualTo("image/png");
         assertThat(magic(bodyCaptor.getAllValues().get(0))).isEqualTo(PNG_MAGIC);
+        assertThat(requestCaptor.getAllValues()).extracting(PutObjectRequest::key)
+                .containsExactly(RESULT_KEY, THUMB_KEY);
     }
 
     @Test
@@ -208,31 +210,6 @@ class ComposeHandlerTest {
         ArgumentCaptor<PutObjectRequest> captor = ArgumentCaptor.captor();
         then(s3Client).should(times(1)).putObject(captor.capture(), any(RequestBody.class));
         assertThat(captor.getValue().key()).isEqualTo(RESULT_KEY);
-    }
-
-    @Test
-    @DisplayName("jobId 없는 옛 payload도 그대로 그린다 — Lambda를 서버보다 먼저 배포해도 안전")
-    void legacyPayloadWithoutJobId() throws IOException {
-        ComposeSpec spec = new ComposeSpec(40, 40,
-                new BackgroundAttributes.Color("#FFFFFF"),
-                fourSlots(), List.of(false, false, false, false), List.of());
-        given(s3Client.getObjectAsBytes(any(GetObjectRequest.class)))
-                .willReturn(ResponseBytes.fromByteArray(
-                        GetObjectResponse.builder().build(), solidPng(10, 10, Color.RED)));
-        // jobId 도입 전 서버의 wire 포맷. 핸들러는 이 값을 읽지 않으므로 없어도 결과가 같아야 한다 —
-        // 이게 "Lambda 를 서버보다 먼저 배포한다"는 규칙을 코드로 고정한다
-        String legacyJson = MAPPER.writeValueAsString(Map.of(
-                "bucket", BUCKET, "spec", spec, "sourceKeys", SOURCE_KEYS,
-                "resultKey", RESULT_KEY, "thumbnailKey", THUMB_KEY));
-
-        new ComposeHandler(s3Client).handleRequest(
-                new ByteArrayInputStream(legacyJson.getBytes(StandardCharsets.UTF_8)),
-                new ByteArrayOutputStream(), null);
-
-        ArgumentCaptor<PutObjectRequest> captor = ArgumentCaptor.captor();
-        then(s3Client).should(times(2)).putObject(captor.capture(), any(RequestBody.class));
-        assertThat(captor.getAllValues()).extracting(PutObjectRequest::key)
-                .containsExactly(RESULT_KEY, THUMB_KEY);
     }
 
     @Test
@@ -360,7 +337,7 @@ class ComposeHandlerTest {
 
     private static ByteArrayInputStream payloadStream(ComposeSpec spec, ImageFormat format) {
         String json = MAPPER.writeValueAsString(new ComposeLambdaPayload(
-                BUCKET, JOB_ID, spec, SOURCE_KEYS, RESULT_KEY, THUMB_KEY, format));
+                BUCKET, JOB_ID, spec, SOURCE_KEYS, RESULT_KEY, THUMB_KEY, format, null, null, null));
         return new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8));
     }
 

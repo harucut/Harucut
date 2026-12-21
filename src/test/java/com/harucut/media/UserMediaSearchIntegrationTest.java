@@ -1,5 +1,6 @@
 package com.harucut.media;
 
+import com.harucut.support.AccessCookies;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.media.entity.UserMedia;
 import com.harucut.subscription.service.SubscriptionPolicyService;
@@ -44,7 +45,7 @@ class UserMediaSearchIntegrationTest {
     @BeforeEach
     void setUp() {
         owner = users.save(User.localUser("history@example.org", "encoded", "history"));
-        bearer = "Bearer " + jwt.createAccessToken(owner.getPublicId(), owner.getUserRole(), owner.getUserStatus()).value();
+        bearer = AccessCookies.bearer(jwt, owner);
     }
 
     @Test

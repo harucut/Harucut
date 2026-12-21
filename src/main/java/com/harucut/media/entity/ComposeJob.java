@@ -2,6 +2,7 @@ package com.harucut.media.entity;
 
 import com.harucut.common.entity.BaseEntity;
 import com.harucut.media.compose.ComposeFailureCode;
+import com.harucut.media.compose.ComposeOutputContract;
 import com.harucut.media.compose.ComposeSpec;
 import com.harucut.media.converter.ComposeSpecConverter;
 import com.harucut.media.enums.ComposeStatus;
@@ -13,6 +14,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 // 네컷 합성 작업 한 건의 장부 행 — 이 테이블이 내구성 있는 큐다.
@@ -26,9 +28,8 @@ import java.util.List;
         // 인덱스가 없으면 그 풀스캔 비용이 누적 행 수를 따라 계속 자란다.
         // 지금 규모에서 느려서 거는 게 아니라, 큰 테이블에 나중에 거는 편이 훨씬 비싸서 건다.
         //
-        // ⚠️ ddl-auto가 운영은 update(Flyway 편입 전), load는 validate인데 Hibernate의 validate는 인덱스를
-        //    검사하지 않는다(테이블·컬럼·타입만 본다). 이 애노테이션만으로는 기존 DB에
-        //    인덱스가 생기지 않는다 — local(update)로 새로 만들거나 CREATE INDEX를 직접 쳐야 한다
+        // ⚠️ 운영·load 는 ddl-auto validate 인데 Hibernate의 validate는 인덱스를 검사하지 않는다(테이블·컬럼·타입만 본다).
+        //    이 애노테이션만으로는 기존 DB에 인덱스가 생기지 않는다 — 운영 인덱스는 Flyway 마이그레이션이 만든다
         indexes = {
                 @Index(name = "idx_compose_job_status_started_at", columnList = "status, started_at"),
                 @Index(name = "idx_compose_job_user_id", columnList = "user_id")
@@ -180,10 +181,7 @@ public class ComposeJob extends BaseEntity {
         if (user == null) {
             throw new IllegalArgumentException("합성 작업에는 소유자가 필요하다");
         }
-        if (sourceKeys == null || sourceKeys.size() != 4
-                || sourceKeys.stream().anyMatch(key -> key == null || key.isBlank())) {
-            throw new IllegalArgumentException("원본 사진 key는 정확히 4개여야 한다");
-        }
+        requireFourSourceKeys(sourceKeys);
         return new ComposeJob(user, personalScope(user.getId()), S3Keys.userRoot(user.getPublicId()),
                 frameId, idempotencyKey, sourceKeys, spec);
     }
@@ -195,10 +193,7 @@ public class ComposeJob extends BaseEntity {
     public static ComposeJob forParticipant(Long participantId, String storageRoot, Long frameId, String idempotencyKey,
                                             List<String> sourceKeys, ComposeSpec spec, Long eventId,
                                             Long captureRunId, Long experienceVersionId, Long frameVersionId) {
-        if (sourceKeys == null || sourceKeys.size() != 4
-                || sourceKeys.stream().anyMatch(key -> key == null || key.isBlank())) {
-            throw new IllegalArgumentException("원본 사진 key는 정확히 4개여야 한다");
-        }
+        requireFourSourceKeys(sourceKeys);
         ComposeJob job = new ComposeJob(null, participantScope(participantId), storageRoot, frameId,
                 idempotencyKey, sourceKeys, spec);
         job.eventId = eventId;
@@ -207,6 +202,13 @@ public class ComposeJob extends BaseEntity {
         job.experienceVersionId = experienceVersionId;
         job.frameVersionId = frameVersionId;
         return job;
+    }
+
+    private static void requireFourSourceKeys(List<String> sourceKeys) {
+        if (sourceKeys == null || sourceKeys.size() != 4
+                || sourceKeys.stream().anyMatch(key -> key == null || key.isBlank())) {
+            throw new IllegalArgumentException("원본 사진 key는 정확히 4개여야 한다");
+        }
     }
 
     public static String participantScope(Long participantId) {
@@ -224,7 +226,6 @@ public class ComposeJob extends BaseEntity {
         return reason != null && reason.length() > 255 ? reason.substring(0, 255) : reason;
     }
 
-    // Lambda 페이로드 조립용 — 슬롯 순서 그대로
     /** 접수 때 출력 계약을 정한다 — 저장 전에 한 번만(accept) */
     public void fixRenderContract(int contract) {
         if (this.renderContract != null) {
@@ -234,7 +235,7 @@ public class ComposeJob extends BaseEntity {
     }
 
     public boolean verifiedPairContract() {
-        return renderContract != null && renderContract >= com.harucut.media.compose.ComposeOutputContract.VERIFIED_PAIR;
+        return renderContract != null && renderContract >= ComposeOutputContract.VERIFIED_PAIR;
     }
 
     /** 결과 보관 약정이 끝났는가 — 정리 배치가 돌기 전에도 더는 내주지 않는다. 개인 작업(약정 없음)은 false */
@@ -250,6 +251,7 @@ public class ComposeJob extends BaseEntity {
         this.inputFingerprint = inputFingerprint;
     }
 
+    // Lambda 페이로드 조립용 — 슬롯 순서 그대로
     public List<String> sourceKeys() {
         return List.of(sourceKey1, sourceKey2, sourceKey3, sourceKey4);
     }
@@ -262,7 +264,7 @@ public class ComposeJob extends BaseEntity {
      * 프레임 자산은 저장 위치 밖이라 여기 끼지 않는다(발행본이 계속 쓴다)
      */
     public List<String> inputKeys() {
-        List<String> keys = new java.util.ArrayList<>(sourceKeys());
+        List<String> keys = new ArrayList<>(sourceKeys());
         if (spec != null && spec.layers() != null && storageRoot != null) {
             String privateDir = storageRoot + PRIVATE_TEXT_DIR;
             spec.layers().stream().map(ComposeSpec.Layer::source)

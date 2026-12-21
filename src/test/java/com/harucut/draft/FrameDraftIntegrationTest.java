@@ -1,5 +1,6 @@
 package com.harucut.draft;
 
+import com.harucut.support.FrameFixtures;
 import com.harucut.asset.entity.Asset;
 import com.harucut.asset.enums.AssetPurpose;
 import com.harucut.asset.repository.AssetRepository;
@@ -12,10 +13,7 @@ import com.harucut.draft.exception.DraftErrorCode;
 import com.harucut.draft.repository.FrameDraftAssetRepository;
 import com.harucut.draft.repository.FrameDraftRepository;
 import com.harucut.draft.service.FrameDraftService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
 import com.harucut.frame.dto.FrameResponse;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.exception.FrameErrorCode;
 import com.harucut.frame.service.FrameService;
 import com.harucut.storage.service.FileStorageService;
@@ -114,9 +112,7 @@ class FrameDraftIntegrationTest {
     @DisplayName("frameId 로 거르고, 프레임을 지우면 그 초안도 지워진다")
     void frameScopedDrafts() {
         String root = S3Keys.userRoot(user.getPublicId());
-        FrameResponse frame = frameService.createFrame(user.getPublicId(), new FrameCreateRequest("f", null,
-                root + "frames/p.png", FrameType.CLASSIC, null, null, new BackgroundAttributes.Color("#FFFFFF"),
-                null, List.of()));
+        FrameResponse frame = frameService.createFrame(user.getPublicId(), FrameFixtures.classic("f", root + "frames/p.png"));
         frameDraftService.create(user.getPublicId(), new DraftCreateRequest(frame.frameId(), null, doc("edit"), null));
         frameDraftService.create(user.getPublicId(), new DraftCreateRequest(null, null, doc("new"), null));
 

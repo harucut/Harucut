@@ -1,5 +1,7 @@
 package com.harucut.media.service;
 
+import com.harucut.support.UserFixtures;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.frame.cell.FreeCellsGate;
@@ -117,8 +119,7 @@ class ComposeServiceTest {
                 new com.harucut.media.compose.ComposeRetryPolicy(4, java.time.Duration.ofMinutes(90), java.time.Duration.ofMinutes(10), java.time.Duration.ofMinutes(30)),
                 composeRateLimit, mediaSubscriptionPolicy, fileStorageService);
         org.mockito.Mockito.lenient().when(composeRateLimit.tryAcquire(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
-        user = User.localUser("owner@harucut.com", "encoded", "소유자");
-        ReflectionTestUtils.setField(user, "id", 1L);
+        user = UserFixtures.withId(User.localUser("owner@harucut.com", "encoded", "소유자"), 1L);
         // 결과 key 는 작업이 생성 때 고정한 storage_root(= 사용자 폴더)에서 나온다
         ReflectionTestUtils.setField(user, "publicId", PUBLIC_ID);
     }
@@ -568,7 +569,7 @@ class ComposeServiceTest {
     @Test
     @DisplayName("사용자가 없으면 GEN-031이다")
     void unknownUser() {
-        given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.empty());
+        given(userRepository.getByPublicId(PUBLIC_ID)).willThrow(new BusinessException(GlobalErrorCode.NOT_FOUND));
 
         assertThatThrownBy(() -> composeService.requestCompose(PUBLIC_ID, request(SOURCE_KEYS)))
                 .isInstanceOf(BusinessException.class)
@@ -588,7 +589,7 @@ class ComposeServiceTest {
     }
 
     private void givenUser() {
-        given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+        given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
     }
 
     private ComposeJob job() {
@@ -625,11 +626,7 @@ class ComposeServiceTest {
     }
 
     private static ComposeSpec spec() {
-        return new ComposeSpec(2000, 6000,
-                new BackgroundAttributes.Color("#FFE4E1"),
-                FrameType.CLASSIC.getLayout().slots(),
-                List.of(false, false, false, false),
-                List.of());
+        return ComposeFixtures.spec("#FFE4E1");
     }
 
     @Test

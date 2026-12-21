@@ -10,6 +10,7 @@ import com.harucut.user.entity.User;
 import com.harucut.user.enums.UserRole;
 import com.harucut.user.enums.UserStatus;
 import com.harucut.user.repository.UserRepository;
+import com.harucut.common.utils.Times;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -99,7 +100,7 @@ public class AdminUserService {
     }
 
     private OffsetDateTime offset(User user) {
-        return user.getCreatedAt() == null ? null : user.getCreatedAt().atZone(clock.getZone()).toOffsetDateTime();
+        return Times.offset(user.getCreatedAt(), clock);
     }
 
     private record Locked(User actor, User target) {

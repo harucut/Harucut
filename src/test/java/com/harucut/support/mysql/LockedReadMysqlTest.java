@@ -1,17 +1,17 @@
 package com.harucut.support.mysql;
 
+import static com.harucut.support.mysql.Races.attempt;
+import static com.harucut.support.mysql.Races.await;
+import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventFixtures;
 import com.harucut.admin.service.AdminUserService;
 import com.harucut.auth.service.RefreshTokenRepository;
 import com.harucut.auth.service.UserExitService;
 import com.harucut.booth.service.BoothDeviceService;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
 import com.harucut.frame.dto.FrameVersionResponse;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.repository.FrameRepository;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
@@ -29,18 +29,14 @@ import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.MembershipService;
 import com.harucut.workspace.service.WorkspaceService;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
 import java.util.ArrayList;
@@ -56,20 +52,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 잠글 행을 먼저 잡아 둔 채 두 요청을 출발시키면, 둘 다 일반 읽기로 스냅샷을 잡은 뒤 잠금에서 기다린다.
  * 풀면 앞쪽이 커밋하고, 뒤쪽은 그 커밋을 잠금 읽기로 봐야 한다.
  */
-@Tag("mysql")
-@Testcontainers
-@SpringBootTest(properties = {
-        "spring.flyway.enabled=true",
-        "spring.jpa.hibernate.ddl-auto=validate",
-})
-@ActiveProfiles("test")
+@MysqlTest
 @DisplayName("잠금 읽기 — 마지막 OWNER·발행 번호, 실제 MySQL 동시성")
 class LockedReadMysqlTest {
 
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql();
 
     @Autowired private MembershipService membershipService;
     @Autowired private WorkspaceService workspaceService;
@@ -98,7 +87,7 @@ class LockedReadMysqlTest {
         Long workspaceId = workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId();
         membershipRepository.save(WorkspaceMembership.member(workspaceId, second.getId(), WorkspaceRole.OWNER));
 
-        List<Throwable> failures = raceBehind(() -> membershipRepository.lockActiveOwnerUserIds(workspaceId),
+        List<Throwable> failures = Races.raceBehind(transactionManager, () -> membershipRepository.lockActiveOwnerUserIds(workspaceId),
                 () -> membershipService.changeRole(first.getPublicId(), org.workspaceId(), second.getPublicId(), WorkspaceRole.ADMIN),
                 () -> membershipService.changeRole(second.getPublicId(), org.workspaceId(), first.getPublicId(), WorkspaceRole.ADMIN));
 
@@ -116,7 +105,7 @@ class LockedReadMysqlTest {
         membershipRepository.save(WorkspaceMembership.member(workspaceId, second.getId(), WorkspaceRole.OWNER));
 
         // 두 요청이 OWNER 멤버십 잠금 앞에서 줄을 선 뒤 풀린다. 앞쪽 커밋(DELETED_REQUESTED)을 뒤쪽이 잠금 읽기로 본다
-        List<Throwable> failures = raceBehind(() -> membershipRepository.lockActiveOwnerUserIds(workspaceId),
+        List<Throwable> failures = Races.raceBehind(transactionManager, () -> membershipRepository.lockActiveOwnerUserIds(workspaceId),
                 () -> userExitService.requestExit(first.getPublicId()),
                 () -> userExitService.requestExit(second.getPublicId()));
 
@@ -185,11 +174,9 @@ class LockedReadMysqlTest {
     void concurrentFramePublishGetsDistinctNumbers() throws Exception {
         User owner = userRepository.save(User.localUser("owner@frame.test", "e", "오너"));
         WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "프레임 공간");
-        Long frameId = frameService.createFrame(owner.getPublicId(), new FrameCreateRequest("프레임", null,
-                S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", FrameType.CLASSIC, null, null,
-                new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId())).frameId();
+        Long frameId = frameService.createFrame(owner.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
 
-        List<Throwable> failures = raceBehind(() -> frameRepository.findByIdForUpdate(frameId),
+        List<Throwable> failures = Races.raceBehind(transactionManager, () -> frameRepository.findByIdForUpdate(frameId),
                 () -> frameVersionService.publish(owner.getPublicId(), frameId),
                 () -> frameVersionService.publish(owner.getPublicId(), frameId));
 
@@ -208,7 +195,7 @@ class LockedReadMysqlTest {
 
         // 발행본 유니크 인덱스의 맨 끝 빈 구간을 먼저 잡아 두 발행의 insert 를 멈춰 세운다 — 예전 방식(번호 범위 잠금 읽기)이면
         // 두 발행이 그 구간에 gap lock 을 함께 잡은 채 서로의 insert 를 기다려, 풀자마자 교착된다
-        List<Throwable> failures = raceBehind(() -> jdbcTemplate.queryForList(
+        List<Throwable> failures = Races.raceBehind(transactionManager, () -> jdbcTemplate.queryForList(
                         "select frame_version_id from frame_version where frame_id = ? for update", Long.MAX_VALUE),
                 () -> frameVersionService.publish(owner.getPublicId(), first),
                 () -> frameVersionService.publish(owner.getPublicId(), second));
@@ -226,7 +213,7 @@ class LockedReadMysqlTest {
         EventResponse firstEvent = draftEvent(first, "booth-gap-a");
         EventResponse secondEvent = draftEvent(second, "booth-gap-b");
 
-        List<Throwable> failures = raceBehind(() -> jdbcTemplate.queryForList(
+        List<Throwable> failures = Races.raceBehind(transactionManager, () -> jdbcTemplate.queryForList(
                         "select booth_device_id from booth_device where event_id = ? for update", Long.MAX_VALUE),
                 () -> boothDeviceService.create(first.getPublicId(), firstEvent.eventId(), "기기"),
                 () -> boothDeviceService.create(second.getPublicId(), secondEvent.eventId(), "기기"));
@@ -237,41 +224,13 @@ class LockedReadMysqlTest {
     }
 
     private Long newFrame(User owner, WorkspaceResponse org) {
-        return frameService.createFrame(owner.getPublicId(), new FrameCreateRequest("프레임", null,
-                S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", FrameType.CLASSIC, null, null,
-                new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId())).frameId();
+        return frameService.createFrame(owner.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
     }
 
     private EventResponse draftEvent(User owner, String slug) {
         WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), slug);
         return eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings(slug, slug, null, null, null, null, null, null, null, null, null, null, null, null));
-    }
-
-    // lock 으로 행을 잡아 둔 채 두 요청을 출발시키고, 둘 다 기다리는 중에 푼다. 실패한 요청의 예외 목록을 돌려준다
-    private List<Throwable> raceBehind(Runnable lock, Runnable a, Runnable b) throws Exception {
-        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
-        CountDownLatch locked = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-        CompletableFuture<Void> holder = CompletableFuture.runAsync(() -> transaction.executeWithoutResult(status -> {
-            lock.run();
-            locked.countDown();
-            await(release);
-        }));
-        assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
-        CompletableFuture<Throwable> first = CompletableFuture.supplyAsync(() -> attempt(a));
-        CompletableFuture<Throwable> second = CompletableFuture.supplyAsync(() -> attempt(b));
-        Thread.sleep(1000);   // 둘 다 스냅샷을 잡고 잠금에서 기다리는 중
-        release.countDown();
-        holder.get(20, TimeUnit.SECONDS);
-        List<Throwable> failures = new ArrayList<>();
-        for (CompletableFuture<Throwable> f : List.of(first, second)) {
-            Throwable failure = f.get(30, TimeUnit.SECONDS);
-            if (failure != null) {
-                failures.add(failure);
-            }
-        }
-        return failures;
+                EventFixtures.settings(slug, slug));
     }
 
     // raceBehind 와 같되 a 가 먼저 잠금 앞에 서도록 b 를 늦게 출발시킨다
@@ -299,22 +258,5 @@ class LockedReadMysqlTest {
             }
         }
         return failures;
-    }
-
-    private static Throwable attempt(Runnable action) {
-        try {
-            action.run();
-            return null;
-        } catch (RuntimeException e) {
-            return e;
-        }
-    }
-
-    private static void await(CountDownLatch latch) {
-        try {
-            latch.await(20, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 }

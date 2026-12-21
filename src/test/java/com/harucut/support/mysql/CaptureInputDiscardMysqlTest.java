@@ -1,19 +1,17 @@
 package com.harucut.support.mysql;
 
+import com.harucut.support.ComposeFixtures;
+import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventFixtures;
 import com.harucut.asset.entity.Asset;
 import com.harucut.asset.repository.AssetRepository;
 import com.harucut.asset.service.AssetService;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.entity.EventExperienceVersion;
 import com.harucut.event.repository.EventExperienceVersionRepository;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.service.FrameService;
-import com.harucut.media.compose.ComposeSpec;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.participant.entity.CaptureRun;
@@ -28,18 +26,14 @@ import com.harucut.workspace.dto.WorkspaceResponse;
 import com.harucut.workspace.service.WorkspaceService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
 import java.time.LocalDateTime;
@@ -55,20 +49,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 부스 회차 닫기 ↔ 합성 접수 — 실제 MySQL. 처음 조회 때 묶이지 않았던 입력이 접수에 묶인 뒤 무조건 지워지면 접수된 작업의 입력이 사라진다.
  * 회차 정리는 잠금 읽기로 접수의 bindToJob 과 줄을 선다.
  */
-@Tag("mysql")
-@Testcontainers
-@SpringBootTest(properties = {
-        "spring.flyway.enabled=true",
-        "spring.jpa.hibernate.ddl-auto=validate",
-})
-@ActiveProfiles("test")
+@MysqlTest
 @DisplayName("회차 입력 정리 ↔ 합성 접수 — 실제 MySQL 동시성")
 class CaptureInputDiscardMysqlTest {
 
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql();
 
     @Autowired private AssetService assetService;
     @Autowired private AssetRepository assetRepository;
@@ -98,17 +85,14 @@ class CaptureInputDiscardMysqlTest {
         User owner = userRepository.save(User.localUser("discard-" + unique + "@harucut.com", "e", "운영자"));
         WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "공간");
         EventResponse event = eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings("행사", "discard-" + unique, null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("행사", "discard-" + unique));
         Long eventId = eventRepository.findByPublicId(event.eventId()).orElseThrow().getId();
         Participant participant = participantRepository.save(Participant.byod(eventId));
         Long versionId = experienceVersionRepository.save(EventExperienceVersion.publish(eventId, 1, "{}", owner.getId())).getId();
-        Long frameId = frameService.createFrame(owner.getPublicId(), new FrameCreateRequest("프레임", null,
-                S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", FrameType.CLASSIC, null, null,
-                new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId())).frameId();
+        Long frameId = frameService.createFrame(owner.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
         runId = captureRunRepository.save(CaptureRun.start(participant.getId(), eventId, versionId, null, LocalDateTime.now().plusMinutes(30))).getId();
         jobId = composeJobRepository.save(ComposeJob.forParticipant(participant.getId(), "uploads/events/e/", frameId, "k-" + unique,
-                List.of("a", "b", "c", "d"), new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#FFF"),
-                        FrameType.CLASSIC.getLayout().slots(), List.of(false, false, false, false), List.of()),
+                List.of("a", "b", "c", "d"), ComposeFixtures.spec(),
                 eventId, runId, null, null)).getId();
         input = assetRepository.save(Asset.captureInput(Asset.newPublicId(), eventId, participant.getId(), runId, 0,
                 "uploads/events/e/runs/r/inputs/" + unique + ".png", "image/png", 100));

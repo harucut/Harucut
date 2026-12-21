@@ -1,5 +1,9 @@
 package com.harucut.isolation;
 
+import com.harucut.support.ComposeFixtures;
+import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventFixtures;
+import com.harucut.support.AccessCookies;
 import com.harucut.asset.entity.Asset;
 import com.harucut.asset.enums.AssetPurpose;
 import com.harucut.asset.repository.AssetRepository;
@@ -10,7 +14,6 @@ import com.harucut.draft.dto.DraftResponse;
 import com.harucut.draft.service.FrameDraftService;
 import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.entity.Event;
 import com.harucut.event.enums.OperationPermission;
 import com.harucut.event.enums.PhotoPermission;
@@ -22,9 +25,7 @@ import com.harucut.export.dto.ExportDtos;
 import com.harucut.export.enums.ExportScope;
 import com.harucut.export.service.ExportService;
 import com.harucut.export.service.MultiExportService;
-import com.harucut.frame.attributes.BackgroundAttributes;
 import com.harucut.frame.dto.FrameCreateRequest;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.media.compose.ComposeSpec;
@@ -68,13 +69,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -83,8 +81,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -106,8 +102,6 @@ import static org.mockito.BDDMockito.given;
 @DisplayName("격리 — 다고객 교차 접근(계약 전수)")
 class CrossTenantIsolationTest {
 
-    private static final Pattern PATH_VARIABLE = Pattern.compile("\\{(\\w+)}");
-    private static final Set<String> METHODS = Set.of("get", "post", "put", "patch", "delete");
     // B 만 아는 값 — 거절 응답에도 나오면 안 된다
     private static final List<String> B_SECRETS = List.of("B사비밀공간", "B사비밀행사", "B사비밀프로젝트", "victim@b.com", "B사비밀프레임");
 
@@ -164,7 +158,7 @@ class CrossTenantIsolationTest {
         intruderWorkspace = a.workspaceId();
         TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(a.workspaceId()).orElseThrow().getId());
         intruderEvent = eventService.create(intruder.getPublicId(), a.workspaceId(),
-                new EventSettings("A사 행사", "a-event", null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("A사 행사", "a-event"));
         intruderProject = projectService.create(intruder.getPublicId(), a.workspaceId(), new ProjectDtos.CreateRequest("A사 프로젝트", null)).projectId();
 
         // 고객 B — 공간·프로젝트·행사·멤버·권한·초대·부스·사진·묶음, 그리고 개인 자원(프레임·초안·미디어·합성·자산)
@@ -175,8 +169,7 @@ class CrossTenantIsolationTest {
         ProjectDtos.Project project = projectService.create(victim.getPublicId(), b.workspaceId(),
                 new ProjectDtos.CreateRequest("B사비밀프로젝트", null));
         EventResponse created = eventService.create(victim.getPublicId(), b.workspaceId(),
-                new EventSettings("B사비밀행사", "b-event", null, null, null, null, null, null, null, null, null, null,
-                        project.projectId(), null));
+                EventFixtures.settings("B사비밀행사", "b-event", project.projectId()));
         Event event = eventRepository.findByPublicId(created.eventId()).orElseThrow();
         User member = userRepository.save(User.localUser("member@b.com", "e", "B사 운영"));
         membershipRepository.save(WorkspaceMembership.member(bWorkspaceId, member.getId(), WorkspaceRole.OPERATOR));
@@ -252,7 +245,9 @@ class CrossTenantIsolationTest {
     void foreignIdsOnEveryAuthEndpoint() throws IOException {
         List<String> violations = new ArrayList<>();
         int checked = 0;
-        for (Endpoint endpoint : contract("/api/auth/")) {
+        List<ApiContract.Endpoint> contract = ApiContract.endpoints(objectMapper, path -> path.startsWith("/api/auth/"));
+        assertThat(contract).isNotEmpty();
+        for (ApiContract.Endpoint endpoint : contract) {
             if (!endpoint.template().contains("{")) {
                 continue;
             }
@@ -288,8 +283,7 @@ class CrossTenantIsolationTest {
         cases.put("프레임 만들기 — B 공간에", new String[]{"POST", "/api/auth/user/frame",
                 json(frame(intruder, ids.get("workspaceId")))});
         cases.put("프레임 만들기 — 미리보기 key 가 B 의 폴더", new String[]{"POST", "/api/auth/user/frame",
-                json(new FrameCreateRequest("침입", null, victimRoot + "frames/p.png", FrameType.CLASSIC, null, null,
-                        new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, null))});
+                json(FrameFixtures.classic("침입", victimRoot + "frames/p.png"))});
         cases.put("초안 만들기 — B 공간에", new String[]{"POST", "/api/auth/user/frame-drafts",
                 json(Map.of("workspaceId", ids.get("workspaceId"), "document", Map.of("title", "침입", "layers", List.of())))});
         cases.put("초안 만들기 — B 의 프레임", new String[]{"POST", "/api/auth/user/frame-drafts",
@@ -344,39 +338,11 @@ class CrossTenantIsolationTest {
                 .getContentAsByteArray(), StandardCharsets.UTF_8)).doesNotContain(ids.get("draftId"), "B사비밀프레임");
     }
 
-    // B 의 id 를 경로에 넣는다. 처음 보는 경로 변수면 실패 — 이 테스트에 그 자원의 B 쪽 id 를 더해야 한다
-    private String resolve(Endpoint endpoint) {
+    // B 의 id 를 경로에 넣는다. 묶음 id 는 경로의 범위(events·projects·workspaces)마다 다른 묶음이다
+    private String resolve(ApiContract.Endpoint endpoint) {
         String template = endpoint.template();
-        Matcher matcher = PATH_VARIABLE.matcher(template);
-        StringBuilder uri = new StringBuilder();
-        while (matcher.find()) {
-            String name = matcher.group(1);
-            String value = name.equals("exportId") ? ids.get(template.split("/")[3] + "/exportId") : ids.get(name);
-            if (value == null) {
-                throw new AssertionError(template + " — 처음 보는 경로 변수 {" + name + "}: B 쪽 id 를 ids 에 더할 것");
-            }
-            matcher.appendReplacement(uri, Matcher.quoteReplacement(value));
-        }
-        matcher.appendTail(uri);
-        // 필수 쿼리 변수도 B 의 값으로
-        for (String name : endpoint.requiredQuery()) {
-            String value = ids.get(name);
-            if (value == null) {
-                throw new AssertionError(template + " — 처음 보는 필수 쿼리 변수 " + name + ": B 쪽 값을 ids 에 더할 것");
-            }
-            uri.append(uri.indexOf("?") < 0 ? '?' : '&').append(name).append('=').append(value);
-        }
-        return uri.toString();
-    }
-
-    private static List<String> requiredQuery(JsonNode operation) {
-        List<String> names = new ArrayList<>();
-        for (JsonNode parameter : operation.path("parameters")) {
-            if ("query".equals(parameter.path("in").asString()) && parameter.path("required").asBoolean()) {
-                names.add(parameter.path("name").asString());
-            }
-        }
-        return names;
+        return ApiContract.resolve(endpoint,
+                name -> name.equals("exportId") ? ids.get(template.split("/")[3] + "/exportId") : ids.get(name), ids::get);
     }
 
     private MvcTestResult call(String method, String uri, String body) {
@@ -389,31 +355,7 @@ class CrossTenantIsolationTest {
     }
 
     private String token(User user) {
-        return jwtTokenService.createAccessToken(user.getPublicId(), user.getUserRole(), user.getUserStatus()).value();
-    }
-
-    record Endpoint(String method, String template, boolean hasBody, List<String> requiredQuery) {
-        String key() {
-            return method.toUpperCase() + " " + template;
-        }
-    }
-
-    private List<Endpoint> contract(String prefix) throws IOException {
-        JsonNode paths = objectMapper.readTree(Files.readString(Path.of("docs/api/openapi.generated.json"))).path("paths");
-        List<Endpoint> endpoints = new ArrayList<>();
-        for (Map.Entry<String, JsonNode> path : paths.properties()) {
-            if (!path.getKey().startsWith(prefix)) {
-                continue;
-            }
-            for (Map.Entry<String, JsonNode> operation : path.getValue().properties()) {
-                if (METHODS.contains(operation.getKey())) {
-                    endpoints.add(new Endpoint(operation.getKey(), path.getKey(), operation.getValue().has("requestBody"),
-                            requiredQuery(operation.getValue())));
-                }
-            }
-        }
-        assertThat(endpoints).isNotEmpty();
-        return endpoints;
+        return AccessCookies.token(jwtTokenService, user);
     }
 
     private ComposeJob donePhoto(Event event) {
@@ -425,13 +367,11 @@ class CrossTenantIsolationTest {
     }
 
     private static ComposeSpec spec() {
-        return new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#FFF"), FrameType.CLASSIC.getLayout().slots(),
-                List.of(false, false, false, false), List.of());
+        return ComposeFixtures.spec();
     }
 
     private static FrameCreateRequest frame(User owner, String workspaceId) {
-        return new FrameCreateRequest("B사비밀프레임", null, S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", FrameType.CLASSIC,
-                null, null, new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, workspaceId);
+        return FrameFixtures.classic("B사비밀프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", workspaceId);
     }
 
     private String json(Object value) {

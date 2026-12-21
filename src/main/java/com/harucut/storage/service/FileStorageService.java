@@ -59,7 +59,7 @@ public class FileStorageService {
     }
 
     public PresignedUploadResponse generatePresignedUploadUrl(UploadType type, String filename, ContentType contentType, long fileSize, String publicId) {
-        String extension = contentType.validateExtension(extractExtension(filename));
+        String extension = contentType.validateExtension(S3Keys.bareExtension(filename));
         // 사용자 폴더 아래 종류별 하위 폴더(UploadType.folder) — 권한 근거가 아니라 정리 편의다(S3Keys)
         String key = S3Keys.userRoot(publicId) + type.folder() + UUID.randomUUID() + "." + extension;
         if (type == UploadType.FOURCUT_SOURCE) {
@@ -148,7 +148,7 @@ public class FileStorageService {
                 .contentLength(size);
         if (conditional) {
             // SDK 2.25.67 에는 ifNoneMatch() 가 없다. 헤더로 넣어도 서명 대상(signedHeaders)에 들어간다 —
-            // 가짜 자격증명 presign 으로 확인했고 S3PresignTest 가 고정한다
+            // 가짜 자격증명 presign 으로 확인했고 FileStorageServiceTest(PresignPut)가 고정한다
             put.overrideConfiguration(o -> o.putHeader(IF_NONE_MATCH, "*"));
         }
 
@@ -175,25 +175,19 @@ public class FileStorageService {
     }
 
     public Optional<String> sha256Checksum(String key) {
-        try {
-            HeadObjectResponse response = s3Client.headObject(HeadObjectRequest.builder()
-                    .bucket(bucket).key(key).checksumMode(ChecksumMode.ENABLED).build());
-            return Optional.ofNullable(response.checksumSHA256());
-        } catch (NoSuchKeyException e) {
-            return Optional.empty();
-        } catch (S3Exception e) {
-            if (e.statusCode() == 404) {
-                return Optional.empty();
-            }
-            throw e;
-        }
+        return headOrEmpty(HeadObjectRequest.builder()
+                .bucket(bucket).key(key).checksumMode(ChecksumMode.ENABLED).build())
+                .map(HeadObjectResponse::checksumSHA256);
     }
 
     public Optional<StoredObject> head(String key) {
+        return headOrEmpty(HeadObjectRequest.builder().bucket(bucket).key(key).build())
+                .map(response -> new StoredObject(response.contentLength(), response.contentType()));
+    }
+
+    private Optional<HeadObjectResponse> headOrEmpty(HeadObjectRequest request) {
         try {
-            HeadObjectResponse response = s3Client.headObject(
-                    HeadObjectRequest.builder().bucket(bucket).key(key).build());
-            return Optional.of(new StoredObject(response.contentLength(), response.contentType()));
+            return Optional.of(s3Client.headObject(request));
         } catch (NoSuchKeyException e) {
             return Optional.empty();
         } catch (S3Exception e) {
@@ -211,11 +205,6 @@ public class FileStorageService {
                         .getObjectRequest(getObjectRequest)
                         .build())
                 .url().toString();
-    }
-
-    private static String extractExtension(String filename) {
-        int idx = filename.lastIndexOf('.');
-        return (idx == -1 || idx == filename.length() - 1) ? "" : filename.substring(idx + 1);
     }
 
     private static String filenameFromKey(String key) {

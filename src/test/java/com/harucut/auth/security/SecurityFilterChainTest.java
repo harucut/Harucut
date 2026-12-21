@@ -1,7 +1,8 @@
 package com.harucut.auth.security;
 
+import com.harucut.support.AccessCookies;
+import com.harucut.support.SecuredWebMvcTest;
 import com.harucut.auth.controller.AuthStatusController;
-import com.harucut.auth.jwt.IssuedToken;
 import com.harucut.auth.jwt.JwtProperties;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.config.SecurityConfig;
@@ -9,7 +10,6 @@ import com.harucut.notice.controller.NoticeAdminController;
 import com.harucut.notice.controller.NoticeController;
 import com.harucut.notice.service.NoticeAdminService;
 import com.harucut.notice.service.NoticeService;
-import com.harucut.support.FixedClockConfig;
 import com.harucut.support.SecurityBeansMockSupport;
 import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
@@ -20,26 +20,19 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import java.time.Clock;
-import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
 
-@WebMvcTest({AuthStatusController.class, NoticeAdminController.class,
+@SecuredWebMvcTest({AuthStatusController.class, NoticeAdminController.class,
         NoticeController.class, PlainApiFixtureController.class, AdminApiFixtureController.class})
-@Import({SecurityConfig.class, CustomAuthenticationEntryPoint.class, CustomAccessDeniedHandler.class,
-        JwtTokenService.class, FixedClockConfig.class})
-@ActiveProfiles("test")
 @DisplayName("보안 필터 체인")
 class SecurityFilterChainTest extends SecurityBeansMockSupport {
 
@@ -462,18 +455,11 @@ class SecurityFilterChainTest extends SecurityBeansMockSupport {
     }
 
     private String accessToken(User user) {
-        return jwtTokenService
-                .createAccessToken(user.getPublicId(), user.getUserRole(), user.getUserStatus())
-                .value();
+        return AccessCookies.token(jwtTokenService, user);
     }
 
     private String expiredAccessToken() {
-        Clock past = Clock.offset(clock,
-                jwtProperties.accessExpiration().plus(Duration.ofMinutes(1)).negated());
-
-        IssuedToken token = new JwtTokenService(jwtProperties, past)
-                .createAccessToken("expired-user", UserRole.ROLE_USER, UserStatus.ACTIVE);
-        return token.value();
+        return AccessCookies.expiredToken(jwtProperties, clock);
     }
 
     private String forgedAccessToken() {

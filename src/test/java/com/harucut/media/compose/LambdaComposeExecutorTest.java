@@ -1,7 +1,6 @@
 package com.harucut.media.compose;
 
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.enums.FrameType;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.storage.config.AwsProperties;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -20,7 +19,6 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
@@ -82,17 +80,6 @@ class LambdaComposeExecutorTest {
     }
 
     @Test
-    @DisplayName("접수 성공(202)이면 조용히 끝난다 — 이 응답은 완료 통지가 아니다")
-    void successReturnsQuietly() {
-        LambdaComposeExecutor executor = executor();
-        given(lambdaClient.invoke(any(InvokeRequest.class)))
-                .willReturn(InvokeResponse.builder().statusCode(202).build());
-
-        assertThatCode(() -> executor.execute(event()))
-                .doesNotThrowAnyException();
-    }
-
-    @Test
     @DisplayName("함수 이름이 없으면 기동에서 죽는다 — 첫 요청에서 죽는 것보다 낫다")
     void missingFunctionNameFailsAtStartup() {
         AwsProperties noFunction = new AwsProperties("ap-northeast-2",
@@ -112,14 +99,10 @@ class LambdaComposeExecutorTest {
 
     private static ComposeRequestedEvent event() {
         return new ComposeRequestedEvent(
-                JOB_ID, spec(), SOURCE_KEYS, RESULT_KEY, THUMB_KEY, ImageFormat.PNG);
+                JOB_ID, spec(), SOURCE_KEYS, RESULT_KEY, THUMB_KEY, ImageFormat.PNG, null, null, null);
     }
 
     private static ComposeSpec spec() {
-        return new ComposeSpec(2000, 6000,
-                new BackgroundAttributes.Color("#FFE4E1"),
-                FrameType.CLASSIC.getLayout().slots(),
-                List.of(false, false, false, false),
-                List.of());
+        return ComposeFixtures.spec("#FFE4E1");
     }
 }

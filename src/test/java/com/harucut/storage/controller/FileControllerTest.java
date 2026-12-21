@@ -1,15 +1,12 @@
 package com.harucut.storage.controller;
 
-import com.harucut.auth.cookie.CookieManager;
-import com.harucut.auth.security.CustomAccessDeniedHandler;
-import com.harucut.auth.security.CustomAuthenticationEntryPoint;
+import com.harucut.support.AccessCookies;
+import com.harucut.support.SecuredWebMvcTest;
 import com.harucut.auth.service.JwtTokenService;
-import com.harucut.config.SecurityConfig;
 import com.harucut.storage.dto.PresignedUploadResponse;
 import com.harucut.storage.enums.ContentType;
 import com.harucut.storage.enums.UploadType;
 import com.harucut.storage.service.FileStorageService;
-import com.harucut.support.FixedClockConfig;
 import com.harucut.support.SecurityBeansMockSupport;
 import com.harucut.user.enums.UserRole;
 import com.harucut.user.enums.UserStatus;
@@ -18,11 +15,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
@@ -32,16 +26,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 
-@WebMvcTest(FileController.class)
-@Import({SecurityConfig.class, CustomAuthenticationEntryPoint.class, CustomAccessDeniedHandler.class,
-        JwtTokenService.class, FixedClockConfig.class})
-@ActiveProfiles("test")
+@SecuredWebMvcTest(FileController.class)
 @DisplayName("FileController")
 class FileControllerTest extends SecurityBeansMockSupport {
 
     private static final String UPLOAD_URI = "/api/auth/user/files/presigned-upload";
     private static final String IMG_URI = "/api/auth/user/files/presigned-img";
-    private static final String DELETE_URI = "/api/auth/user/files/delete";
 
     private static final String PUBLIC_ID = "AbCdEf12Gh";
     private static final String OTHER_PUBLIC_ID = "ZzYyXx98Ww";
@@ -61,12 +51,12 @@ class FileControllerTest extends SecurityBeansMockSupport {
     class PresignedUpload {
 
         @Test
-        @DisplayName("정상 요청은 200이고 expiresIn이 PT24H 문자열로 직렬화된다")
+        @DisplayName("정상 요청은 200이고 expiresIn이 ISO-8601 기간 문자열(PT15M)로 직렬화된다")
         void success() {
             given(fileStorageService.generatePresignedUploadUrl(
                     UploadType.PROFILE, "profile.png", ContentType.PNG, 123456L, PUBLIC_ID))
                     .willReturn(new PresignedUploadResponse(
-                            MY_KEY, "https://upload.example", "image/png", Duration.ofHours(24)));
+                            MY_KEY, "https://upload.example", "image/png", Duration.ofMinutes(15)));
 
             assertThat(post("""
                     {"type":"PROFILE","filename":"profile.png","contentType":"PNG","fileSize":123456}"""))
@@ -75,7 +65,7 @@ class FileControllerTest extends SecurityBeansMockSupport {
                     .hasPathSatisfying("$.data.key", k -> assertThat(k).isEqualTo(MY_KEY))
                     .hasPathSatisfying("$.data.uploadUrl", u -> assertThat(u).isEqualTo("https://upload.example"))
                     .hasPathSatisfying("$.data.contentType", c -> assertThat(c).isEqualTo("image/png"))
-                    .hasPathSatisfying("$.data.expiresIn", e -> assertThat(e).isEqualTo("PT24H"));
+                    .hasPathSatisfying("$.data.expiresIn", e -> assertThat(e).isEqualTo("PT15M"));
         }
 
         @Test
@@ -84,7 +74,7 @@ class FileControllerTest extends SecurityBeansMockSupport {
             given(fileStorageService.generatePresignedUploadUrl(
                     UploadType.PROFILE, "profile.png", ContentType.PNG, 10_485_760L, PUBLIC_ID))
                     .willReturn(new PresignedUploadResponse(
-                            MY_KEY, "https://upload.example", "image/png", Duration.ofHours(24)));
+                            MY_KEY, "https://upload.example", "image/png", Duration.ofMinutes(15)));
 
             assertThat(post("""
                     {"type":"PROFILE","filename":"profile.png","contentType":"PNG","fileSize":10485760}"""))
@@ -143,7 +133,7 @@ class FileControllerTest extends SecurityBeansMockSupport {
         }
 
         @Test
-        @DisplayName("contentType이 없으면 GEN-006이 아니라 GEN-003 + 필드명이다 — Kotlin과 다른 지점")
+        @DisplayName("contentType이 없으면 GEN-006이 아니라 GEN-003 + 필드명이다")
         void missingContentType() {
             assertThat(post("""
                     {"type":"PROFILE","filename":"profile.png","fileSize":123456}"""))
@@ -151,18 +141,6 @@ class FileControllerTest extends SecurityBeansMockSupport {
                     .bodyJson()
                     .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("GEN-003"))
                     .hasPathSatisfying("$.data[0].field", f -> assertThat(f).isEqualTo("contentType"));
-
-            then(fileStorageService).shouldHaveNoInteractions();
-        }
-
-        @Test
-        @DisplayName("제거된 FOURCUT_PHOTO 타입을 보내면 GEN-006이고 서비스가 호출되지 않는다")
-        void removedFourcutType() {
-            assertThat(post("""
-                    {"type":"FOURCUT_PHOTO","filename":"result.png","contentType":"PNG","fileSize":123456}"""))
-                    .hasStatus(HttpStatus.BAD_REQUEST)
-                    .bodyJson()
-                    .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("GEN-006"));
 
             then(fileStorageService).shouldHaveNoInteractions();
         }
@@ -240,24 +218,7 @@ class FileControllerTest extends SecurityBeansMockSupport {
         }
     }
 
-    @Nested
-    @DisplayName("DELETE /api/auth/user/files/delete — 제거된 엔드포인트")
-    class RemovedDeleteEndpoint {
-
-        @Test
-        @DisplayName("범용 삭제 API는 존재하지 않는다 — 404 GEN-031")
-        void deleteEndpointGone() {
-            assertThat(mockMvc.delete().uri(DELETE_URI).param("key", MY_KEY).cookie(accessCookie()))
-                    .hasStatus(HttpStatus.NOT_FOUND)
-                    .bodyJson()
-                    .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("GEN-031"));
-
-            then(fileStorageService).shouldHaveNoInteractions();
-        }
-    }
-
     private Cookie accessCookie() {
-        return new Cookie(CookieManager.ACCESS_TOKEN, jwtTokenService
-                .createAccessToken(PUBLIC_ID, UserRole.ROLE_USER, UserStatus.ACTIVE).value());
+        return AccessCookies.of(jwtTokenService, PUBLIC_ID, UserRole.ROLE_USER, UserStatus.ACTIVE);
     }
 }

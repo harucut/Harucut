@@ -88,7 +88,7 @@ class ComposeClaimTransactionTest {
         return new ComposeRequestedEvent(jobId, spec(), SOURCE_KEYS,
                 PUBLIC_ROOT + "fourcuts/job-" + jobId + ".png",
                 PUBLIC_ROOT + "fourcuts/job-" + jobId + "-thumb.jpg",
-                ImageFormat.PNG);
+                ImageFormat.PNG, null, null, null);
     }
 
     @Test

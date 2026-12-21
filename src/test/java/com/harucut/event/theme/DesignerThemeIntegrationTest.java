@@ -1,24 +1,21 @@
 package com.harucut.event.theme;
 
-import com.harucut.auth.cookie.CookieManager;
+import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventFixtures;
+import static com.harucut.support.ApiAssertions.assertCode;
+import com.harucut.support.AccessCookies;
 import com.harucut.auth.service.JwtTokenService;
-import com.harucut.common.exception.BusinessException;
-import com.harucut.common.exception.ErrorCode;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.support.TestEntitlements;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.enums.OperationPermission;
 import com.harucut.event.enums.PhotoPermission;
 import com.harucut.event.exception.PhotoErrorCode;
 import com.harucut.event.service.EventGrantService;
 import com.harucut.event.service.EventService;
 import com.harucut.event.service.PhotoService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.storage.service.FileStorageService;
@@ -36,7 +33,6 @@ import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.InvitationService;
 import com.harucut.workspace.service.WorkspaceService;
 import jakarta.servlet.http.Cookie;
-import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -55,7 +51,6 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 
@@ -109,12 +104,10 @@ class DesignerThemeIntegrationTest {
         membershipRepository.save(WorkspaceMembership.member(workspaceId, designer.getId(), WorkspaceRole.DESIGNER));
         membershipRepository.save(WorkspaceMembership.member(workspaceId, viewer.getId(), WorkspaceRole.VIEWER));
         membershipRepository.save(WorkspaceMembership.member(workspaceId, operator.getId(), WorkspaceRole.OPERATOR));
-        Long frameId = frameService.createFrame(owner.getPublicId(), new FrameCreateRequest("프레임", null,
-                S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", FrameType.CLASSIC, null, null,
-                new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId())).frameId();
+        Long frameId = frameService.createFrame(owner.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
         frameVersionId = frameVersionService.publish(owner.getPublicId(), frameId).frameVersionId();
         event = eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings("민지 ♥ 준호", "designer-event", null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("민지 ♥ 준호", "designer-event"));
     }
 
     @Test
@@ -205,8 +198,7 @@ class DesignerThemeIntegrationTest {
     @Test
     @DisplayName("행사 화면이 부르는 경로 — 설정·유효 설정·공간 프레임·고르기는 200, 사용량·프로젝트·공간 기본값은 403 GEN-021, 응답에 사진 수 키가 없다")
     void routesForDesignerScreen() {
-        Cookie cookie = new Cookie(CookieManager.ACCESS_TOKEN,
-                jwtTokenService.createAccessToken(designer.getPublicId(), UserRole.ROLE_USER, UserStatus.ACTIVE).value());
+        Cookie cookie = AccessCookies.of(jwtTokenService, designer.getPublicId(), UserRole.ROLE_USER, UserStatus.ACTIVE);
 
         assertThat(mvc.get().uri("/api/auth/events/{id}", event.eventId()).cookie(cookie)).hasStatusOk();
         assertThat(mvc.get().uri("/api/auth/events/{id}/effective-settings", event.eventId()).cookie(cookie)).hasStatusOk();
@@ -229,9 +221,5 @@ class DesignerThemeIntegrationTest {
     private EventResponse patch(User user, int settingsVersion, Map<String, Object> settings) {
         return eventService.patch(user.getPublicId(), event.eventId(),
                 new EventPatchRequest(settingsVersion, (ObjectNode) objectMapper.valueToTree(settings)));
-    }
-
-    private static void assertCode(ThrowableAssert.ThrowingCallable call, ErrorCode code) {
-        assertThatThrownBy(call).isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(code);
     }
 }

@@ -18,8 +18,11 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -73,8 +76,8 @@ public class TermsService {
 
         // 먼저 전부 찾고 검사한 뒤 쓴다. 같은 약관인지는 코드 글자가 아니라 찾아낸 약관 id 로 본다 — terms.code 콜레이션은
         // 대소문자·악센트를 가리지 않아 `tos`·`TOS`·`tós` 가 같은 약관이다(Codex 리뷰 #78).
-        List<Terms> resolved = new java.util.ArrayList<>();
-        java.util.Set<Long> seen = new java.util.HashSet<>();
+        List<Terms> resolved = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
         for (AgreementItem item : items) {
             Terms terms = termsRepository.findByCodeAndActiveTrue(item.code())
                     .orElseThrow(() -> new BusinessException(TermsErrorCode.TERMS_NOT_FOUND));

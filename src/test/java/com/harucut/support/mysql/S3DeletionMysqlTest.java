@@ -6,18 +6,14 @@ import com.harucut.storage.repository.S3DeletionRepository;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
 import java.time.Duration;
@@ -33,13 +29,7 @@ import static org.mockito.BDDMockito.willThrow;
 /*
  * S3 삭제 예약(V18) — INSERT IGNORE 멱등·실패 기록·재시도 조회가 실제 MySQL 에서 돈다.
  */
-@Tag("mysql")
-@Testcontainers
-@SpringBootTest(properties = {
-        "spring.flyway.enabled=true",
-        "spring.jpa.hibernate.ddl-auto=validate",
-})
-@ActiveProfiles("test")
+@MysqlTest
 @DisplayName("S3 삭제 예약·재시도 — 실제 MySQL")
 class S3DeletionMysqlTest {
 
@@ -47,8 +37,7 @@ class S3DeletionMysqlTest {
 
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql();
 
     @Autowired private S3Deleter s3Deleter;
     @Autowired private S3DeletionRepository repository;

@@ -164,7 +164,7 @@ class RenewalChargeTransactionServiceTest {
     }
 
     @Nested
-    @DisplayName("#43 — 준비 뒤 스토어 구독으로 바뀐 경우")
+    @DisplayName("준비 뒤 스토어 구독으로 바뀐 경우")
     class SwitchedToStore {
 
         @Test

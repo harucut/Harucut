@@ -1,17 +1,15 @@
 package com.harucut.participant.race;
 
+import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventFixtures;
 import com.harucut.booth.entity.BoothDevice;
 import com.harucut.booth.repository.BoothDeviceRepository;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.entity.Event;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.participant.dto.ParticipantDtos;
@@ -46,7 +44,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -121,17 +118,12 @@ class ConcurrentEntityUpdateTest {
         WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "공간");
         // 게시에는 적용 이용권이 필요하다(ADR-0008 §6-2)
         TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId());
-        Long frameId = frameService.createFrame(owner.getPublicId(), new FrameCreateRequest("프레임", null,
-                S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", FrameType.CLASSIC, null, null,
-                new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId())).frameId();
+        Long frameId = frameService.createFrame(owner.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
         Long frameVersionId = frameVersionService.publish(owner.getPublicId(), frameId).frameVersionId();
         EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings("행사", slug, null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("행사", slug));
         eventService.patch(owner.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
-                objectMapper.valueToTree(Map.of(
-                        "allowedLayouts", List.of("CLASSIC"),
-                        "frames", List.of(Map.of("frameVersionId", frameVersionId, "layoutType", "CLASSIC", "isDefault", true)),
-                        "consentItems", List.of(Map.of("code", "c", "version", 1, "title", "t", "required", true, "body", "b"))))));
+                objectMapper.valueToTree(EventFixtures.publishable(frameVersionId))));
         eventService.publish(owner.getPublicId(), created.eventId());
         return eventRepository.findByPublicId(created.eventId()).orElseThrow();
     }

@@ -1,6 +1,7 @@
 package com.harucut.terms.service;
 
 import com.harucut.terms.entity.TermsAgreement;
+import com.harucut.terms.enums.TermsAgreementStatus;
 import com.harucut.terms.repository.CurrentTermsVersionRepository;
 import com.harucut.terms.repository.TermsAgreementRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,7 +55,7 @@ public class TermsConsentGuard {
      * 동의가 빠졌거나 옛 버전이면 true. 활성 필수 약관이 하나도 없으면 항상 false 다 —
      * 약관을 아직 등록하지 않은 환경(운영 0건)에서 모든 사용자를 막지 않는다.
      *
-     * <p>판정 규칙은 {@code TermsAgreementStatus.of} 와 같다: 현재 버전과 같은 버전에 동의(agreed=true)해야 한다.
+     * <p>판정은 {@code TermsAgreementStatus.of} 에 맡긴다: 현재 버전과 같은 버전에 동의(agreed=true)해야 한다.
      */
     public boolean isConsentMissing(String publicId) {
         Map<Long, Integer> required = requiredTerms();
@@ -67,9 +68,10 @@ public class TermsConsentGuard {
 
         return required.entrySet().stream().anyMatch(entry -> {
             TermsAgreement agreement = mine.get(entry.getKey());
-            return agreement == null
-                    || !agreement.isAgreed()
-                    || agreement.getAgreedVersion() != entry.getValue();
+            Integer agreedVersion = (agreement != null && agreement.isAgreed())
+                    ? agreement.getAgreedVersion()
+                    : null;
+            return TermsAgreementStatus.of(agreedVersion, entry.getValue()) != TermsAgreementStatus.AGREED;
         });
     }
 

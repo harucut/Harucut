@@ -2,6 +2,7 @@ package com.harucut.participant.service;
 
 import com.harucut.media.enums.ComposeStatus;
 import com.harucut.entitlement.enums.Feature;
+import com.harucut.common.utils.Times;
 import java.util.Optional;
 import com.harucut.entitlement.exception.EntitlementErrorCode;
 import com.harucut.event.service.EventFeatures;
@@ -62,7 +63,6 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -129,9 +129,9 @@ public class ParticipantService {
 
     private ParticipantDtos.SessionResponse issueSession(Participant participant, Duration ttl) {
         String token = OpaqueTokens.generate();
-        LocalDateTime expiresAt = now().plus(ttl);
+        LocalDateTime expiresAt = LocalDateTime.now(clock).plus(ttl);
         sessionRepository.save(ParticipantSession.restricted(participant.getId(), OpaqueTokens.hash(token), expiresAt));
-        return new ParticipantDtos.SessionResponse(token, participant.getPublicId(), SessionStatus.RESTRICTED, offset(expiresAt));
+        return new ParticipantDtos.SessionResponse(token, participant.getPublicId(), SessionStatus.RESTRICTED, Times.offset(expiresAt, clock));
     }
 
     @Transactional(readOnly = true)
@@ -148,11 +148,11 @@ public class ParticipantService {
         SessionStatus status = pending.isEmpty() ? session.getStatus() : SessionStatus.RESTRICTED;
         ParticipantDtos.RunView run = captureRunRepository
                 .findFirstByParticipantIdAndStatusOrderByIdDesc(principal.participantId(), CaptureRunStatus.ACTIVE)
-                .filter(found -> found.activeAt(now()))
+                .filter(found -> found.activeAt(LocalDateTime.now(clock)))
                 .map(this::runView)
                 .orElse(null);
         return new ParticipantDtos.SessionView(principal.participantPublicId(), event.getPublicId(), event.getSlug(),
-                principal.channel(), status, offset(session.getExpiresAt()), pending, run);
+                principal.channel(), status, Times.offset(session.getExpiresAt(), clock), pending, run);
     }
 
     // ── 동의 ──────────────────────
@@ -165,7 +165,7 @@ public class ParticipantService {
         Map<String, EventSettings.ConsentItem> offered = new HashMap<>();
         experience.consentItems().forEach(item -> offered.put(item.code(), item));
 
-        LocalDateTime now = now();
+        LocalDateTime now = LocalDateTime.now(clock);
         for (ParticipantDtos.ConsentRequest.ConsentItem item : request.items()) {
             EventSettings.ConsentItem current = offered.get(item.code());
             if (current == null || !current.version().equals(item.version())) {
@@ -203,24 +203,24 @@ public class ParticipantService {
         try {
             run = captureRunRepository.saveAndFlush(CaptureRun.start(principal.participantId(), event.getId(),
                     event.getCurrentExperienceVersionId(), principal.isBooth() ? principal.boothDeviceId() : null,
-                    now().plus(properties.captureRunTtl())));
+                    LocalDateTime.now(clock).plus(properties.captureRunTtl())));
         } catch (DataIntegrityViolationException e) {
             // 기기당 활성 회차 유니크(active_booth_device_id) — 이미 진행 중인 손님이 있다
             throw new BusinessException(BoothErrorCode.RUN_ALREADY_ACTIVE);
         }
         int versionNo = experienceVersionRepository.findById(run.getExperienceVersionId())
                 .map(EventExperienceVersion::getVersionNo).orElseThrow();
-        return new ParticipantDtos.RunStartResponse(run.getPublicId(), versionNo, run.getStateVersion(), offset(run.getExpiresAt()));
+        return new ParticipantDtos.RunStartResponse(run.getPublicId(), versionNo, run.getStateVersion(), Times.offset(run.getExpiresAt(), clock));
     }
 
     // 기기의 활성 회차가 시간만 지나 남아 있으면 비운다 — 닫지 않고 떠난 손님 때문에 부스가 멈추지 않게.
     // 아직 유효한 회차면 BOOTH-004
     private void releaseExpiredBoothRun(Long boothDeviceId) {
         captureRunRepository.findByActiveBoothDeviceId(boothDeviceId).ifPresent(existing -> {
-            if (existing.activeAt(now())) {
+            if (existing.activeAt(LocalDateTime.now(clock))) {
                 throw new BusinessException(BoothErrorCode.RUN_ALREADY_ACTIVE);
             }
-            existing.expire(now());
+            existing.expire(LocalDateTime.now(clock));
             // 떠난 손님의 자격과 미완료 입력을 함께 치운다(R5 L223) — 다음 손님이 그 회차의 응답을 보지 않게
             sessionRepository.revokeAllByParticipantId(existing.getParticipantId());
             assetService.discardUnboundInputs(existing.getId());
@@ -261,7 +261,7 @@ public class ParticipantService {
         requireActive(principal);
         requireCaptureOpen(event(principal.eventId()));
         return assetService.completeCaptureInput(principal.participantId(), assetPublicId,
-                runId -> captureRunRepository.findById(runId).filter(run -> run.activeAt(now())).isPresent());
+                runId -> captureRunRepository.findById(runId).filter(run -> run.activeAt(LocalDateTime.now(clock))).isPresent());
     }
 
     // ── 결과 ──────────────────────
@@ -278,7 +278,7 @@ public class ParticipantService {
         return composeJobRepository.findAllByParticipantIdAndEventIdOrderByIdDesc(principal.participantId(), event.getId())
                 .stream()
                 .filter(job -> !job.isDeleted())   // 사진함에서 삭제된 결과는 재방문 목록에도 없다
-                .map(job -> new ParticipantDtos.MyResult(job.getId(), job.getStatus(), offset(job.getCreatedAt()), resultService.thumbnailUrl(job, event),
+                .map(job -> new ParticipantDtos.MyResult(job.getId(), job.getStatus(), Times.offset(job.getCreatedAt(), clock), resultService.thumbnailUrl(job, event),
                         job.getStatus() == ComposeStatus.FAILED ? job.getFailureCode() : null, resultService.expiresAt(job, event)))
                 .toList();
     }
@@ -346,7 +346,7 @@ public class ParticipantService {
 
     void requireCaptureOpen(Event event) {
         // accept-enabled 는 장애 때 새 접수만 멈추는 스위치다(R5 L694) — 이미 접수한 작업의 읽기·정리는 그대로 돈다
-        if (!properties.acceptEnabled() || !event.captureOpen(now())) {
+        if (!properties.acceptEnabled() || !event.captureOpen(LocalDateTime.now(clock))) {
             throw new BusinessException(EventErrorCode.CAPTURE_NOT_OPEN);
         }
         // 공간의 OWNER 가 전부 정지면 새 참여를 받지 않는다 — 개인·부스 세션, 회차, 업로드, 합성이 전부 여기를 지난다. 결과 수령은 무관하다
@@ -366,7 +366,7 @@ public class ParticipantService {
 
     CaptureRun activeRun(ParticipantPrincipal principal, String captureRunId) {
         CaptureRun run = ownRun(principal, captureRunId);
-        if (!run.activeAt(now())) {
+        if (!run.activeAt(LocalDateTime.now(clock))) {
             throw new BusinessException(ParticipantErrorCode.CAPTURE_RUN_NOT_ACTIVE);
         }
         return run;
@@ -398,7 +398,7 @@ public class ParticipantService {
 
     private Optional<Long> activeBoothRunId(Long boothDeviceId) {
         return captureRunRepository.findByActiveBoothDeviceId(boothDeviceId)
-                .filter(run -> run.activeAt(now()))
+                .filter(run -> run.activeAt(LocalDateTime.now(clock)))
                 .map(CaptureRun::getId);
     }
 
@@ -410,7 +410,7 @@ public class ParticipantService {
 
     private ParticipantSession currentSession(ParticipantPrincipal principal) {
         return sessionRepository.findById(principal.sessionId())
-                .filter(session -> session.usable(now()))
+                .filter(session -> session.usable(LocalDateTime.now(clock)))
                 .orElseThrow(() -> new BusinessException(ParticipantErrorCode.SESSION_INVALID));
     }
 
@@ -440,14 +440,6 @@ public class ParticipantService {
     }
 
     private ParticipantDtos.RunView runView(CaptureRun run) {
-        return new ParticipantDtos.RunView(run.getPublicId(), run.getStateVersion(), offset(run.getExpiresAt()));
-    }
-
-    private LocalDateTime now() {
-        return LocalDateTime.now(clock);
-    }
-
-    private OffsetDateTime offset(LocalDateTime value) {
-        return value == null ? null : value.atZone(clock.getZone()).toOffsetDateTime();
+        return new ParticipantDtos.RunView(run.getPublicId(), run.getStateVersion(), Times.offset(run.getExpiresAt(), clock));
     }
 }

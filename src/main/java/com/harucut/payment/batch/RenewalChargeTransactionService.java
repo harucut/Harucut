@@ -61,7 +61,7 @@ public class RenewalChargeTransactionService {
         if (order == null || order.getStatus() != OrderStatus.CREATED) {
             return null;
         }
-        if (subscription.map(UserSubscription::getSource).filter(RenewalChargeTransactionService::isStore).isPresent()) {
+        if (subscription.map(UserSubscription::getSource).filter(SubscriptionSource::isStore).isPresent()) {
             paymentOrderRepository.delete(order);
             return null;
         }
@@ -89,7 +89,7 @@ public class RenewalChargeTransactionService {
         // 구독 행 → 주문 행 순서. 청구하는 사이 스토어 구독으로 바뀌었으면 스토어 기간을 덮지 않는다
         Optional<UserSubscription> subscription = userSubscriptionRepository.lockByUserId(seen.getUserId());
         PaymentOrder order = paymentOrderRepository.lockById(orderId).orElseThrow();
-        Optional<UserSubscription> web = subscription.filter(s -> !isStore(s.getSource()));
+        Optional<UserSubscription> web = subscription.filter(s -> !SubscriptionSource.isStore(s.getSource()));
         Payment payment = Payment.request(order, order.getAmount());
 
         if (result.success() && result.pgTransactionId() != null) {
@@ -116,9 +116,5 @@ public class RenewalChargeTransactionService {
     // 커밋 뒤 발송 — 주문을 실패로 확정하는 트랜잭션에서만 부른다(롤백되면 나가지 않는다)
     private void notifyPaymentFailed(Long userId) {
         eventPublisher.publishEvent(new PushRequestedEvent(userId, PushMessage.of(PushType.PAYMENT_FAILED)));
-    }
-
-    private static boolean isStore(SubscriptionSource source) {
-        return source == SubscriptionSource.APP_STORE || source == SubscriptionSource.PLAY_STORE;
     }
 }

@@ -1,18 +1,15 @@
 package com.harucut.subscription.controller;
 
-import com.harucut.auth.cookie.CookieManager;
-import com.harucut.auth.security.CustomAccessDeniedHandler;
-import com.harucut.auth.security.CustomAuthenticationEntryPoint;
+import com.harucut.support.AccessCookies;
+import com.harucut.support.SecuredWebMvcTest;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.common.exception.BusinessException;
-import com.harucut.config.SecurityConfig;
 import com.harucut.subscription.dto.SubscriptionResponse;
 import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.enums.SubscriptionSource;
 import com.harucut.subscription.enums.SubscriptionStatus;
 import com.harucut.subscription.exception.SubscriptionErrorCode;
 import com.harucut.subscription.service.SubscriptionService;
-import com.harucut.support.FixedClockConfig;
 import com.harucut.support.SecurityBeansMockSupport;
 import com.harucut.user.enums.UserRole;
 import com.harucut.user.enums.UserStatus;
@@ -21,10 +18,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
@@ -33,10 +27,7 @@ import java.time.LocalDateTime;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.*;
 
-@WebMvcTest(SubscriptionController.class)
-@Import({SecurityConfig.class, CustomAuthenticationEntryPoint.class, CustomAccessDeniedHandler.class,
-        JwtTokenService.class, FixedClockConfig.class})
-@ActiveProfiles("test")
+@SecuredWebMvcTest(SubscriptionController.class)
 @DisplayName("SubscriptionController")
 class SubscriptionControllerTest extends SecurityBeansMockSupport {
 
@@ -168,7 +159,6 @@ class SubscriptionControllerTest extends SecurityBeansMockSupport {
     }
 
     private Cookie accessCookie() {
-        return new Cookie(CookieManager.ACCESS_TOKEN, jwtTokenService
-                .createAccessToken(PUBLIC_ID, UserRole.ROLE_USER, UserStatus.ACTIVE).value());
+        return AccessCookies.of(jwtTokenService, PUBLIC_ID, UserRole.ROLE_USER, UserStatus.ACTIVE);
     }
 }

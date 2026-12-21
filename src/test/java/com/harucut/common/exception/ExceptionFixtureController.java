@@ -18,7 +18,8 @@ class ExceptionFixtureController {
 
     @GetMapping("/business")
     public Response<Void> business() {
-        throw new BusinessException(GlobalErrorCode.NOT_FOUND, "리소스 없음 — 로그에만 남아야 한다");
+        // 없는 URL 이 내는 GEN-031 과 구분되는 코드를 던진다 — 경로가 틀려도 시험이 우연히 통과하지 않게
+        throw new BusinessException(GlobalErrorCode.TOO_MANY_REQUESTS, "리소스 없음 — 로그에만 남아야 한다");
     }
 
     @PostMapping("/body")

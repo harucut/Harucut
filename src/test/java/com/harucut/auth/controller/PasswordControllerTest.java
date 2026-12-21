@@ -1,13 +1,10 @@
 package com.harucut.auth.controller;
 
-import com.harucut.auth.cookie.CookieManager;
+import com.harucut.support.AccessCookies;
+import com.harucut.support.SecuredWebMvcTest;
 import com.harucut.auth.password.PasswordChangeService;
 import com.harucut.auth.password.PasswordResetService;
-import com.harucut.auth.security.CustomAccessDeniedHandler;
-import com.harucut.auth.security.CustomAuthenticationEntryPoint;
 import com.harucut.auth.service.JwtTokenService;
-import com.harucut.config.SecurityConfig;
-import com.harucut.support.FixedClockConfig;
 import com.harucut.support.SecurityBeansMockSupport;
 import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
@@ -19,13 +16,11 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import com.harucut.auth.service.AuthRateLimits;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -33,10 +28,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 
-@WebMvcTest(PasswordController.class)
-@Import({SecurityConfig.class, CustomAuthenticationEntryPoint.class, CustomAccessDeniedHandler.class,
-        JwtTokenService.class, FixedClockConfig.class})
-@ActiveProfiles("test")
+@SecuredWebMvcTest(PasswordController.class)
 class PasswordControllerTest extends SecurityBeansMockSupport {
 
     private static final String CODE_URI = "/api/harucut/reset/password/code";
@@ -51,7 +43,7 @@ class PasswordControllerTest extends SecurityBeansMockSupport {
     private JwtTokenService jwtTokenService;
 
     @MockitoBean
-    private com.harucut.auth.service.AuthRateLimits authRateLimits;
+    private AuthRateLimits authRateLimits;
 
     @MockitoBean
     private PasswordResetService passwordResetService;
@@ -234,8 +226,7 @@ class PasswordControllerTest extends SecurityBeansMockSupport {
     }
 
     private Cookie accessCookie(String publicId) {
-        return new Cookie(CookieManager.ACCESS_TOKEN, jwtTokenService
-                .createAccessToken(publicId, UserRole.ROLE_USER, UserStatus.ACTIVE).value());
+        return AccessCookies.of(jwtTokenService, publicId, UserRole.ROLE_USER, UserStatus.ACTIVE);
     }
 
     private MockMvcTester.MockMvcRequestBuilder post(String uri, String json) {

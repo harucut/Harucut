@@ -161,16 +161,14 @@ public record FrameResponse(
             @Schema(description = "TEXT 의 구운 PNG presigned GET URL — 그리기 전용")
             String renderedUrl
     ) {
-        // null 보정 규칙의 소유자 — "안 보냈다"는 기록(null)을 응답 계약(0.0/1.0)으로 번역한다
+        // "안 보냈다"는 기록(null)을 응답 계약(0.0/1.0)으로 번역한다 — 규칙은 FrameComponent.effective* 가 갖는다
         public static ComponentResponse of(FrameComponent component, String resolvedSource,
                                            String renderedUrl, String assetPublicId,
                                            String renderedAssetPublicId) {
             return new ComponentResponse(
                     component.getId(), component.getType(), resolvedSource, component.getSource(),
                     component.getX(), component.getY(),
-                    component.getWidth() == null ? 0.0 : component.getWidth(),
-                    component.getHeight() == null ? 0.0 : component.getHeight(),
-                    component.getScale() == null ? 1.0 : component.getScale(),
+                    component.effectiveWidth(), component.effectiveHeight(), component.effectiveScale(),
                     component.getRotation(), component.getZIndex(), component.getStyle(),
                     component.isLocked(), assetPublicId, renderedAssetPublicId,
                     component.getRenderedKey(), renderedUrl);

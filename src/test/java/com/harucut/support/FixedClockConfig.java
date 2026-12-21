@@ -15,6 +15,11 @@ public class FixedClockConfig {
 
     @Bean
     public Clock clock() {
-        return Clock.fixed(FIXED_NOW.atZone(ZONE).toInstant(), ZONE);
+        return at(FIXED_NOW);
+    }
+
+    /** 서울 시간대의 이 시각에 멈춘 시계 — Spring 없이 도는 단위 시험이 직접 만든다 */
+    public static Clock at(LocalDateTime now) {
+        return Clock.fixed(now.atZone(ZONE).toInstant(), ZONE);
     }
 }

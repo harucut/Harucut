@@ -18,10 +18,6 @@ public record ComposeResultNotification(
     // 실패면 errorType·errorMessage, 성공이면 Lambda 응답 — 예전 계약은 {"ok":true}, 계약 2 는 두 체크섬·시도 번호(ComposeLambdaResult)
     public record ResponsePayload(String errorType, String errorMessage,
                                   String resultSha256, String thumbnailSha256, Integer attemptNo, String inputFingerprint) {
-
-        public ResponsePayload(String errorType, String errorMessage) {
-            this(errorType, errorMessage, null, null, null, null);
-        }
     }
 
     /** 성공 응답으로 읽은 값 — 계약 2 의 체크섬 쌍 */
@@ -39,7 +35,7 @@ public record ComposeResultNotification(
         return requestPayload == null ? null : requestPayload.jobId();
     }
 
-    // stackTrace는 일부러 빼고 조립한다 — failureReason은 255자에서 잘린다(ComposeJob.fail).
+    // stackTrace는 일부러 빼고 조립한다 — failureReason은 255자에서 잘린다(ComposeJob.truncateFailureReason).
     // 스택을 넣으면 정작 원인 문구가 잘려 나간다
     /** 실패 종류 — 실행기가 문구 머리말로 실은 코드, 시간 초과, 그 밖은 UNKNOWN */
     public ComposeFailureCode failureCode() {

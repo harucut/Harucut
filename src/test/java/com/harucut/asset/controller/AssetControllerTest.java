@@ -1,16 +1,14 @@
 package com.harucut.asset.controller;
 
+import com.harucut.support.AccessCookies;
+import com.harucut.support.SecuredWebMvcTest;
 import com.harucut.asset.dto.AssetResponse;
 import com.harucut.asset.dto.UploadIntentResponse;
 import com.harucut.asset.enums.AssetPurpose;
 import com.harucut.asset.enums.AssetStatus;
 import com.harucut.asset.exception.AssetErrorCode;
 import com.harucut.asset.service.AssetService;
-import com.harucut.auth.security.CustomAccessDeniedHandler;
-import com.harucut.auth.security.CustomAuthenticationEntryPoint;
 import com.harucut.auth.service.JwtTokenService;
-import com.harucut.config.SecurityConfig;
-import com.harucut.support.FixedClockConfig;
 import com.harucut.support.SecurityBeansMockSupport;
 import com.harucut.user.enums.UserRole;
 import com.harucut.user.enums.UserStatus;
@@ -18,11 +16,8 @@ import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
@@ -35,10 +30,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 
-@WebMvcTest(AssetController.class)
-@Import({SecurityConfig.class, CustomAuthenticationEntryPoint.class, CustomAccessDeniedHandler.class,
-        JwtTokenService.class, FixedClockConfig.class})
-@ActiveProfiles("test")
+@SecuredWebMvcTest(AssetController.class)
 @DisplayName("AssetController")
 class AssetControllerTest extends SecurityBeansMockSupport {
 
@@ -126,7 +118,6 @@ class AssetControllerTest extends SecurityBeansMockSupport {
     }
 
     private Cookie cookie() {
-        return new Cookie("accessToken", jwtTokenService
-                .createAccessToken(PUBLIC_ID, UserRole.ROLE_USER, UserStatus.ACTIVE).value());
+        return AccessCookies.of(jwtTokenService, PUBLIC_ID, UserRole.ROLE_USER, UserStatus.ACTIVE);
     }
 }

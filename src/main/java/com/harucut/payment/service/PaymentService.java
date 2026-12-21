@@ -108,7 +108,7 @@ public class PaymentService {
                 .ifPresent(subscription -> {
                     // 스토어로 구독 중이면 어디서 관리하는지 알린다(SUBS-009), 웹은 지금처럼 PAY-003
                     SubscriptionSource source = subscription.getSource();
-                    if (source == SubscriptionSource.APP_STORE || source == SubscriptionSource.PLAY_STORE) {
+                    if (SubscriptionSource.isStore(source)) {
                         throw new BusinessException(SubscriptionErrorCode.SUBSCRIBED_ELSEWHERE, "스토어로 구독 중입니다.",
                                 Map.of("source", source));
                     }

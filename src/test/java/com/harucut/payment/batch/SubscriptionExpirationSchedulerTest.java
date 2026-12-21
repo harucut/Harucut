@@ -1,5 +1,6 @@
 package com.harucut.payment.batch;
 
+import com.harucut.support.FixedClockConfig;
 import com.harucut.payment.config.PaymentProperties;
 import com.harucut.subscription.repository.UserSubscriptionRepository;
 import com.harucut.subscription.service.SubscriptionExpirationService;
@@ -47,7 +48,7 @@ class SubscriptionExpirationSchedulerTest {
 
     @BeforeEach
     void setUp() {
-        Clock clock = Clock.fixed(NOW.atZone(ZONE).toInstant(), ZONE);
+        Clock clock = FixedClockConfig.at(NOW);
         scheduler = new SubscriptionExpirationScheduler(userSubscriptionRepository, subscriptionExpirationService,
                 paymentProperties, storeProperties, clock);
     }

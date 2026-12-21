@@ -1,14 +1,14 @@
 package com.harucut.auth.security;
 
+import com.harucut.support.AccessCookies;
+import com.harucut.support.SecuredWebMvcTest;
 import com.harucut.auth.controller.AuthStatusController;
 import com.harucut.auth.service.JwtTokenService;
-import com.harucut.config.SecurityConfig;
 import com.harucut.notice.controller.NoticeAdminController;
 import com.harucut.notice.controller.NoticeController;
 import com.harucut.notice.service.NoticeAdminService;
 import com.harucut.notice.service.NoticeService;
 import com.harucut.subscription.service.SubscriptionUsageService;
-import com.harucut.support.FixedClockConfig;
 import com.harucut.support.SecurityBeansMockSupport;
 import com.harucut.support.UserFixtures;
 import com.harucut.terms.controller.TermsAgreementController;
@@ -23,11 +23,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
@@ -41,11 +38,8 @@ import static org.mockito.BDDMockito.then;
  * 경로 판정이 인터셉터에 있으므로 컨트롤러는 실제 것을 쓴다 — 픽스처로 같은 경로를 흉내 내면
  * @SpringBootTest 스캔에서 실제 매핑과 충돌한다.
  */
-@WebMvcTest({PlainApiFixtureController.class, AuthStatusController.class, UserController.class,
+@SecuredWebMvcTest({PlainApiFixtureController.class, AuthStatusController.class, UserController.class,
         TermsAgreementController.class, NoticeController.class, NoticeAdminController.class})
-@Import({SecurityConfig.class, CustomAuthenticationEntryPoint.class, CustomAccessDeniedHandler.class,
-        JwtTokenService.class, FixedClockConfig.class})
-@ActiveProfiles("test")
 @DisplayName("약관 동의 강제 (TERMS-004)")
 class TermsConsentEnforcementTest extends SecurityBeansMockSupport {
 
@@ -144,8 +138,6 @@ class TermsConsentEnforcementTest extends SecurityBeansMockSupport {
     }
 
     private Cookie cookie(User user) {
-        return new Cookie("accessToken", jwtTokenService
-                .createAccessToken(user.getPublicId(), user.getUserRole(), user.getUserStatus())
-                .value());
+        return AccessCookies.of(jwtTokenService, user.getPublicId(), user.getUserRole(), user.getUserStatus());
     }
 }

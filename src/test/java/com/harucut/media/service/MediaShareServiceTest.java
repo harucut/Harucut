@@ -1,5 +1,6 @@
 package com.harucut.media.service;
 
+import com.harucut.support.UserFixtures;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.media.dto.SharedMediaResponse;
 import com.harucut.media.entity.MediaShare;
@@ -59,8 +60,7 @@ class MediaShareServiceTest {
     void setUp() {
         service = new MediaShareService(userMediaRepository, mediaShareRepository, mediaSubscriptionPolicy,
                 fileStorageService, new StorageProperties(null, new StorageProperties.Download(TTL), null));
-        owner = User.localUser("owner@harucut.com", "encoded", "주인");
-        ReflectionTestUtils.setField(owner, "id", 1L);
+        owner = UserFixtures.withId(User.localUser("owner@harucut.com", "encoded", "주인"), 1L);
         media = UserMedia.of(owner, KEY, "나의 기록.jpg");
         ReflectionTestUtils.setField(media, "id", MEDIA_ID);
         ReflectionTestUtils.setField(media, "createdAt", CREATED);

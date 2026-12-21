@@ -1,5 +1,6 @@
 package com.harucut.subscription.service;
 
+import com.harucut.support.FixedClockConfig;
 import com.harucut.subscription.entity.UserSubscription;
 import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.repository.UserSubscriptionRepository;
@@ -37,7 +38,7 @@ class SubscriptionPolicyServiceTest {
 
     @BeforeEach
     void setUp() {
-        Clock fixedClock = Clock.fixed(NOW.atZone(SEOUL).toInstant(), SEOUL);
+        Clock fixedClock = FixedClockConfig.at(NOW);
         policyService = new SubscriptionPolicyService(userSubscriptionRepository, fixedClock);
     }
 

@@ -40,7 +40,7 @@ public class SubscriptionService {
 
         // 스토어 구독은 그 스토어의 구독 관리에서만 끊을 수 있다
         SubscriptionSource source = subscription.activeSourceAt(LocalDateTime.now(clock));
-        if (source == SubscriptionSource.APP_STORE || source == SubscriptionSource.PLAY_STORE) {
+        if (SubscriptionSource.isStore(source)) {
             throw new BusinessException(SubscriptionErrorCode.SUBSCRIBED_ELSEWHERE, "스토어 구독은 스토어에서 해지합니다.",
                     Map.of("source", source));
         }

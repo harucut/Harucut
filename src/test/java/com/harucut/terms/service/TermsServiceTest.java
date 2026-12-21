@@ -30,6 +30,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -210,7 +211,7 @@ class TermsServiceTest {
         @Test
         @DisplayName("항목이 너무 많으면 GEN-002 이고 아무것도 읽거나 저장하지 않는다")
         void rejectsTooManyItems() {
-            List<AgreementItem> tooMany = java.util.stream.IntStream.rangeClosed(0, TermsService.MAX_AGREEMENT_ITEMS)
+            List<AgreementItem> tooMany = IntStream.rangeClosed(0, TermsService.MAX_AGREEMENT_ITEMS)
                     .mapToObj(i -> new AgreementItem("code-" + i, true)).toList();
 
             assertThatThrownBy(() -> termsService.agree(PUBLIC_ID, tooMany))

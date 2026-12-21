@@ -10,7 +10,7 @@ public record SubscriptionUsageResponse(
         @Schema(description = "실제로 적용 중인 요금제", example = "PLUS")
         PlanTier planTier,
 
-        @Schema(description = "프레임 동시 보관 한도. **무제한이면 `-1`** (BASIC 0 / PLUS 3 / PRO -1)",
+        @Schema(description = "프레임 동시 보관 한도. **무제한이면 `-1`** (지금은 세 요금제 모두 무제한)",
                 example = "3")
         int frameRetentionLimit,
 

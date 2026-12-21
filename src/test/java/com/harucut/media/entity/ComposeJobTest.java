@@ -1,7 +1,6 @@
 package com.harucut.media.entity;
 
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.enums.FrameType;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.media.compose.ComposeSpec;
 import com.harucut.media.enums.ComposeStatus;
 import com.harucut.user.entity.User;
@@ -95,10 +94,6 @@ class ComposeJobTest {
     }
 
     private static ComposeSpec spec() {
-        return new ComposeSpec(2000, 6000,
-                new BackgroundAttributes.Color("#FFE4E1"),
-                FrameType.CLASSIC.getLayout().slots(),
-                List.of(false, false, false, false),
-                List.of());
+        return ComposeFixtures.spec("#FFE4E1");
     }
 }

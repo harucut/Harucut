@@ -1,5 +1,7 @@
 package com.harucut.frame.version;
 
+import com.harucut.support.Images;
+import com.harucut.support.FrameFixtures;
 import com.harucut.asset.entity.Asset;
 import com.harucut.asset.enums.AssetStatus;
 import com.harucut.asset.repository.AssetRepository;
@@ -75,8 +77,7 @@ class FrameVersionPublishIntegrationTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(40, 30, BufferedImage.TYPE_INT_ARGB), "png", out);
         png = out.toByteArray();
-        given(fileStorageService.head(anyString())).willReturn(Optional.of(new StoredObject(png.length, "image/png")));
-        given(fileStorageService.downloadBytes(anyString())).willReturn(png);
+        Images.stubStored(fileStorageService, png);
         given(fileStorageService.generatePresignedGetUrl(anyString(), any(Duration.class)))
                 .willAnswer(invocation -> "https://s3/" + invocation.getArgument(0));
         given(fileStorageService.generatePresignedGetUrl(anyString())).willAnswer(i -> "https://s3/" + i.getArgument(0));
@@ -171,9 +172,7 @@ class FrameVersionPublishIntegrationTest {
     void othersFrameHidden() {
         User other = userRepository.save(User.localUser("other@harucut.com", "encoded", "남"));
         String root = S3Keys.userRoot(user.getPublicId());
-        FrameResponse frame = frameService.createFrame(user.getPublicId(), new FrameCreateRequest(
-                "내 것", null, root + "frames/p.png", FrameType.CLASSIC, null, null,
-                new BackgroundAttributes.Color("#FFFFFF"), null, List.of()));
+        FrameResponse frame = frameService.createFrame(user.getPublicId(), FrameFixtures.classic("내 것", root + "frames/p.png"));
 
         assertThatThrownBy(() -> frameVersionService.publish(other.getPublicId(), frame.frameId()))
                 .isInstanceOf(BusinessException.class)

@@ -1,9 +1,12 @@
 package com.harucut.entitlement;
 
+import com.harucut.support.ComposeFixtures;
+import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventFixtures;
+import static com.harucut.support.ApiAssertions.assertCode;
 import com.harucut.booth.exception.BoothErrorCode;
 import com.harucut.booth.service.BoothDeviceService;
 import com.harucut.common.exception.BusinessException;
-import com.harucut.common.exception.ErrorCode;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.config.RateLimiter;
 import com.harucut.entitlement.dto.EntitlementDtos;
@@ -25,18 +28,13 @@ import com.harucut.entitlement.service.EntitlementService;
 import com.harucut.entitlement.service.InquiryService;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.entity.Event;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.EventService;
 import com.harucut.export.dto.ExportDtos;
 import com.harucut.export.service.ExportService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
-import com.harucut.media.compose.ComposeSpec;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.media.service.ComposeService;
@@ -52,7 +50,6 @@ import com.harucut.workspace.dto.WorkspaceResponse;
 import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.WorkspaceService;
 import jakarta.persistence.EntityManager;
-import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -123,9 +120,7 @@ class EntitlementIntegrationTest {
         owner = userRepository.save(User.localUser("owner@harucut.com", "e", "오너"));
         org = workspaceService.createOrganization(owner.getPublicId(), "웨딩홀");
         workspaceId = workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId();
-        Long frameId = frameService.createFrame(owner.getPublicId(), new FrameCreateRequest("프레임", null,
-                S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", FrameType.CLASSIC, null, null,
-                new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId())).frameId();
+        Long frameId = frameService.createFrame(owner.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
         frameVersionId = frameVersionService.publish(owner.getPublicId(), frameId).frameVersionId();
     }
 
@@ -258,7 +253,7 @@ class EntitlementIntegrationTest {
     }
 
     @Test
-    @DisplayName("리뷰 반영: 게시 뒤 PATCH 로 보관 일수 상한을 넘길 수 없다, 촬영 종료 행사 재게시는 운영 중 수에 안 걸린다")
+    @DisplayName("게시 뒤 PATCH 로 보관 일수 상한을 넘길 수 없다, 촬영 종료 행사 재게시는 운영 중 수에 안 걸린다")
     void retentionCapOnPatchAndRepublish() {
         LocalDateTime now = LocalDateTime.now();
         entitlementRepository.save(Entitlement.manual(workspaceId, null, new Contract.Terms(100, 30, null, 1, Set.of()),
@@ -277,7 +272,7 @@ class EntitlementIntegrationTest {
     }
 
     @Test
-    @DisplayName("리뷰 반영: 같은 PORTONE 결제를 두 계약에 걸 수 없다, 상태 전이 응답은 바뀐 상태를 보여 준다")
+    @DisplayName("같은 PORTONE 결제를 두 계약에 걸 수 없다, 상태 전이 응답은 바뀐 상태를 보여 준다")
     void contractEvidenceUniqueAndTransitionView() {
         EntitlementDtos.ContractRequest request = new EntitlementDtos.ContractRequest(org.workspaceId(), "웨딩홀",
                 EntitlementScope.WORKSPACE, null, 1000L, "KRW", OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(10),
@@ -370,7 +365,7 @@ class EntitlementIntegrationTest {
             assertThat(composeService.completeJob(job.getId(), "uploads/r/" + i + ".jpg", "uploads/r/" + i + "_thumb.jpg")).isTrue();
             entityManager.flush();
             entityManager.clear();
-            List<Integer> thresholds = entitlementService.usage(event).alerts().stream()
+            List<Integer> thresholds = entitlementService.usage(event, false).alerts().stream()
                     .map(EntitlementDtos.EventUsage.Alert::threshold).toList();
             if (i < 8) {
                 assertThat(thresholds).as("used=" + i).isEmpty();
@@ -380,14 +375,14 @@ class EntitlementIntegrationTest {
                 assertThat(thresholds).containsExactly(80, 95, 100);
             }
         }
-        assertThat(entitlementService.usage(event).alerts()).allSatisfy(a -> assertThat(a.reachedAt()).isNotNull());
+        assertThat(entitlementService.usage(event, false).alerts()).allSatisfy(a -> assertThat(a.reachedAt()).isNotNull());
         assertThat(auditLogRepository.findAll()).filteredOn(log -> "ENTITLEMENT_USAGE_ALERT".equals(log.getAction())).hasSize(3);
 
         // 이용권이 없으면 빈 목록
         Event other = eventRepository.findByPublicId(ready("no-alerts").eventId()).orElseThrow();
         entitlementRepository.findAll().forEach(e -> e.revoke(java.time.LocalDateTime.now(), "시험"));
         entityManager.flush();
-        assertThat(entitlementService.usage(other).alerts()).isEmpty();
+        assertThat(entitlementService.usage(other, false).alerts()).isEmpty();
     }
 
     @Test
@@ -485,7 +480,7 @@ class EntitlementIntegrationTest {
     }
 
     @Test
-    @DisplayName("리뷰 반영(#39): 같은 배분을 두 번 회수하면 두 번째는 ENT-003·부모 합은 한 번만 줄어든다, 영향에 배분으로 운영 중인 행사가 들어간다, 500자 사유로 부모를 회수해도 롤백되지 않는다")
+    @DisplayName("같은 배분을 두 번 회수하면 두 번째는 ENT-003·부모 합은 한 번만 줄어든다, 영향에 배분으로 운영 중인 행사가 들어간다, 500자 사유로 부모를 회수해도 롤백되지 않는다")
     void allocationReviewFixes() {
         String parentId = manualParent(10);
         Event viaChild = published("impact-child");
@@ -519,7 +514,7 @@ class EntitlementIntegrationTest {
     }
 
     @Test
-    @DisplayName("리뷰 반영(#39): 끝난 계약의 기업 총량에서는 배분할 수 없다(GEN-002) — 계약 종료는 그 계약의 배분도 끝낸다")
+    @DisplayName("끝난 계약의 기업 총량에서는 배분할 수 없다(GEN-002) — 계약 종료는 그 계약의 배분도 끝낸다")
     void allocationNeedsActiveContract() {
         Event event = eventRepository.findByPublicId(ready("contract-alloc").eventId()).orElseThrow();   // 배분은 게시가 필요 없다
         Event other = eventRepository.findByPublicId(ready("contract-alloc-2").eventId()).orElseThrow();
@@ -556,12 +551,9 @@ class EntitlementIntegrationTest {
 
     private EventResponse ready(String slug) {
         EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings("행사", slug, null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("행사", slug));
         return eventService.patch(owner.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
-                objectMapper.valueToTree(Map.of(
-                        "allowedLayouts", List.of("CLASSIC"),
-                        "frames", List.of(Map.of("frameVersionId", frameVersionId, "layoutType", "CLASSIC", "isDefault", true)),
-                        "consentItems", List.of(Map.of("code", "c", "version", 1, "title", "t", "required", true, "body", "b"))))));
+                objectMapper.valueToTree(EventFixtures.publishable(frameVersionId))));
     }
 
     private Event published(String slug) {
@@ -572,8 +564,7 @@ class EntitlementIntegrationTest {
 
     private ComposeJob job(Event event, Participant participant, String key) {
         return composeJobRepository.save(ComposeJob.forParticipant(participant.getId(), "uploads/events/e/", 1L, key,
-                List.of("a", "b", "c", "d"), new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#FFF"),
-                        FrameType.CLASSIC.getLayout().slots(), List.of(false, false, false, false), List.of()),
+                List.of("a", "b", "c", "d"), ComposeFixtures.spec(),
                 event.getId(), null, null, frameVersionId));
     }
 
@@ -581,11 +572,7 @@ class EntitlementIntegrationTest {
     private List<Integer> usage(Event event) {
         entityManager.flush();
         entityManager.clear();
-        EntitlementDtos.EventUsage usage = entitlementService.usage(event);
+        EntitlementDtos.EventUsage usage = entitlementService.usage(event, false);
         return List.of(usage.composeQuota(), usage.used(), usage.reserved(), usage.remaining());
-    }
-
-    private static void assertCode(ThrowableAssert.ThrowingCallable call, ErrorCode code) {
-        assertThatThrownBy(call).isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(code);
     }
 }

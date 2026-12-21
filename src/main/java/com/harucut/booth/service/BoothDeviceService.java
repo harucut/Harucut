@@ -21,6 +21,7 @@ import com.harucut.participant.repository.ParticipantSessionRepository;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
 import com.harucut.workspace.repository.WorkspaceRepository;
+import com.harucut.common.utils.Times;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.PessimisticLockingFailureException;
@@ -33,7 +34,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Objects;
 
@@ -108,7 +108,7 @@ public class BoothDeviceService {
     public List<BoothDtos.DeviceResponse> list(String userPublicId, String eventPublicId) {
         Event event = eventService.requireOperable(userPublicId, eventPublicId);
         return deviceRepository.findAllByEventIdOrderByIdAsc(event.getId()).stream()
-                .map(device -> BoothDtos.DeviceResponse.of(device, null, null, offset(device.getLastSeenAt())))
+                .map(device -> BoothDtos.DeviceResponse.of(device, null, null, Times.offset(device.getLastSeenAt(), clock)))
                 .toList();
     }
 
@@ -125,13 +125,13 @@ public class BoothDeviceService {
     /** 회수 — 토큰 무효, 열린 코드 닫기, 진행 중 회차 종료, 그 기기로 만든 참가자 세션 회수 */
     public BoothDtos.DeviceResponse revoke(String userPublicId, String devicePublicId) {
         BoothDevice device = operableDevice(userPublicId, devicePublicId);
-        LocalDateTime now = now();
+        LocalDateTime now = LocalDateTime.now(clock);
         device.revoke();
         pairingRepository.findAllByBoothDeviceIdAndStatus(device.getId(), PairingStatus.OPEN).forEach(BoothPairing::close);
         captureRunRepository.findByActiveBoothDeviceId(device.getId()).ifPresent(run -> run.close(now));
         sessionRepository.revokeAllByBoothDeviceId(device.getId());
         audit(userPublicId, device, "BOOTH_DEVICE_REVOKED");
-        return BoothDtos.DeviceResponse.of(device, null, null, offset(device.getLastSeenAt()));
+        return BoothDtos.DeviceResponse.of(device, null, null, Times.offset(device.getLastSeenAt(), clock));
     }
 
     private void audit(String userPublicId, BoothDevice device, String action) {
@@ -151,9 +151,9 @@ public class BoothDeviceService {
         pairingRepository.findAllByBoothDeviceIdAndStatus(device.getId(), PairingStatus.OPEN).forEach(BoothPairing::close);
         String lookup = freeLookup();
         String secret = random(4);
-        LocalDateTime expiresAt = now().plus(properties.pairingCodeTtl());
+        LocalDateTime expiresAt = LocalDateTime.now(clock).plus(properties.pairingCodeTtl());
         pairingRepository.save(new BoothPairing(device.getId(), lookup, OpaqueTokens.hash(secret), expiresAt));
-        return BoothDtos.DeviceResponse.of(device, lookup + "-" + secret, offset(expiresAt), offset(device.getLastSeenAt()));
+        return BoothDtos.DeviceResponse.of(device, lookup + "-" + secret, Times.offset(expiresAt, clock), Times.offset(device.getLastSeenAt(), clock));
     }
 
     // 열린 거래와 겹치지 않는 lookup. 32^4 ≈ 100만 칸에 열린 거래는 많아야 수백이라 거의 첫 시도에 끝난다
@@ -173,13 +173,5 @@ public class BoothDeviceService {
             value.append(ALPHABET.charAt(RANDOM.nextInt(ALPHABET.length())));
         }
         return value.toString();
-    }
-
-    private LocalDateTime now() {
-        return LocalDateTime.now(clock);
-    }
-
-    private OffsetDateTime offset(LocalDateTime value) {
-        return value == null ? null : value.atZone(clock.getZone()).toOffsetDateTime();
     }
 }

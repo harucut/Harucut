@@ -225,12 +225,16 @@ class JwtTokenServiceTest {
                     .isEqualTo(AuthErrorCode.INVALID_TOKEN);
         }
 
+        // role/status 없는 refresh 토큰이 통과하는 것은 refreshCarriesNoAuthorizationClaims 가 본다
         @Test
-        @DisplayName("refresh 토큰은 role/status가 없어도 통과한다")
-        void acceptsRefreshTokenWithoutAuthorizationClaims() {
+        @DisplayName("기기 세션(sid)이 없는 refresh 토큰은 AUTH-011이다")
+        void rejectsRefreshTokenWithoutSession() {
             String token = signedAccess("REFRESH", null, null);
 
-            assertThat(jwtTokenService.parse(token).publicId()).isEqualTo(PUBLIC_ID);
+            assertThatThrownBy(() -> jwtTokenService.parse(token))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(AuthErrorCode.INVALID_TOKEN);
         }
     }
 

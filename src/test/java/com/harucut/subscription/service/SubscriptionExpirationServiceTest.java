@@ -84,7 +84,7 @@ class SubscriptionExpirationServiceTest {
     }
 
     @Test
-    @DisplayName("#43: 리더가 고른 뒤 갱신이 커밋됐으면(기한 연장·상태 ACTIVE) 잠그고 다시 봐서 건너뛴다 — 강등하지 않는다")
+    @DisplayName("리더가 고른 뒤 갱신이 커밋됐으면(기한 연장·상태 ACTIVE) 잠그고 다시 봐서 건너뛴다 — 강등하지 않는다")
     void skipsWhenRenewedMeanwhile() {
         UserSubscription renewed = UserSubscription.createBasic(USER_ID);
         renewed.activateStore(SubscriptionSource.APP_STORE, PlanTier.PLUS, SubscriptionStatus.ACTIVE,

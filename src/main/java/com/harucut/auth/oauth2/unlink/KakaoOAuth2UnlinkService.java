@@ -42,9 +42,6 @@ public class KakaoOAuth2UnlinkService implements OAuth2UnlinkService {
 
     @Override
     public void unlink(User user) {
-        if (user.getProvider() != Provider.KAKAO) {
-            return;
-        }
         String targetId = user.getProviderId();
         if (targetId == null) {
             // 여기서 던지면 이 사용자는 매일 밤 실패만 반복한다 — 연결 해제 없이 탈퇴를 진행시킨다

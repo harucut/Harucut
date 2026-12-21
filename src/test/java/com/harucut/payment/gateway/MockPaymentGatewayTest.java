@@ -1,5 +1,6 @@
 package com.harucut.payment.gateway;
 
+import com.harucut.support.FixedClockConfig;
 import com.harucut.payment.config.PaymentProperties;
 import com.harucut.payment.gateway.dto.BillingChargeCommand;
 import com.harucut.payment.gateway.dto.BillingKeyResult;
@@ -142,7 +143,7 @@ class MockPaymentGatewayTest {
                 new PaymentProperties.Webhook("mock", 300),
                 new PaymentProperties.PortOne(null, null, null, "https://api.portone.io")
         );
-        Clock clock = Clock.fixed(FIXED_NOW.atZone(ZONE).toInstant(), ZONE);
+        Clock clock = FixedClockConfig.at(FIXED_NOW);
         return new MockPaymentGateway(properties, clock);
     }
 }

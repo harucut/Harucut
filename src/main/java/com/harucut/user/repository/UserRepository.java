@@ -1,5 +1,7 @@
 package com.harucut.user.repository;
 
+import com.harucut.common.exception.GlobalErrorCode;
+import com.harucut.common.exception.BusinessException;
 import com.harucut.user.entity.User;
 import com.harucut.user.enums.UserRole;
 import com.harucut.user.enums.UserStatus;
@@ -24,6 +26,11 @@ public interface UserRepository extends JpaRepository<User, Long> {
     List<Long> findExpiredExitTargetIds(@Param("threshold") LocalDateTime threshold);
 
     Optional<User> findByPublicId(String publicId);
+
+    // 로그인한 사용자를 public id 로 — 없으면 404 GEN-031. 서비스마다 같은 한 줄을 갖지 않게 여기 둔다
+    default User getByPublicId(String publicId) {
+        return findByPublicId(publicId).orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+    }
 
     // id 만 — 엔티티를 올리지 않는다. 뒤이은 잠금 읽기(lockByPublicId)가 이 요청 안에서 낡은 엔티티를 돌려받지 않게
     @Query("select u.id from User u where u.publicId = :publicId")

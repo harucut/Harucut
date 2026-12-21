@@ -1,5 +1,8 @@
 package com.harucut.support.mysql;
 
+import static com.harucut.support.mysql.Races.attempt;
+import static com.harucut.support.mysql.Races.await;
+import com.harucut.support.EventFixtures;
 import com.harucut.booth.exception.BoothErrorCode;
 import com.harucut.booth.service.BoothDeviceService;
 import com.harucut.booth.service.BoothService;
@@ -7,7 +10,6 @@ import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.ErrorCode;
 import com.harucut.config.RateLimiter;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.service.EventService;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
@@ -15,18 +17,14 @@ import com.harucut.workspace.dto.WorkspaceResponse;
 import com.harucut.workspace.service.WorkspaceService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
 import java.util.ArrayList;
@@ -50,13 +48,7 @@ import static org.mockito.BDDMockito.given;
  * 부스 연결 코드 — 같은 거래로 겹친 요청이 실패 횟수를 잃거나 소비된 코드를 되살리지 않는지, 실제 MySQL(InnoDB 행 잠금).
  * 다른 트랜잭션이 거래 행을 잡아 둔 채 요청을 출발시키면, 요청은 일반 읽기로 거래를 고른 뒤 그 행을 쓰려다 기다린다.
  */
-@Tag("mysql")
-@Testcontainers
-@SpringBootTest(properties = {
-        "spring.flyway.enabled=true",
-        "spring.jpa.hibernate.ddl-auto=validate",
-})
-@ActiveProfiles("test")
+@MysqlTest
 @DisplayName("부스 연결 코드 — 동시 오답·교환, 실제 MySQL")
 class BoothPairingMysqlTest {
 
@@ -65,9 +57,7 @@ class BoothPairingMysqlTest {
     // root 로 붙는다 — 기다리는 요청 수를 information_schema.innodb_trx 로 세려면 PROCESS 권한이 있어야 한다
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withUsername("root")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql().withUsername("root");
 
     @Autowired private BoothService boothService;
     @Autowired private BoothDeviceService boothDeviceService;
@@ -159,8 +149,7 @@ class BoothPairingMysqlTest {
         String unique = UUID.randomUUID().toString().substring(0, 8);
         User owner = userRepository.save(User.localUser("booth-" + unique + "@harucut.com", "encoded", "운영자"));
         WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "부스팀 " + unique);
-        EventResponse event = eventService.create(owner.getPublicId(), org.workspaceId(), new EventSettings(
-                "부스 " + unique, "booth-" + unique, null, null, null, null, null, null, null, null, null, null, null, null));
+        EventResponse event = eventService.create(owner.getPublicId(), org.workspaceId(), EventFixtures.settings("부스 " + unique, "booth-" + unique));
         return boothDeviceService.create(owner.getPublicId(), event.eventId(), "부스").pairingCode();
     }
 
@@ -188,22 +177,5 @@ class BoothPairingMysqlTest {
     private static ErrorCode errorCode(Throwable failure) {
         assertThat(failure).isInstanceOf(BusinessException.class);
         return ((BusinessException) failure).getErrorCode();
-    }
-
-    private static Throwable attempt(Runnable action) {
-        try {
-            action.run();
-            return null;
-        } catch (RuntimeException e) {
-            return e;
-        }
-    }
-
-    private static void await(CountDownLatch latch) {
-        try {
-            latch.await(20, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 }

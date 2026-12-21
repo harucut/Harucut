@@ -1,13 +1,12 @@
 package com.harucut.media.batch;
 
+import com.harucut.support.ComposeFixtures;
 import com.harucut.media.compose.ComposeMetrics;
 import com.harucut.media.compose.ComposeRequestedEvent;
 import com.harucut.media.compose.ComposeSpec;
 import com.harucut.media.compose.ComposeWorker;
 import com.harucut.media.compose.ImageFormat;
 import com.harucut.media.service.ComposeService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.enums.FrameType;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -127,15 +126,11 @@ class ComposeRerunSchedulerTest {
                         "uploads/users/abc/fourcuts/sources/4.png"),
                 "uploads/users/abc/fourcuts/job-" + jobId + ".png",
                 "uploads/users/abc/fourcuts/job-" + jobId + "-thumb.jpg",
-                ImageFormat.PNG);
+                ImageFormat.PNG, null, null, null);
     }
 
     private static ComposeSpec spec() {
-        return new ComposeSpec(2000, 6000,
-                new BackgroundAttributes.Color("#FFE4E1"),
-                FrameType.CLASSIC.getLayout().slots(),
-                List.of(false, false, false, false),
-                List.of());
+        return ComposeFixtures.spec("#FFE4E1");
     }
 
     @Test

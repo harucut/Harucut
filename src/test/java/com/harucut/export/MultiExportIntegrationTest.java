@@ -1,14 +1,15 @@
 package com.harucut.export;
 
+import com.harucut.support.ComposeFixtures;
+import com.harucut.support.EventFixtures;
+import static com.harucut.support.ApiAssertions.assertCode;
 import com.harucut.common.exception.BusinessException;
-import com.harucut.common.exception.ErrorCode;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.entitlement.entity.Contract;
 import com.harucut.entitlement.entity.Entitlement;
 import com.harucut.entitlement.exception.EntitlementErrorCode;
 import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.entity.Event;
 import com.harucut.event.enums.OperationPermission;
 import com.harucut.event.enums.PhotoPermission;
@@ -25,9 +26,6 @@ import com.harucut.export.repository.ExportJobRepository;
 import com.harucut.export.service.ExportService;
 import com.harucut.export.service.ExportWorker;
 import com.harucut.export.service.MultiExportService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.enums.FrameType;
-import com.harucut.media.compose.ComposeSpec;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.enums.ComposeStatus;
 import com.harucut.media.repository.ComposeJobRepository;
@@ -48,7 +46,6 @@ import com.harucut.workspace.repository.WorkspaceMembershipRepository;
 import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.WorkspaceService;
 import jakarta.persistence.EntityManager;
-import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -263,15 +260,14 @@ class MultiExportIntegrationTest {
 
     private Event event(String slug, String projectId) {
         EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings(slug, slug, null, null, null, null, null, null, null, null, null, null, projectId, null));
+                EventFixtures.settings(slug, slug, projectId));
         return eventRepository.findByPublicId(created.eventId()).orElseThrow();
     }
 
     private ComposeJob done(Event event, String key, String resultKey) {
         Participant participant = participantRepository.save(Participant.byod(event.getId()));
         ComposeJob job = composeJobRepository.save(ComposeJob.forParticipant(participant.getId(), "uploads/events/e/", 1L, key,
-                List.of("a", "b", "c", "d"), new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#FFF"),
-                        FrameType.CLASSIC.getLayout().slots(), List.of(false, false, false, false), List.of()),
+                List.of("a", "b", "c", "d"), ComposeFixtures.spec(),
                 event.getId(), null, null, 41L));
         composeJobRepository.markDone(job.getId(), resultKey, ComposeStatus.PENDING, ComposeStatus.DONE);
         return job;
@@ -294,9 +290,5 @@ class MultiExportIntegrationTest {
             }
         }
         return entries;
-    }
-
-    private static void assertCode(ThrowableAssert.ThrowingCallable call, ErrorCode code) {
-        assertThatThrownBy(call).isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(code);
     }
 }

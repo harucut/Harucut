@@ -1,5 +1,6 @@
 package com.harucut.media.compose;
 
+import com.harucut.common.utils.BoundedExecutors;
 import com.harucut.media.service.ComposeService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,11 +12,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import jakarta.annotation.PreDestroy;
 
 import java.time.Duration;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 // 합성 "접수". AFTER_COMMIT이라 Job 행이 보이는 상태에서만 시작한다.
@@ -56,19 +54,11 @@ public class ComposeWorker {
         this.dispatcher = dispatcher;
     }
 
-    // 빈으로 두지 않는다 — Executor 빈이 생기면 Boot 의 기본 applicationTaskExecutor 가 빠진다(ExportWorker·PushDispatcher 와 같은 선택)
     private static Executor newDispatcher() {
         AtomicInteger number = new AtomicInteger();
-        ThreadPoolExecutor pool = new ThreadPoolExecutor(DISPATCH_THREADS, DISPATCH_THREADS, 60, TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(DISPATCH_QUEUE),
-                runnable -> {
-                    Thread thread = new Thread(runnable, "compose-dispatch-" + number.incrementAndGet());
-                    thread.setDaemon(true);
-                    return thread;
-                },
-                (runnable, executor) -> log.warn("[합성] 접수 큐가 찼다 — 재실행 배치가 이어 간다"));
-        pool.allowCoreThreadTimeOut(true);
-        return pool;
+        return BoundedExecutors.dropping(DISPATCH_THREADS, DISPATCH_QUEUE,
+                runnable -> new Thread(runnable, "compose-dispatch-" + number.incrementAndGet()),
+                () -> log.warn("[합성] 접수 큐가 찼다 — 재실행 배치가 이어 간다"));
     }
 
     @PreDestroy

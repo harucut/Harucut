@@ -1,14 +1,13 @@
 package com.harucut.support.mysql;
 
+import com.harucut.support.Images;
+import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventFixtures;
 import com.harucut.config.RateLimiter;
 import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.media.batch.ComposeRerunScheduler;
@@ -20,7 +19,6 @@ import com.harucut.media.enums.ComposeStatus;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.media.service.ComposeService;
 import com.harucut.storage.dto.PresignedPut;
-import com.harucut.storage.dto.StoredObject;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.support.TestEntitlements;
@@ -59,7 +57,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -94,8 +91,7 @@ class ParticipantJobLifecycleMysqlTest {
 
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql();
 
     @Autowired private MockMvcTester mvc;
     @Autowired private ObjectMapper objectMapper;
@@ -133,8 +129,7 @@ class ParticipantJobLifecycleMysqlTest {
             given(fileStorageService.presignPut(anyString(), anyString(), anyLong(), any(), anyBoolean()))
                     .willReturn(new PresignedPut("https://s3/put", Map.of(), Instant.now().plusSeconds(3600)));
             given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
-            given(fileStorageService.head(anyString())).willReturn(Optional.of(new StoredObject(png.length, "image/png")));
-            given(fileStorageService.downloadBytes(anyString())).willReturn(png);
+            Images.stubStored(fileStorageService, png);
         }
 
         String unique = UUID.randomUUID().toString().substring(0, 8);
@@ -142,17 +137,13 @@ class ParticipantJobLifecycleMysqlTest {
         WorkspaceResponse org = workspaceService.createOrganization(operator.getPublicId(), "팀");
         TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId());
         frameVersionId = frameVersionService.publish(operator.getPublicId(), frameService.createFrame(operator.getPublicId(),
-                new FrameCreateRequest("프레임", null, S3Keys.userRoot(operator.getPublicId()) + "frames/p.png", FrameType.CLASSIC,
-                        null, null, new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId())).frameId())
+                FrameFixtures.classic("프레임", S3Keys.userRoot(operator.getPublicId()) + "frames/p.png", org.workspaceId())).frameId())
                 .frameVersionId();
         String slug = "life-" + unique;
         EventResponse created = eventService.create(operator.getPublicId(), org.workspaceId(),
-                new EventSettings("행사", slug, null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("행사", slug));
         eventService.patch(operator.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
-                objectMapper.valueToTree(Map.of(
-                        "allowedLayouts", List.of("CLASSIC"),
-                        "frames", List.of(Map.of("frameVersionId", frameVersionId, "layoutType", "CLASSIC", "isDefault", true)),
-                        "consentItems", List.of(Map.of("code", "c", "version", 1, "title", "t", "required", true, "body", "b"))))));
+                objectMapper.valueToTree(EventFixtures.publishable(frameVersionId))));
         eventService.publish(operator.getPublicId(), created.eventId());
         eventId = created.eventId();
 

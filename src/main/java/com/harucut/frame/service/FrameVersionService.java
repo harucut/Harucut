@@ -9,6 +9,7 @@ import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.frame.attributes.BackgroundAttributes;
 import com.harucut.frame.cell.PhotoCell;
+import com.harucut.frame.cell.PhotoCells;
 import com.harucut.frame.dto.FrameVersionResponse;
 import com.harucut.frame.dto.PickableFrameVersion;
 import com.harucut.frame.entity.Frame;
@@ -37,15 +38,17 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * 프레임의 현재 상태를 불변 발행본(FrameSpec v2)으로 고정한다 (ADR-0006 §4).
@@ -77,7 +80,7 @@ public class FrameVersionService {
     private final Clock clock;
 
     public FrameVersionResponse publish(String publicId, Long frameId) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         frameService.getEditableFrame(user, frameId);
         Frame frame = lock(frameId);
         if (workspaceService.organization(frame.getWorkspaceId()).isPresent()) {
@@ -93,7 +96,7 @@ public class FrameVersionService {
 
     // 시스템 프레임: 소유자·공간이 없다. 편입 자산은 SYSTEM 범위(workspace NULL)
     public FrameVersionResponse publishSystem(String adminPublicId, Long frameId) {
-        User admin = getUser(adminPublicId);
+        User admin = userRepository.getByPublicId(adminPublicId);
         Frame frame = lock(frameId);
         if (!frame.isSystem()) {
             throw new BusinessException(FrameErrorCode.SYSTEM_FRAME_NOT_FOUND);
@@ -103,10 +106,8 @@ public class FrameVersionService {
 
     @Transactional(readOnly = true)
     public List<FrameVersionResponse> list(String publicId, Long frameId) {
-        frameService.getReadableFrame(getUser(publicId), frameId);
-        return frameVersionRepository.findAllByFrameIdOrderByVersionNoDesc(frameId).stream()
-                .map(FrameVersionResponse::summary)
-                .toList();
+        frameService.getReadableFrame(userRepository.getByPublicId(publicId), frameId);
+        return summaries(frameId);
     }
 
     /** 시스템 프레임의 발행본 목록(CMS) — 사용자 경로로는 시스템 프레임을 읽지 못한다 */
@@ -114,6 +115,10 @@ public class FrameVersionService {
     public List<FrameVersionResponse> listSystem(Long frameId) {
         frameRepository.findById(frameId).filter(Frame::isSystem)
                 .orElseThrow(() -> new BusinessException(FrameErrorCode.SYSTEM_FRAME_NOT_FOUND));
+        return summaries(frameId);
+    }
+
+    private List<FrameVersionResponse> summaries(Long frameId) {
         return frameVersionRepository.findAllByFrameIdOrderByVersionNoDesc(frameId).stream()
                 .map(FrameVersionResponse::summary)
                 .toList();
@@ -124,13 +129,13 @@ public class FrameVersionService {
      * 프레임을 고칠 수 있는 사람만(조직 공간이면 OWNER·ADMIN·DESIGNER). 이미 회수했으면 처음 사유가 남는다
      */
     public FrameVersionResponse revoke(String publicId, Long frameId, int versionNo, String reason) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         Frame frame = frameService.getEditableFrame(user, frameId);
         return revoke(user.getId(), frame, versionOf(frameId, versionNo), reason);
     }
 
     public FrameVersionResponse restore(String publicId, Long frameId, int versionNo) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         Frame frame = frameService.getEditableFrame(user, frameId);
         return restore(user.getId(), frame, versionOf(frameId, versionNo));
     }
@@ -138,12 +143,12 @@ public class FrameVersionService {
     /** 플랫폼 관리자 — 시스템 프레임과 어느 공간의 프레임이든 발행본 id 로 */
     public FrameVersionResponse revokeByAdmin(String adminPublicId, Long frameVersionId, String reason) {
         FrameVersion version = versionById(frameVersionId);
-        return revoke(getUser(adminPublicId).getId(), frameOf(version), version, reason);
+        return revoke(userRepository.getByPublicId(adminPublicId).getId(), frameOf(version), version, reason);
     }
 
     public FrameVersionResponse restoreByAdmin(String adminPublicId, Long frameVersionId) {
         FrameVersion version = versionById(frameVersionId);
-        return restore(getUser(adminPublicId).getId(), frameOf(version), version);
+        return restore(userRepository.getByPublicId(adminPublicId).getId(), frameOf(version), version);
     }
 
     private FrameVersionResponse revoke(Long actorId, Frame frame, FrameVersion version, String reason) {
@@ -184,9 +189,9 @@ public class FrameVersionService {
      */
     @Transactional(readOnly = true)
     public List<PickableFrameVersion> pickable(String publicId, String workspacePublicId) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         Long workspaceId = workspaceService.requireRole(workspacePublicId, user.getId(),
-                EnumSet.allOf(WorkspaceRole.class)).getId();
+                WorkspaceRole.ALL).getId();
         Map<Long, Frame> frames = new LinkedHashMap<>();
         frameRepository.findSystemOrWorkspace(workspaceId).forEach(frame -> frames.put(frame.getId(), frame));
         if (frames.isEmpty()) {
@@ -212,8 +217,7 @@ public class FrameVersionService {
      */
     @Transactional(readOnly = true)
     public FrameVersionResponse view(Long frameVersionId) {
-        FrameVersion version = frameVersionRepository.findById(frameVersionId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+        FrameVersion version = versionById(frameVersionId);
         return FrameVersionResponse.full(version, withUrls(objectMapper.readValue(version.getSpecJson(), FrameSpecV2.class)));
     }
 
@@ -232,8 +236,8 @@ public class FrameVersionService {
         }
 
         Map<Long, Asset> stored = assetRepository.findAllById(frame.getComponents().stream()
-                        .flatMap(c -> java.util.stream.Stream.of(c.getAssetId(), c.getRenderedAssetId()))
-                        .filter(java.util.Objects::nonNull).toList())
+                        .flatMap(c -> Stream.of(c.getAssetId(), c.getRenderedAssetId()))
+                        .filter(Objects::nonNull).toList())
                 .stream().collect(Collectors.toMap(Asset::getId, Function.identity()));
 
         List<FrameSpecV2.Layer> layers = new ArrayList<>();
@@ -246,10 +250,8 @@ public class FrameVersionService {
                     component.getType() == ComponentType.TEXT ? "TEXT" : "IMAGE",
                     asset.getPublicId(), null,
                     component.getX(), component.getY(),
-                    component.getWidth() == null ? 0.0 : component.getWidth(),
-                    component.getHeight() == null ? 0.0 : component.getHeight(),
-                    component.getScale() == null ? 1.0 : component.getScale(),
-                    component.getRotation(), component.getZIndex(), opacityOf(component),
+                    component.effectiveWidth(), component.effectiveHeight(), component.effectiveScale(),
+                    component.getRotation(), component.getZIndex(), component.opacity(),
                     component.getType() == ComponentType.TEXT
                             ? new FrameSpecV2.Text(component.getSource(), component.getStyle())
                             : null));
@@ -258,15 +260,11 @@ public class FrameVersionService {
         FrameLayout layout = frame.getFrameType().getLayout();
         // 자유 칸이면 slots 는 각 칸의 회전 전 사각형, 입력 순서는 칸마다의 shotIndex(ADR-0012). 아니면 고정 레이아웃 그대로
         List<PhotoCell> photoCells = frame.getPhotoCells();
-        List<FrameSpecV2.Slot> slots = photoCells != null
-                ? IntStream.range(0, photoCells.size()).mapToObj(i -> {
-                    PhotoCell cell = photoCells.get(i);
-                    return new FrameSpecV2.Slot("s" + (i + 1), cell.x(), cell.y(), cell.width(), cell.height());
-                }).toList()
-                : IntStream.range(0, layout.slots().size()).mapToObj(i -> {
-                    FrameLayout.Slot slot = layout.slots().get(i);
-                    return new FrameSpecV2.Slot("s" + (i + 1), slot.x(), slot.y(), slot.width(), slot.height());
-                }).toList();
+        List<FrameLayout.Slot> rects = photoCells != null ? PhotoCells.slots(photoCells) : layout.slots();
+        List<FrameSpecV2.Slot> slots = IntStream.range(0, rects.size()).mapToObj(i -> {
+            FrameLayout.Slot slot = rects.get(i);
+            return new FrameSpecV2.Slot("s" + (i + 1), slot.x(), slot.y(), slot.width(), slot.height());
+        }).toList();
         List<FrameSpecV2.Cell> cells = photoCells == null ? null : IntStream.range(0, photoCells.size()).mapToObj(i -> {
             PhotoCell cell = photoCells.get(i);
             return new FrameSpecV2.Cell("s" + (i + 1), cell.x(), cell.y(), cell.width(), cell.height(), cell.rotation(),
@@ -342,7 +340,7 @@ public class FrameVersionService {
         return withUrls(spec, assetRepository.findAllByPublicIdIn(publicIds));
     }
 
-    private FrameSpecV2 withUrls(FrameSpecV2 spec, java.util.Collection<Asset> assets) {
+    private FrameSpecV2 withUrls(FrameSpecV2 spec, Collection<Asset> assets) {
         Map<String, String> keyByPublicId = assets.stream()
                 .collect(Collectors.toMap(Asset::getPublicId, Asset::getS3Key, (a, b) -> a));
         BackgroundAttributes background = spec.background() instanceof BackgroundAttributes.Image image
@@ -356,15 +354,6 @@ public class FrameVersionService {
 
     private String presign(String key) {
         return key == null ? null : fileStorageService.generatePresignedGetUrl(key, storageProperties.download().getTtl());
-    }
-
-    // ComposeSpecAssembler 와 같은 읽기: styleJson.opacity 가 숫자면 0~1 로 자르고, 아니면 1
-    private static double opacityOf(FrameComponent component) {
-        Object raw = component.getStyle().get("opacity");
-        if (raw instanceof Number number) {
-            return Math.min(1.0, Math.max(0.0, number.doubleValue()));
-        }
-        return 1.0;
     }
 
     // 프레임 행의 카운터를 +1 한 값. 카운터가 생기기 전(배포 전후)에 매긴 번호가 더 크면 그 다음 번호로 카운터를 올린다
@@ -381,11 +370,6 @@ public class FrameVersionService {
 
     private Frame lock(Long frameId) {
         return frameRepository.findByIdForUpdate(frameId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-    }
-
-    private User getUser(String publicId) {
-        return userRepository.findByPublicId(publicId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
     }
 

@@ -26,11 +26,6 @@ public record ComposeRequestedEvent(
         String inputFingerprint
 ) {
 
-    public ComposeRequestedEvent(Long jobId, ComposeSpec spec, List<String> sourceKeys, String resultKey,
-                                 String thumbnailKey, ImageFormat outputFormat) {
-        this(jobId, spec, sourceKeys, resultKey, thumbnailKey, outputFormat, null, null, null);
-    }
-
     public ComposeRequestedEvent withAttempt(int attemptNo) {
         return new ComposeRequestedEvent(jobId, spec, sourceKeys, resultKey, thumbnailKey, outputFormat, contract, attemptNo, inputFingerprint);
     }

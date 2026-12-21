@@ -1,21 +1,23 @@
 package com.harucut.support.mysql;
 
+import static com.harucut.support.mysql.Races.await;
+import com.harucut.support.Images;
+import static com.harucut.support.Images.png;
+import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventFixtures;
+import static com.harucut.support.ApiAssertions.body;
+import static com.harucut.support.ApiAssertions.data;
 import com.harucut.config.RateLimiter;
 import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.entity.Event;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.storage.dto.PresignedPut;
-import com.harucut.storage.dto.StoredObject;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.support.TestEntitlements;
@@ -25,35 +27,26 @@ import com.harucut.workspace.dto.WorkspaceResponse;
 import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.WorkspaceService;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -71,14 +64,8 @@ import static org.mockito.BDDMockito.given;
  * 보관 종료 트랜잭션이 행사 행을 잠그고 ARCHIVED 로 바꾼 채(커밋 전) 접수가 들어오면, 접수는 기다렸다가
  * 커밋된 ARCHIVED 를 보고 거절해야 한다(예전에는 스냅샷의 LIVE 로 통과해 ARCHIVED 행사에 작업이 남았다).
  */
-@Tag("mysql")
-@Testcontainers
-@SpringBootTest(properties = {
-        "spring.flyway.enabled=true",
-        "spring.jpa.hibernate.ddl-auto=validate",
-})
+@MysqlTest
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
 @DisplayName("보관 종료 ↔ 합성 접수 — 실제 MySQL 동시성")
 class ArchiveComposeMysqlTest {
 
@@ -86,8 +73,7 @@ class ArchiveComposeMysqlTest {
 
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql();
 
     @Autowired private MockMvcTester mvc;
     @Autowired private ObjectMapper objectMapper;
@@ -113,23 +99,18 @@ class ArchiveComposeMysqlTest {
         given(fileStorageService.presignPut(anyString(), anyString(), anyLong(), any(), anyBoolean()))
                 .willReturn(new PresignedPut("https://s3/put", Map.of(), Instant.now().plusSeconds(600)));
         given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
-        given(fileStorageService.head(anyString())).willReturn(Optional.of(new StoredObject(png.length, "image/png")));
-        given(fileStorageService.downloadBytes(anyString())).willReturn(png);
+        Images.stubStored(fileStorageService, png);
 
         User operator = userRepository.save(User.localUser("op@archive.test", "e", "운영자"));
         WorkspaceResponse org = workspaceService.createOrganization(operator.getPublicId(), "웨딩팀");
         TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId());
         Long frameVersionId = frameVersionService.publish(operator.getPublicId(), frameService.createFrame(operator.getPublicId(),
-                new FrameCreateRequest("프레임", null, S3Keys.userRoot(operator.getPublicId()) + "frames/p.png", FrameType.CLASSIC,
-                        null, null, new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId())).frameId())
+                FrameFixtures.classic("프레임", S3Keys.userRoot(operator.getPublicId()) + "frames/p.png", org.workspaceId())).frameId())
                 .frameVersionId();
         EventResponse created = eventService.create(operator.getPublicId(), org.workspaceId(),
-                new EventSettings("행사", "archive-race", null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("행사", "archive-race"));
         eventService.patch(operator.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
-                objectMapper.valueToTree(Map.of(
-                        "allowedLayouts", List.of("CLASSIC"),
-                        "frames", List.of(Map.of("frameVersionId", frameVersionId, "layoutType", "CLASSIC", "isDefault", true)),
-                        "consentItems", List.of(Map.of("code", "c", "version", 1, "title", "t", "required", true, "body", "b"))))));
+                objectMapper.valueToTree(EventFixtures.publishable(frameVersionId))));
         eventService.publish(operator.getPublicId(), created.eventId());
         String eventId = created.eventId();
         Long eventDbId = eventRepository.findByPublicId(eventId).orElseThrow().getId();
@@ -178,33 +159,5 @@ class ArchiveComposeMysqlTest {
     private MvcTestResult post(String uri, String token, Object body) {
         return mvc.post().uri(uri).header(TOKEN_HEADER, token)
                 .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)).exchange();
-    }
-
-    private JsonNode data(MvcTestResult result, int status) {
-        JsonNode body = body(result);
-        assertThat(result.getResponse().getStatus()).as(body.toString()).isEqualTo(status);
-        return body.path("data");
-    }
-
-    private JsonNode body(MvcTestResult result) {
-        try {
-            return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    private static byte[] png() throws java.io.IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImageIO.write(new BufferedImage(64, 64, BufferedImage.TYPE_INT_RGB), "png", out);
-        return out.toByteArray();
-    }
-
-    private static void await(CountDownLatch latch) {
-        try {
-            latch.await(20, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 }

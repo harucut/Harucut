@@ -84,7 +84,7 @@ public class JwtTokenService {
                     type,
                     access ? required(payload, ROLE_CLAIM, UserRole::valueOf) : null,
                     access ? required(payload, STATUS_CLAIM, UserStatus::valueOf) : null,
-                    access ? null : payload.get(SESSION_CLAIM, String.class)
+                    access ? null : required(payload, SESSION_CLAIM, Function.identity())
             );
         } catch (ExpiredJwtException e) {
             throw new BusinessException(AuthErrorCode.EXPIRED_TOKEN);

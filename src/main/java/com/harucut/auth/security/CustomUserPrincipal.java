@@ -12,7 +12,6 @@ import java.util.Collection;
 @Getter
 public class CustomUserPrincipal implements UserDetails {
 
-    private final Long id;
     private final String publicId;
     private final String email;
     private final String password;
@@ -20,7 +19,6 @@ public class CustomUserPrincipal implements UserDetails {
     private final UserStatus userStatus;
 
     public CustomUserPrincipal(User user) {
-        this.id = user.getId();
         this.publicId = user.getPublicId();
         this.email = user.getEmail();
         this.password = user.getPassword();

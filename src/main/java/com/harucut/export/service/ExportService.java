@@ -22,8 +22,8 @@ import com.harucut.result.dto.DownloadUrlResponse;
 import com.harucut.storage.config.StorageProperties;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
-import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
+import com.harucut.common.utils.Times;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -31,7 +31,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -85,18 +84,13 @@ public class ExportService {
     }
 
     public ExportDtos.Export create(String actorPublicId, String eventPublicId, ExportDtos.ExportRequest request) {
-        Long actorId = userId(actorPublicId);
+        Long actorId = userRepository.getByPublicId(actorPublicId).getId();
         Event event = policy.requirePhoto(actorId, eventPublicId, PhotoPermission.BULK_DOWNLOAD);
         entitlementService.requireFeature(event, Feature.BULK_DOWNLOAD);   // 계약 기능 — 없으면 403 ENT-004
         List<ComposeJob> targets = targets(event, request);
-        if (targets.isEmpty() || targets.size() > MAX_PHOTOS) {
-            throw new BusinessException(ExportErrorCode.INVALID_SELECTION,
-                    "묶을 사진 " + targets.size() + "장 — 1장 이상 " + MAX_PHOTOS + "장 이하여야 합니다.");
-        }
+        requireCount(targets);
         ExportJob export = exportJobRepository.save(ExportJob.pending(event.getWorkspaceId(), event.getId(), event.getPublicId(), actorId, targets.size()));
-        for (int i = 0; i < targets.size(); i++) {
-            itemRepository.save(new ExportJobItem(export.getId(), targets.get(i).getId(), i));
-        }
+        saveItems(export, targets);
         auditLogService.record(actorId, event.getWorkspaceId(), event.getId(), "EXPORT_CREATED", "EXPORT",
                 export.getPublicId(), Map.of("photoCount", targets.size()));
         eventPublisher.publishEvent(new ExportRequestedEvent(export.getId()));
@@ -105,14 +99,14 @@ public class ExportService {
 
     @Transactional(readOnly = true)
     public ExportDtos.Export get(String actorPublicId, String eventPublicId, String exportPublicId) {
-        Long actorId = userId(actorPublicId);
+        Long actorId = userRepository.getByPublicId(actorPublicId).getId();
         Event event = policy.requirePhoto(actorId, eventPublicId, PhotoPermission.BULK_DOWNLOAD);
         return view(own(event, actorId, exportPublicId));
     }
 
     @Transactional(readOnly = true)
     public List<ExportDtos.Export> mine(String actorPublicId, String eventPublicId) {
-        Long actorId = userId(actorPublicId);
+        Long actorId = userRepository.getByPublicId(actorPublicId).getId();
         Event event = policy.requirePhoto(actorId, eventPublicId, PhotoPermission.BULK_DOWNLOAD);
         return exportJobRepository.findByEventIdAndRequestedByUserIdOrderByIdDesc(event.getId(), actorId, PageRequest.of(0, 20))
                 .stream().map(this::view).toList();
@@ -124,26 +118,21 @@ public class ExportService {
      */
     @Transactional(noRollbackFor = BusinessException.class)
     public DownloadUrlResponse download(String actorPublicId, String eventPublicId, String exportPublicId) {
-        Long actorId = userId(actorPublicId);
+        Long actorId = userRepository.getByPublicId(actorPublicId).getId();
         Event event = policy.requirePhoto(actorId, eventPublicId, PhotoPermission.BULK_DOWNLOAD);
         ExportJob export = own(event, actorId, exportPublicId);
-        switch (export.getStatus()) {
-            case PENDING, RUNNING -> throw new BusinessException(ExportErrorCode.NOT_READY);
-            case FAILED, EXPIRED -> throw new BusinessException(ExportErrorCode.GONE);
-            case DONE -> {
-            }
-        }
+        requireDone(export);
         LocalDateTime now = LocalDateTime.now(clock);
         if (!now.isBefore(export.getExpiresAt()) || itemRepository.containsUnavailable(export.getId(), now)) {
             expire(export);
             throw new BusinessException(ExportErrorCode.GONE);
         }
-        String filename = event.getName() + "-" + export.getCreatedAt().atZone(clock.getZone()).format(FILE_DATE) + ".zip";
+        String filename = zipFilename(event.getName(), export);
         String url = fileStorageService.generatePresignedDownloadUrl(export.getS3Key(), filename,
                 storageProperties.download().getTtl());
         auditLogService.record(actorId, event.getWorkspaceId(), event.getId(), "EXPORT_DOWNLOADED", "EXPORT",
                 export.getPublicId(), null);
-        return new DownloadUrlResponse(url, offset(LocalDateTime.now(clock).plus(storageProperties.download().getTtl())));
+        return new DownloadUrlResponse(url, Times.offset(LocalDateTime.now(clock).plus(storageProperties.download().getTtl()), clock));
     }
 
     /** 사진 삭제 — 그 사진을 담은 살아 있는 묶음을 무효로 하고 객체를 지운다(진행 중이면 워커가 완료하지 못하고 스스로 지운다) */
@@ -155,6 +144,38 @@ public class ExportService {
         if (exportJobRepository.expire(export.getId(), LocalDateTime.now(clock)) == 1) {
             s3Deleter.deleteAfterCommit(List.of(export.getS3Key()));
         }
+    }
+
+    // ── 행사 묶음과 여러 행사 묶음(MultiExportService)이 함께 쓰는 접수·수령 규칙 ──
+
+    // 묶음 하나에 1장 이상 MAX_PHOTOS 장 이하 — 아니면 EXPORT-003
+    void requireCount(List<ComposeJob> targets) {
+        if (targets.isEmpty() || targets.size() > MAX_PHOTOS) {
+            throw new BusinessException(ExportErrorCode.INVALID_SELECTION,
+                    "묶을 사진 " + targets.size() + "장 — 1장 이상 " + MAX_PHOTOS + "장 이하여야 합니다.");
+        }
+    }
+
+    // 담을 사진을 고른 순서대로 남긴다
+    void saveItems(ExportJob export, List<ComposeJob> targets) {
+        for (int i = 0; i < targets.size(); i++) {
+            itemRepository.save(new ExportJobItem(export.getId(), targets.get(i).getId(), i));
+        }
+    }
+
+    // 다 만든 묶음만 받을 수 있다 — 만드는 중이면 EXPORT-001, 실패·만료면 410 EXPORT-002
+    static void requireDone(ExportJob export) {
+        switch (export.getStatus()) {
+            case PENDING, RUNNING -> throw new BusinessException(ExportErrorCode.NOT_READY);
+            case FAILED, EXPIRED -> throw new BusinessException(ExportErrorCode.GONE);
+            case DONE -> {
+            }
+        }
+    }
+
+    // 「{이름}-{만든 날 YYYYMMDD}.zip」
+    String zipFilename(String name, ExportJob export) {
+        return name + "-" + export.getCreatedAt().atZone(clock.getZone()).format(FILE_DATE) + ".zip";
     }
 
     private List<ComposeJob> targets(Event event, ExportDtos.ExportRequest request) {
@@ -169,7 +190,7 @@ public class ExportService {
         ExportDtos.ExportFilter filter = request.filter();
         List<Object[]> rows = composeJobRepository.findEventPhotos(event.getId(), LocalDateTime.now(clock), ComposeStatus.DONE,
                 filter == null ? null : filter.channel(), filter == null ? null : filter.frameVersionId(),
-                filter == null ? null : local(filter.from()), filter == null ? null : local(filter.to()),
+                filter == null ? null : Times.local(filter.from(), clock), filter == null ? null : Times.local(filter.to(), clock),
                 null, null, PageRequest.of(0, MAX_PHOTOS + 1));
         List<ComposeJob> jobs = new ArrayList<>();
         rows.forEach(row -> jobs.add((ComposeJob) row[0]));
@@ -196,7 +217,7 @@ public class ExportService {
     // 여러 행사 묶음이면 scope 와 담긴 행사들을 싣는다(행사 묶음에서는 둘 다 없다)
     ExportDtos.Export view(ExportJob export, java.util.List<ExportDtos.ExportEvent> events) {
         return new ExportDtos.Export(export.getPublicId(), export.getStatus(), export.getPhotoCount(), export.getSizeBytes(),
-                export.getStatus() == ExportStatus.DONE ? offset(export.getExpiresAt()) : null, offset(export.getCreatedAt()),
+                export.getStatus() == ExportStatus.DONE ? Times.offset(export.getExpiresAt(), clock) : null, Times.offset(export.getCreatedAt(), clock),
                 events == null ? null : export.getScope(), events);
     }
 
@@ -207,18 +228,5 @@ public class ExportService {
 
     int maxPhotos() {
         return MAX_PHOTOS;
-    }
-
-    private Long userId(String publicId) {
-        return userRepository.findByPublicId(publicId).map(User::getId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-    }
-
-    private LocalDateTime local(OffsetDateTime value) {
-        return value == null ? null : value.atZoneSameInstant(clock.getZone()).toLocalDateTime();
-    }
-
-    OffsetDateTime offset(LocalDateTime value) {
-        return value == null ? null : value.atZone(clock.getZone()).toOffsetDateTime();
     }
 }

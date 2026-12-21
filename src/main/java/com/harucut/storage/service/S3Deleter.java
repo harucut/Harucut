@@ -28,10 +28,7 @@ public class S3Deleter {
 
     // null·비관리 key·중복은 여기서 걸러서 받는다
     public void deleteAfterCommit(Collection<String> keys) {
-        List<String> managed = keys.stream()
-                .filter(S3Keys::isManagedKey)
-                .distinct()
-                .toList();
+        List<String> managed = managedKeys(keys);
         if (managed.isEmpty()) {
             return;
         }
@@ -54,10 +51,16 @@ public class S3Deleter {
      */
     public void deleteAfterCommit(Collection<String> keys, Duration redeleteAfter) {
         deleteAfterCommit(keys);
-        LocalDateTime redeleteAt = LocalDateTime.now(clock).plus(redeleteAfter);
         LocalDateTime now = LocalDateTime.now(clock);
-        keys.stream().filter(S3Keys::isManagedKey).distinct()
-                .forEach(key -> deletionRepository.armRedelete(OpaqueTokens.hash(key), redeleteAt, now));
+        LocalDateTime redeleteAt = now.plus(redeleteAfter);
+        managedKeys(keys).forEach(key -> deletionRepository.armRedelete(OpaqueTokens.hash(key), redeleteAt, now));
+    }
+
+    private static List<String> managedKeys(Collection<String> keys) {
+        return keys.stream()
+                .filter(S3Keys::isManagedKey)
+                .distinct()
+                .toList();
     }
 
     /**

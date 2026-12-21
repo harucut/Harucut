@@ -1,5 +1,7 @@
 package com.harucut.push;
 
+import static com.harucut.support.ApiAssertions.assertCode;
+import com.harucut.support.AccessCookies;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.push.batch.SubscriptionExpiringNoticeService;
 import com.harucut.push.repository.DeviceTokenRepository;
@@ -85,7 +87,7 @@ class PushIntegrationTest {
         for (int i = 0; i < 11; i++) {
             assertThat(register(user, "ExpoPushToken[device" + i + "]", "android")).hasStatusOk();
         }
-        // 0번을 다시 등록하면 최근이 된다 → 다음 등록에서 1번이 빠진다
+        // 11대째에서 0번이 빠졌다. 1번을 다시 등록하면 최근이 된다 → 다음 등록에서 2번이 빠진다
         assertThat(register(user, "ExpoPushToken[device1]", "android")).hasStatusOk();
         assertThat(register(user, "ExpoPushToken[device11]", "android")).hasStatusOk();
 
@@ -97,7 +99,7 @@ class PushIntegrationTest {
     @Test
     @DisplayName("토큰 발급 뒤 탈퇴 요청한 계정은 등록할 수 없다(잠근 뒤 DB 상태로 판정) — 403 GEN-021")
     void deletedRequestedCannotRegister() {
-        String bearer = "Bearer " + jwtTokenService.createAccessToken(user.getPublicId(), user.getUserRole(), user.getUserStatus()).value();
+        String bearer = AccessCookies.bearer(jwtTokenService, user);
         user.deleteRequested(java.time.LocalDateTime.now());
         userRepository.flush();
 
@@ -162,13 +164,8 @@ class PushIntegrationTest {
 
     private MvcTestResult call(User who, String uri, String body) {
         return mvc.post().uri(uri).contentType(MediaType.APPLICATION_JSON).content(body)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + jwtTokenService
-                        .createAccessToken(who.getPublicId(), who.getUserRole(), who.getUserStatus()).value())
+                .header(HttpHeaders.AUTHORIZATION, AccessCookies.bearer(jwtTokenService, who))
                 .exchange();
-    }
-
-    private static void assertCode(MvcTestResult result, int status, String code) {
-        assertThat(result).hasStatus(status).bodyJson().hasPathSatisfying("$.code", v -> assertThat(v).isEqualTo(code));
     }
 
     private User save(String email) {

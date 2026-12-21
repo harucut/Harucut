@@ -32,10 +32,6 @@ public class ClientIpResolver {
     }
 
     public String resolve(HttpServletRequest request) {
-        return trustedClientIp(request);
-    }
-
-    private String trustedClientIp(HttpServletRequest request) {
         String presented = request.getHeader(SECRET_HEADER);
         if (secret.length > 0 && presented != null
                 && MessageDigest.isEqual(secret, presented.getBytes(StandardCharsets.UTF_8))) {

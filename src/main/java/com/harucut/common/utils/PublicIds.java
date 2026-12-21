@@ -2,7 +2,7 @@ package com.harucut.common.utils;
 
 import java.security.SecureRandom;
 
-public class PublicIds {
+public final class PublicIds {
 
     private static final char[] ALPHABET =
             "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz".toCharArray();

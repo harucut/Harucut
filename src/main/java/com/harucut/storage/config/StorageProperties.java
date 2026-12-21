@@ -17,7 +17,7 @@ public record StorageProperties(
 ) {
 
     public record Upload(
-            // 새 자산 API 의 PUT URL 수명. 기존 presigned-upload(24h)는 건드리지 않는다
+            // 새 자산 API 의 PUT URL 수명. 기존 presigned-upload(15분 고정)와 따로 정한다
             @DefaultValue("10m") Duration putTtl,
             // If-None-Match: * 를 서명에 넣을지. 운영 버킷 CORS 에 If-None-Match 가 없으면
             // 브라우저 PUT 이 막히므로, CORS 확인 전에는 끄고 배포할 수 있게 스위치로 둔다

@@ -18,6 +18,7 @@ import com.harucut.workspace.exception.MemberErrorCode;
 import com.harucut.workspace.repository.WorkspaceMembershipRepository;
 import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.WorkspaceService;
+import com.harucut.common.utils.Times;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
@@ -28,8 +29,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,9 +44,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ProjectService {
 
-    private static final Set<WorkspaceRole> OPERATOR_ROLES = EnumSet.of(WorkspaceRole.OWNER, WorkspaceRole.ADMIN);
-    // 프로젝트 목록 — OPERATOR 는 멤버인 프로젝트만 본다
-    private static final Set<WorkspaceRole> LIST_ROLES = EnumSet.of(WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.OPERATOR);
 
     private final ProjectRepository projectRepository;
     private final ProjectMembershipRepository membershipRepository;
@@ -62,7 +58,7 @@ public class ProjectService {
     private final Clock clock;
 
     public ProjectDtos.Project create(String userPublicId, String workspacePublicId, ProjectDtos.CreateRequest request) {
-        User user = user(userPublicId);
+        User user = userRepository.getByPublicId(userPublicId);
         Workspace workspace = organization(workspacePublicId, user);
         String defaults = request.brandDefaults() == null ? null
                 : settingsResolver.merge(null, objectMapper.valueToTree(request.brandDefaults()), true);
@@ -73,9 +69,9 @@ public class ProjectService {
 
     @Transactional(readOnly = true)
     public List<ProjectDtos.Project> list(String userPublicId, String workspacePublicId) {
-        User user = user(userPublicId);
-        Workspace workspace = organization(workspacePublicId, user, LIST_ROLES);
-        boolean admin = workspaceService.roleOf(workspace.getId(), user.getId()).filter(OPERATOR_ROLES::contains).isPresent();
+        User user = userRepository.getByPublicId(userPublicId);
+        Workspace workspace = organization(workspacePublicId, user, WorkspaceRole.OPERATORS);
+        boolean admin = workspaceService.roleOf(workspace.getId(), user.getId()).filter(WorkspaceRole.ADMINS::contains).isPresent();
         return projectRepository.findAllByWorkspaceIdOrderByIdDesc(workspace.getId()).stream()
                 .filter(project -> admin || membershipRepository.findByProjectIdAndUserId(project.getId(), user.getId()).isPresent())
                 .map(project -> view(project, workspace)).toList();
@@ -85,7 +81,7 @@ public class ProjectService {
 
     @Transactional(readOnly = true)
     public List<ProjectDtos.Member> members(String userPublicId, String projectPublicId) {
-        Project project = adminProject(user(userPublicId), projectPublicId);
+        Project project = adminProject(userRepository.getByPublicId(userPublicId), projectPublicId);
         List<ProjectMembership> members = membershipRepository.findAllByProjectIdOrderByIdAsc(project.getId());
         Map<Long, User> users = userRepository.findAllById(members.stream().map(ProjectMembership::getUserId).toList()).stream()
                 .collect(Collectors.toMap(User::getId, Function.identity()));
@@ -96,9 +92,9 @@ public class ProjectService {
     /** 권한을 통째로 바꾼다(없으면 만든다). 둘 다 비면 멤버에서 뺀다. 대상은 그 공간의 OPERATOR 멤버 */
     public ProjectDtos.Member putMember(String userPublicId, String projectPublicId, String targetPublicId,
                                         ProjectDtos.MemberRequest request) {
-        User actor = user(userPublicId);
+        User actor = userRepository.getByPublicId(userPublicId);
         Project project = adminProject(actor, projectPublicId);
-        User target = user(targetPublicId);
+        User target = userRepository.getByPublicId(targetPublicId);
         if (workspaceMembershipRepository.findByWorkspaceIdAndUserIdAndStatus(project.getWorkspaceId(), target.getId(), MembershipStatus.ACTIVE)
                 .filter(m -> m.getRole() == WorkspaceRole.OPERATOR).isEmpty()) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "이 공간의 OPERATOR 멤버만 프로젝트 멤버가 될 수 있습니다.");
@@ -125,9 +121,9 @@ public class ProjectService {
     }
 
     public void deleteMember(String userPublicId, String projectPublicId, String targetPublicId) {
-        User actor = user(userPublicId);
+        User actor = userRepository.getByPublicId(userPublicId);
         Project project = adminProject(actor, projectPublicId);
-        User target = user(targetPublicId);
+        User target = userRepository.getByPublicId(targetPublicId);
         ProjectMembership member = membershipRepository.findByProjectIdAndUserId(project.getId(), target.getId())
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         membershipRepository.delete(member);
@@ -138,25 +134,25 @@ public class ProjectService {
     private Project adminProject(User user, String projectPublicId) {
         Project project = projectRepository.findByPublicId(projectPublicId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-        workspaceService.requireRole(project.getWorkspaceId(), user.getId(), OPERATOR_ROLES);
+        workspaceService.requireRole(project.getWorkspaceId(), user.getId(), WorkspaceRole.ADMINS);
         return project;
     }
 
     private ProjectDtos.Member memberView(ProjectMembership member, User user) {
         return new ProjectDtos.Member(user.getPublicId(), user.getUsername(), member.getOperations(), member.getPermissions(),
-                offset(member.getCreatedAt()));
+                Times.offset(member.getCreatedAt(), clock));
     }
 
     /** body: name·brandDefaults(머지 패치 — 키마다 null 이면 지움, 테마는 객체째)·archived(true 보관, false 되살림) 중 보낸 것만 */
     public ProjectDtos.Project patch(String userPublicId, String projectPublicId, JsonNode body) {
-        User user = user(userPublicId);
+        User user = userRepository.getByPublicId(userPublicId);
         Project project = projectRepository.findByPublicId(projectPublicId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         // 기본값은 읽고 머지해 다시 쓴다 — 두 관리자의 동시 PATCH 가 서로를 지우지 않게 줄 세운다. 순서는 「공간 → 프로젝트」(#32 잠금 표).
         // 프로젝트는 이미 읽었으므로 잠금 읽기로 다시 읽는다(refresh) — 잠금을 기다리는 동안 커밋된 변경을 본다
         workspaceRepository.lockById(project.getWorkspaceId());
         entityManager.refresh(project, LockModeType.PESSIMISTIC_WRITE);
-        Workspace workspace = workspaceService.requireRole(project.getWorkspaceId(), user.getId(), OPERATOR_ROLES);
+        Workspace workspace = workspaceService.requireRole(project.getWorkspaceId(), user.getId(), WorkspaceRole.ADMINS);
         if (body.has("name")) {
             project.rename(name(body.get("name").isNull() ? null : body.get("name").asString()));
         }
@@ -184,13 +180,13 @@ public class ProjectService {
 
     @Transactional(readOnly = true)
     public ProjectDtos.WorkspaceDefaults workspaceDefaults(String userPublicId, String workspacePublicId) {
-        Workspace workspace = organization(workspacePublicId, user(userPublicId));
+        Workspace workspace = organization(workspacePublicId, userRepository.getByPublicId(userPublicId));
         return new ProjectDtos.WorkspaceDefaults(workspace.getPublicId(), settingsResolver.read(workspace.getBrandDefaults()));
     }
 
     /** body 가 곧 머지 패치 — 상속 가능한 필드만, null 이면 지움 */
     public ProjectDtos.WorkspaceDefaults patchWorkspaceDefaults(String userPublicId, String workspacePublicId, JsonNode body) {
-        User user = user(userPublicId);
+        User user = userRepository.getByPublicId(userPublicId);
         // 읽고 머지해 다시 쓴다 — 공간 행을 잠금 읽기로 처음 읽어 동시 PATCH 를 줄 세운다(나중 쓰기가 앞 변경을 지우지 않게)
         workspaceRepository.lockByPublicId(workspacePublicId);
         Workspace workspace = organization(workspacePublicId, user);
@@ -204,7 +200,7 @@ public class ProjectService {
     }
 
     private Workspace organization(String workspacePublicId, User user) {
-        return organization(workspacePublicId, user, OPERATOR_ROLES);
+        return organization(workspacePublicId, user, WorkspaceRole.ADMINS);
     }
 
     private Workspace organization(String workspacePublicId, User user, Set<WorkspaceRole> roles) {
@@ -217,15 +213,7 @@ public class ProjectService {
 
     private ProjectDtos.Project view(Project project, Workspace workspace) {
         return new ProjectDtos.Project(project.getPublicId(), workspace.getPublicId(), project.getName(),
-                settingsResolver.read(project.getBrandDefaults()), project.isArchived(), offset(project.getCreatedAt()));
-    }
-
-    private OffsetDateTime offset(LocalDateTime value) {
-        return value == null ? null : value.atZone(clock.getZone()).toOffsetDateTime();
-    }
-
-    private User user(String publicId) {
-        return userRepository.findByPublicId(publicId).orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+                settingsResolver.read(project.getBrandDefaults()), project.isArchived(), Times.offset(project.getCreatedAt(), clock));
     }
 
     private static String name(String value) {

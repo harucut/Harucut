@@ -45,7 +45,7 @@ public class SubscriptionExpirationService {
         }
         SubscriptionStatus status = subscription.getSubscriptionStatus();
         SubscriptionSource source = subscription.getSource();
-        boolean store = source == SubscriptionSource.APP_STORE || source == SubscriptionSource.PLAY_STORE;
+        boolean store = SubscriptionSource.isStore(source);
         if (status == SubscriptionStatus.CANCELED && !end.isAfter(baseTime)) {
             return true;
         }

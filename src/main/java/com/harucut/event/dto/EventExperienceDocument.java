@@ -25,18 +25,9 @@ public record EventExperienceDocument(
     public static final String FREE_TEXT = "FREE_TEXT";
 
     public EventExperienceDocument(List<FrameType> allowedLayouts, List<EventSettings.FrameRef> frames,
-                                   List<EventSettings.ConsentItem> consentItems, PageTheme theme, String editPolicy) {
-        this(allowedLayouts, frames, consentItems, theme, editPolicy, null, null);
-    }
-
-    public EventExperienceDocument(List<FrameType> allowedLayouts, List<EventSettings.FrameRef> frames,
                                    List<EventSettings.ConsentItem> consentItems, PageTheme theme, String editPolicy,
                                    FreeTextPolicy freeText) {
         this(allowedLayouts, frames, consentItems, theme, editPolicy, freeText, null);
-    }
-
-    public static EventExperienceDocument empty() {
-        return new EventExperienceDocument(List.of(), List.of(), List.of(), null, null, null, null);
     }
 
     // 발행본에는 켜진 정책만 남긴다 — 끈 정책({enabled:false})은 FIXED 와 같다

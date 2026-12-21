@@ -68,7 +68,7 @@ class ComposeResultNotificationTest {
         assertThat(notification.failureReason())
                 .startsWith("software.amazon.awssdk.services.s3.model.NoSuchKeyException: ")
                 .contains("The specified key does not exist.")
-                // failure_reason 은 255자에서 잘린다(ComposeJob.fail) — 스택이 섞이면 원인이 잘려 나간다
+                // failure_reason 은 255자에서 잘린다(ComposeJob.truncateFailureReason) — 스택이 섞이면 원인이 잘려 나간다
                 .doesNotContain("CombinedResponseHandler");
     }
 

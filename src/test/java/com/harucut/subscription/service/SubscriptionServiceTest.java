@@ -1,5 +1,7 @@
 package com.harucut.subscription.service;
 
+import com.harucut.support.UserFixtures;
+import com.harucut.support.FixedClockConfig;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.subscription.dto.SubscriptionResponse;
@@ -17,7 +19,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -46,7 +47,7 @@ class SubscriptionServiceTest {
 
     @BeforeEach
     void setUp() {
-        Clock fixedClock = Clock.fixed(NOW.atZone(SEOUL).toInstant(), SEOUL);
+        Clock fixedClock = FixedClockConfig.at(NOW);
         service = new SubscriptionService(userRepository, userSubscriptionRepository, fixedClock);
     }
 
@@ -192,8 +193,7 @@ class SubscriptionServiceTest {
     }
 
     private void givenUser() {
-        User user = User.localUser("user@harucut.com", "encoded", "하루컷");
-        ReflectionTestUtils.setField(user, "id", USER_ID);
+        User user = UserFixtures.withId(User.localUser("user@harucut.com", "encoded", "하루컷"), USER_ID);
         given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
     }
 

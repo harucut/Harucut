@@ -21,6 +21,7 @@ import org.springframework.data.redis.core.ValueOperations;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.time.LocalDateTime;
 
 import static com.harucut.auth.oauth2.app.AppLoginFixtures.CHALLENGE;
 import static com.harucut.auth.oauth2.app.AppLoginFixtures.VERIFIER;
@@ -33,6 +34,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.any;
 
 @DisplayName("앱 로그인 — 일회용 코드·PKCE 교환")
 class AppLoginServiceTest {
@@ -71,7 +73,7 @@ class AppLoginServiceTest {
     @DisplayName("코드를 받은 뒤 정지됐어도 교환은 된다 — 상태는 BLOCKED, 지금 값이 토큰에 실린다")
     void exchangeBlocked() {
         given(values.getAndDelete(startsWith("oauth2:app:code:"))).willReturn(user.getPublicId() + " " + CHALLENGE);
-        user.block(java.time.LocalDateTime.now());
+        user.block(LocalDateTime.now());
         given(jwtTokenService.createAccessToken(user.getPublicId(), UserRole.ROLE_USER, UserStatus.BLOCKED))
                 .willReturn(new IssuedToken("blocked-access", Duration.ofMinutes(30)));
 
@@ -93,7 +95,7 @@ class AppLoginServiceTest {
         assertThat(result.accessTokenCookie().getValue()).isEqualTo("access");
         assertThat(result.refreshTokenCookie().getValue()).isEqualTo("refresh");
         assertThat(result.userStatus()).isEqualTo(UserStatus.ACTIVE);
-        then(refreshTokenService).should().save(eq(user.getPublicId()), org.mockito.ArgumentMatchers.any());
+        then(refreshTokenService).should().save(eq(user.getPublicId()), any());
     }
 
     @Test

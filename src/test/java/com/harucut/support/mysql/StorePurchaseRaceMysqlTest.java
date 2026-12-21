@@ -22,14 +22,10 @@ import com.harucut.subscription.store.service.StoreSubscriptionService;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
 import java.time.LocalDateTime;
@@ -43,20 +39,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 스토어 구매 묶기 경쟁 (ADR-0011 §2) — 두 계정이 같은 구매를 동시에 등록하면 정확히 한 계정만 묶이고 다른 쪽은 SUBS-008.
  * 없는 키를 잠금 읽기하지 않으므로(빈 구간 gap lock) 교착 없이 유니크가 가른다. 같은 계정의 동시 요청은 구독 행 잠금으로 줄을 선다.
  */
-@Tag("mysql")
-@Testcontainers
-@SpringBootTest(properties = {
-        "spring.flyway.enabled=true",
-        "spring.jpa.hibernate.ddl-auto=validate",
-})
-@ActiveProfiles("test")
+@MysqlTest
 @DisplayName("스토어 구매 묶기 경쟁 — 실제 MySQL")
 class StorePurchaseRaceMysqlTest {
 
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql();
 
     @Autowired private StoreSubscriptionService service;
     @Autowired private UserRepository userRepository;

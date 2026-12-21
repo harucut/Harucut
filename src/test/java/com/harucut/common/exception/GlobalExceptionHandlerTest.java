@@ -40,18 +40,19 @@ class GlobalExceptionHandlerTest {
         @Test
         @DisplayName("에러코드의 code/status/message를 그대로 반환한다")
         void mapErrorCode() {
-            assertThat(mockMvc.get().uri("/fixture-business"))
-                    .hasStatus(HttpStatus.NOT_FOUND)
+            assertThat(mockMvc.get().uri("/fixture/business"))
+                    .hasStatus(HttpStatus.TOO_MANY_REQUESTS)
                     .bodyJson()
-                    .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("GEN-031"))
-                    .hasPathSatisfying("$.status", s -> assertThat(s).isEqualTo(404))
-                    .hasPathSatisfying("$.message", m -> assertThat(m).isEqualTo("Resource not found."));
+                    .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("GEN-061"))
+                    .hasPathSatisfying("$.status", s -> assertThat(s).isEqualTo(429))
+                    .hasPathSatisfying("$.message", m -> assertThat(m).isEqualTo("Too many requests."));
         }
 
         @Test
         @DisplayName("생성자에 넘긴 logMessage는 응답에 노출되지 않는다")
         void logMessageNotExposed() {
             assertThat(mockMvc.get().uri("/fixture/business"))
+                    .hasStatus(HttpStatus.TOO_MANY_REQUESTS)
                     .bodyText().doesNotContain("리소스 없음");
         }
     }

@@ -134,24 +134,22 @@ public final class SecurityPaths {
 
     /** Security 필터 체인이 쓰는 공개 경로 매처. */
     public static RequestMatcher publicMatcher() {
-        return new OrRequestMatcher(
-                Arrays.stream(PUBLIC)
-                        .map(PathPatternRequestMatcher::pathPattern)
-                        .toArray(RequestMatcher[]::new));
+        return matcher(PUBLIC);
     }
 
     /** 계정 상태를 다시 보는 경로 매처. */
     public static RequestMatcher accountCheckedMatcher() {
-        return new OrRequestMatcher(
-                Arrays.stream(ACCOUNT_CHECKED)
-                        .map(PathPatternRequestMatcher::pathPattern)
-                        .toArray(RequestMatcher[]::new));
+        return matcher(ACCOUNT_CHECKED);
     }
 
     /** 출처 검사 제외 경로 매처. */
     public static RequestMatcher originCheckExemptMatcher() {
+        return matcher(ORIGIN_CHECK_EXEMPT);
+    }
+
+    private static RequestMatcher matcher(String[] patterns) {
         return new OrRequestMatcher(
-                Arrays.stream(ORIGIN_CHECK_EXEMPT)
+                Arrays.stream(patterns)
                         .map(PathPatternRequestMatcher::pathPattern)
                         .toArray(RequestMatcher[]::new));
     }

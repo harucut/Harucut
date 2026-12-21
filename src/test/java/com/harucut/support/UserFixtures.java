@@ -32,4 +32,10 @@ public final class UserFixtures {
         ReflectionTestUtils.setField(user, "providerId", providerId);
         return user;
     }
+
+    /** 저장하지 않는 단위 시험용 — DB 가 줄 id 를 직접 넣는다 */
+    public static User withId(User user, Long id) {
+        ReflectionTestUtils.setField(user, "id", id);
+        return user;
+    }
 }

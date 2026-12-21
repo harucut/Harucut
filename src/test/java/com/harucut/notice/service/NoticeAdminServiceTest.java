@@ -1,5 +1,6 @@
 package com.harucut.notice.service;
 
+import com.harucut.support.FixedClockConfig;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.notice.dto.CreateNoticeRequest;
 import com.harucut.notice.dto.UpdateNoticeRequest;
@@ -34,7 +35,7 @@ class NoticeAdminServiceTest {
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 4, 15, 30);
-    private static final Clock FIXED_CLOCK = Clock.fixed(NOW.atZone(ZONE).toInstant(), ZONE);
+    private static final Clock FIXED_CLOCK = FixedClockConfig.at(NOW);
 
     @Mock
     private NoticeRepository noticeRepository;

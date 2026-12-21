@@ -90,7 +90,7 @@ class PasswordResetRepositoryTest {
     class Token {
 
         @Test
-        @DisplayName("reset:token 키에 email을 10분 TTL로 저장한다")
+        @DisplayName("reset:token 키에 넘겨받은 값(계정 publicId)을 10분 TTL로 저장한다")
         void savesWithTtl() {
             givenValueOperations();
 

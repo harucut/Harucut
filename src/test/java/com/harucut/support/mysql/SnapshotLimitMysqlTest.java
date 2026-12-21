@@ -1,5 +1,9 @@
 package com.harucut.support.mysql;
 
+import static com.harucut.support.mysql.Races.attempt;
+import static com.harucut.support.mysql.Races.await;
+import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventFixtures;
 import com.harucut.booth.exception.BoothErrorCode;
 import com.harucut.booth.service.BoothDeviceService;
 import com.harucut.common.exception.BusinessException;
@@ -9,14 +13,10 @@ import com.harucut.entitlement.enums.Feature;
 import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.enums.EventStatus;
 import com.harucut.event.exception.EventErrorCode;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.storage.service.FileStorageService;
@@ -27,17 +27,13 @@ import com.harucut.workspace.dto.WorkspaceResponse;
 import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.WorkspaceService;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
@@ -57,20 +53,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 공간 행을 잠가 둔 채 두 요청을 출발시킨다. 둘 다 잠금 전에 일반 읽기로 스냅샷을 잡고 잠금에서 기다린다.
  * 풀면 앞쪽이 커밋하고, 뒤쪽은 그 커밋을 잠금 읽기로 봐야 한다(일반 읽기로 세면 예전 스냅샷이라 놓친다).
  */
-@Tag("mysql")
-@Testcontainers
-@SpringBootTest(properties = {
-        "spring.flyway.enabled=true",
-        "spring.jpa.hibernate.ddl-auto=validate",
-})
-@ActiveProfiles("test")
+@MysqlTest
 @DisplayName("잠금 뒤 세는 상한 — 실제 MySQL 동시성")
 class SnapshotLimitMysqlTest {
 
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql();
 
     @Autowired private EventService eventService;
     @Autowired private BoothDeviceService boothDeviceService;
@@ -93,8 +82,7 @@ class SnapshotLimitMysqlTest {
         WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "공간");
         Long workspaceId = grant(org, new Contract.Terms(1000, null, null, 1, EnumSet.noneOf(Feature.class)));
         Long frameVersionId = frameVersionService.publish(owner.getPublicId(), frameService.createFrame(owner.getPublicId(),
-                new FrameCreateRequest("프레임", null, S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", FrameType.CLASSIC,
-                        null, null, new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId())).frameId())
+                FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId())
                 .frameVersionId();
         EventResponse first = ready(owner, org, "live-a", frameVersionId);
         EventResponse second = ready(owner, org, "live-b", frameVersionId);
@@ -116,7 +104,7 @@ class SnapshotLimitMysqlTest {
         WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "부스 공간");
         Long workspaceId = grant(org, new Contract.Terms(1000, null, 1, null, EnumSet.noneOf(Feature.class)));
         EventResponse event = eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings("부스 행사", "booth-limit", null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("부스 행사", "booth-limit"));
 
         List<Throwable> failures = raceBehindWorkspaceLock(workspaceId,
                 () -> boothDeviceService.create(owner.getPublicId(), event.eventId(), "기기 1"),
@@ -133,7 +121,7 @@ class SnapshotLimitMysqlTest {
         User owner = userRepository.save(User.localUser("owner@retention.test", "e", "오너"));
         WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "보관 공간");
         EventResponse event = eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings("보관 행사", "retention-lock", null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("보관 행사", "retention-lock"));
         Long eventId = eventRepository.findByPublicId(event.eventId()).orElseThrow().getId();
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         CountDownLatch locked = new CountDownLatch(1);
@@ -165,12 +153,9 @@ class SnapshotLimitMysqlTest {
 
     private EventResponse ready(User owner, WorkspaceResponse org, String slug, Long frameVersionId) {
         EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings(slug, slug, null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings(slug, slug));
         return eventService.patch(owner.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
-                objectMapper.valueToTree(Map.of(
-                        "allowedLayouts", List.of("CLASSIC"),
-                        "frames", List.of(Map.of("frameVersionId", frameVersionId, "layoutType", "CLASSIC", "isDefault", true)),
-                        "consentItems", List.of(Map.of("code", "c", "version", 1, "title", "t", "required", true, "body", "b"))))));
+                objectMapper.valueToTree(EventFixtures.publishable(frameVersionId))));
     }
 
     // 공간 행을 잠가 둔 채 두 요청을 출발시키고, 둘 다 잠금에서 기다릴 때 푼다. 실패한 요청의 예외 목록을 돌려준다
@@ -199,22 +184,5 @@ class SnapshotLimitMysqlTest {
             }
         }
         return failures;
-    }
-
-    private static Throwable attempt(Runnable action) {
-        try {
-            action.run();
-            return null;
-        } catch (RuntimeException e) {
-            return e;
-        }
-    }
-
-    private static void await(CountDownLatch latch) {
-        try {
-            latch.await(20, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 }

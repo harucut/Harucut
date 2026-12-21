@@ -46,7 +46,7 @@ public class UserMediaService {
     @Transactional(readOnly = true)
     public PageResponse<UserMediaResponse> getMyMedia(String publicId, int page, int size, String month, String title,
                                                       LocalDate startDate, LocalDate endDate) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         Pageable pageable = PageRequests.of(page, size);
         if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "startDate must not be after endDate");
@@ -86,17 +86,13 @@ public class UserMediaService {
 
     @Transactional(readOnly = true)
     public String getDownloadUrl(String publicId, Long mediaId) {
-        User user = getUser(publicId);
-        UserMedia media = getOwnedMedia(user, mediaId);
-        mediaSubscriptionPolicy.assertHistoryAccessible(user.getId(), media.getCreatedAt());
+        UserMedia media = getAccessibleMedia(publicId, mediaId);
 
         return fileStorageService.generatePresignedDownloadUrl(media.getS3Key(), media.getDisplayName());
     }
 
     public UserMediaResponse updateDisplayName(String publicId, Long mediaId, String displayName) {
-        User user = getUser(publicId);
-        UserMedia media = getOwnedMedia(user, mediaId);
-        mediaSubscriptionPolicy.assertHistoryAccessible(user.getId(), media.getCreatedAt());
+        UserMedia media = getAccessibleMedia(publicId, mediaId);
 
         media.changeDisplayName(DisplayNames.resolve(displayName, media.getS3Key(), media.getCreatedAt()));
         return toResponse(media);
@@ -104,9 +100,7 @@ public class UserMediaService {
 
     /** 사진 공유 링크의 토큰(MediaShareService) — 사진마다 하나라 몇 번을 불러도 같다. 남의 사진·없는 사진·보관 기간 지난 사진은 단건 조회와 같은 오류 */
     public MediaShareLinkResponse shareLink(String publicId, Long mediaId) {
-        User user = getUser(publicId);
-        UserMedia media = getOwnedMedia(user, mediaId);
-        mediaSubscriptionPolicy.assertHistoryAccessible(user.getId(), media.getCreatedAt());
+        UserMedia media = getAccessibleMedia(publicId, mediaId);
         MediaShare share = mediaShareRepository.findByMediaId(media.getId()).orElseGet(() -> createShare(media.getId()));
         return new MediaShareLinkResponse(share.getToken());
     }
@@ -120,7 +114,7 @@ public class UserMediaService {
     }
 
     public void deleteMedia(String publicId, Long mediaId) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         UserMedia media = getOwnedMedia(user, mediaId);
         // 기간 검사 없음 — 안 보이는 미디어도 지우는 건 가능해야 한다 (프레임 삭제와 같은 원칙)
 
@@ -133,9 +127,12 @@ public class UserMediaService {
         userMediaRepository.delete(media);
     }
 
-    private User getUser(String publicId) {
-        return userRepository.findByPublicId(publicId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+    // 내 사진이고 보관 기간 안 — 단건 조회·이름 변경·공유 링크가 같은 관문을 지난다
+    private UserMedia getAccessibleMedia(String publicId, Long mediaId) {
+        User user = userRepository.getByPublicId(publicId);
+        UserMedia media = getOwnedMedia(user, mediaId);
+        mediaSubscriptionPolicy.assertHistoryAccessible(user.getId(), media.getCreatedAt());
+        return media;
     }
 
     // 소유자 조건이 쿼리에 있어 남의 것과 없는 것이 같은 404로 나간다

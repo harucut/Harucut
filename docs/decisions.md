@@ -360,11 +360,14 @@
 | 없는 것 | 그래서 무슨 일이 벌어지나 | 관련 결정 |
 |---------|---------------------------|-----------|
 | **`IN_PROGRESS` 주문 회수** | PG 호출 중 프로세스가 죽으면 그 사용자의 갱신이 사람이 손대기 전까지 영구 정지 | 기록 후보 (갱신 청구) |
-| **Lua 판정 로직의 자동 테스트** | 저장소 테스트는 인자 전달과 응답 변환만 본다. 회전·grace·재사용 판정 자체는 검증되지 않는다 | 2026-08-14 grace 윈도우 |
 | **프로필 이미지 "변경" 시 옛 S3 객체 삭제** | 고아 객체가 계속 쌓인다. 탈퇴 시에만 지운다 | 2026-08-16 스토리지 |
 | **S3 Lifecycle 정책** | "올렸는데 등록 안 한" 고아 객체를 치울 장치가 없다 | 2026-08-16 스토리지 |
-| **탈퇴 시 쿠폰 `redeemedCount` 복구** | 상한 슬롯이 영구 소모된다 | 2026-08-18 쿠폰 상한 |
 | **PG 웹훅 본문 처리** | `WebhookService`는 서명 검증 뒤 본문 길이만 로그로 찍는 스텁이다 | 기록 후보 (갱신 청구) |
-| **합성 Lambda 비동기 호출 + 결과 통지(SQS)** | 결정만 있고 코드는 아직 동기다. `ComposeLambdaPayload`에 `jobId`가 없고, Destination도 SQS 소비자도 없다 | 2026-08-21 비동기 전환 |
 | **일시적 합성 실패의 회수** | 429 `Rate Exceeded`로 `FAILED`가 된 Job은 **아무도 줍지 않는다** — `findStalled`가 `PENDING`만 본다. 실측에서 18건 중 8건이 그대로 영구 손실됐다 | 2026-08-21 비동기 전환 |
-| **합성 재시도 횟수 상한** | 영구 실패하는 Job을 재실행 스케줄러가 무한히 다시 던진다. 지금은 `started_at` 갱신으로 주기만 벌어질 뿐 멈추지 않는다 | 2026-08-21 비동기 전환 |
+
+**해소돼 위 표에서 뺀 행 (2026-12-21 코드 대조):**
+
+- **Lua 판정 로직의 자동 테스트** — `RefreshSessionRedisTest`(Testcontainers Redis, `./gradlew mysqlTest`)가 회전·grace·재사용·세션 상한을 실제 Redis 에서 검증한다.
+- **탈퇴 시 쿠폰 `redeemedCount` 복구** — 쿠폰 기능을 통째로 지웠다(V41, 아래 2026-12-04 결정). 복구할 대상이 없다.
+- **합성 Lambda 비동기 호출 + 결과 통지(SQS)** — 구현됐다. `LambdaComposeExecutor` 가 `InvocationType.EVENT` 로 호출하고 `ComposeLambdaPayload.jobId` 와 `ComposeResultConsumer` 가 있다.
+- **합성 재시도 횟수 상한** — 구현됐다. `ComposeRetryPolicy`(최대 4회·총 기한) 를 넘기면 `DISPATCH_EXHAUSTED` 로 끝낸다(`attempt_no` V30, `next_attempt_at` V31).

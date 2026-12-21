@@ -9,7 +9,6 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -28,8 +27,6 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select w from Workspace w where w.publicId = :publicId")
     Optional<Workspace> lockByPublicId(@Param("publicId") String publicId);
-
-    List<Workspace> findAllByIdIn(Collection<Long> ids);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("DELETE FROM Workspace w WHERE w.personalOwnerUserId = :userId")

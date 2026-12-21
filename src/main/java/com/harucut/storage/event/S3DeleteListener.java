@@ -1,5 +1,6 @@
 package com.harucut.storage.event;
 
+import com.harucut.common.utils.BoundedExecutors;
 import com.harucut.storage.service.S3DeletionAttempt;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -8,11 +9,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 
 // S3 삭제는 롤백이 없으므로 DB가 진실로 확정된 뒤에만 실행한다.
 // 실패의 최악은 고아 파일(스토리지 비용) — 사용자에게 보이는 장애가 아니다. (Phase 8 결정)
@@ -41,17 +39,9 @@ public class S3DeleteListener {
         this.executor = executor;
     }
 
-    // 빈으로 두지 않는다 — Executor 빈이 생기면 Boot 의 기본 applicationTaskExecutor 가 빠진다(ComposeWorker 와 같은 선택)
     private static Executor newExecutor() {
-        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 60, TimeUnit.SECONDS, new ArrayBlockingQueue<>(QUEUE_CAPACITY),
-                runnable -> {
-                    Thread thread = new Thread(runnable, "s3-delete");
-                    thread.setDaemon(true);
-                    return thread;
-                },
-                (runnable, executor) -> log.warn("[S3 삭제] 대기열이 가득 차 첫 시도를 건너뛴다 — 재시도 배치가 지운다"));
-        pool.allowCoreThreadTimeOut(true);
-        return pool;
+        return BoundedExecutors.dropping(1, QUEUE_CAPACITY, runnable -> new Thread(runnable, "s3-delete"),
+                () -> log.warn("[S3 삭제] 대기열이 가득 차 첫 시도를 건너뛴다 — 재시도 배치가 지운다"));
     }
 
     @PreDestroy

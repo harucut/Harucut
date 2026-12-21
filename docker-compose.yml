@@ -108,8 +108,8 @@ services:
     container_name: harucut-grafana
     restart: unless-stopped
     ports:
-      # Grafana 기본 포트는 3000 인데, SecurityConfig 의 CORS 목록에 localhost:3000 이
-      # 있는 걸 보면 프론트가 그 포트를 쓴다. 충돌을 피해 3001 로 연다.
+      # Grafana 기본 포트는 3000 인데, CORS 허용 출처 기본값(application.yaml 의 cors.allowed-origins)에
+      # localhost:3000 이 있는 걸 보면 프론트가 그 포트를 쓴다. 충돌을 피해 3001 로 연다.
       - "127.0.0.1:3001:3000"
     environment:
       # 로컬 전용. 매번 로그인하지 않으려고 익명 접속을 연다.

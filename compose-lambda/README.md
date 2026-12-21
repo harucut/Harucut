@@ -3,7 +3,7 @@
 서버(`LambdaComposeExecutor`)가 **비동기로 호출**하는 함수다 (`InvocationType.EVENT`).
 호출은 202(접수됨)만 돌려주고, 결과는 **Lambda Destination이 SQS로 보낸 통지**를
 `ComposeResultConsumer`가 받아 Job을 DONE/FAILED로 확정한다.
-그리기 코드는 `compose-core`를 그대로 쓴다 — 서버와 픽셀이 같다.
+그리기 코드는 `compose-core`의 `FourcutRenderer`다 — 그리는 곳은 이 함수뿐이고, 서버는 같은 모듈의 스펙·페이로드 타입만 쓴다.
 
 ## 배포 zip 만들기
 

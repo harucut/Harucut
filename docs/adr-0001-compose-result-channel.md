@@ -1,6 +1,6 @@
 # ADR-0001 · 합성 결과 통지 채널 — 왜 SQS인가
 
-- **상태**: 제안됨 — [벤치마크](experiments/compose-result-channel-benchmark.md) 실행 후 "채택됨"으로 승격
+- **상태**: 채택됨·구현됨 — `LambdaComposeExecutor` 가 `InvocationType.EVENT` 로 호출하고 `ComposeResultConsumer` 가 SQS 통지를 소비한다(2026-12-21 코드 대조로 상태 줄 갱신). 승격 조건이던 [벤치마크](experiments/compose-result-channel-benchmark.md)는 문서상 여전히 "미실행"이다
 - **날짜**: 2026-08-22 (같은 날 개정: C1'·C5·C6 후보 추가, 실패 분류 정교화)
 - **관련**: PR #21 `feat/compose-async-invoke` (e29fae2), PR #19 `fix/compose-job-recovery` (153c35f)
 - **비용 분석**: [합성 결과 통지 채널 비용 모델과 트레이드오프](compose-channel-cost-model.md)

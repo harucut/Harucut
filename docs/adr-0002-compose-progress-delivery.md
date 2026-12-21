@@ -1,6 +1,6 @@
 # ADR-0002 · 합성 진행 전달 — 202 + 폴링을 유지하고 SSE를 미룬다
 
-- **상태**: 제안됨
+- **상태**: 채택됨·현행 — 접수는 202(`ComposeController`), 진행은 `GET /{jobId}` 폴링이고 서버에 `SseEmitter` 는 없다(2026-12-21 코드 대조로 상태 줄 갱신)
 - **날짜**: 2026-08-22
 - **관련**: [ADR-0001](adr-0001-compose-result-channel.md), `ComposeController`
 

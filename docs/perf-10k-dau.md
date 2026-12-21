@@ -159,7 +159,7 @@ JPEG는 손실 압축이라 픽셀 값이 정확히 일치하지 않는다.
 
 ### 3.4 측정 ✅ (1-3·1-5 제외)
 
-도구: **JUnit 마이크로벤치** (`compose-core/src/test/.../EncodingBenchmark.java`).
+도구: **JUnit 마이크로벤치** (`compose-core/src/test/.../EncodingBenchmark.java` — 측정이 끝나 2026-12 에 삭제했다. 다시 재려면 git 이력에서 꺼낸다).
 렌더러가 순수 자바라 스프링·DB·AWS 없이 잰다. 실행은 §8 참고.
 
 | # | 측정할 것 | 결과 |
@@ -435,6 +435,7 @@ URL 1개를 600바이트로 잡으면 **응답 약 270KB**.
 awk -f docs/scripts/perf-model.awk        # ☐ 아직 없음 — 만들 것
 
 # 렌더러 인코딩 벤치 (개선 ①) — 생성 이미지 3종
+# ⚠️ 벤치 코드와 benchmark 태스크는 2026-12 에 삭제했다. 아래 두 명령은 그 이전 커밋에서만 돈다
 ./gradlew :compose-core:benchmark
 
 # 실사진 4장을 한 세트 더 넣고, 눈으로 볼 산출물을 build/bench/ 에 남긴다

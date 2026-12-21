@@ -1,6 +1,6 @@
 # ADR-0005 · 스키마 변경을 Flyway 로 옮기는 순서
 
-- **상태**: 부분 채택 — 도구와 V1 초안은 들어왔고, **운영 편입(baseline)은 대기**
+- **상태**: 채택됨 — 운영 편입 완료. prod 프로파일은 Flyway 켬 + `ddl-auto: validate` 이고(`application-prod.yaml`), 2026-11-23 첫 운영 릴리스부터 Flyway 로 migration 을 적용한다(2026-12-21 상태 줄 갱신. 아래 1절 「운영은 update」와 3절은 편입 전 기록이다)
 - **날짜**: 2026-10-26
 - **관련**: R5 기획서 17절, `src/main/resources/db/migration/`, `FlywayMysqlMigrationTest`
 

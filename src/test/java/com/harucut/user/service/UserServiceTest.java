@@ -1,5 +1,6 @@
 package com.harucut.user.service;
 
+import com.harucut.support.FixedClockConfig;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.storage.service.FileStorageService;
@@ -52,7 +53,7 @@ class UserServiceTest {
 
     @BeforeEach
     void setUp() {
-        Clock fixedClock = Clock.fixed(NOW.atZone(SEOUL).toInstant(), SEOUL);
+        Clock fixedClock = FixedClockConfig.at(NOW);
         userService = new UserService(userRepository, fileStorageService, userSubscriptionRepository,
                 new PlanPricingProperties(0, 3900, 9900), fixedClock);
     }

@@ -13,14 +13,13 @@ import com.harucut.workspace.enums.MembershipStatus;
 import com.harucut.workspace.enums.WorkspaceRole;
 import com.harucut.workspace.repository.WorkspaceMembershipRepository;
 import com.harucut.workspace.repository.WorkspaceRepository;
+import com.harucut.common.utils.Times;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
-import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -45,7 +44,7 @@ public class AdminSearchService {
     public List<AdminSearchDtos.WorkspaceItem> workspaces(String query) {
         List<Workspace> found = workspaceRepository.searchOrganizations(pattern(query), PageRequest.of(0, LIMIT));
         return found.stream().map(w -> new AdminSearchDtos.WorkspaceItem(w.getPublicId(), w.getName(), w.getType(), w.getKind(),
-                ownerEmails(w.getId()), offset(w.getCreatedAt()))).toList();
+                ownerEmails(w.getId()), Times.offset(w.getCreatedAt(), clock))).toList();
     }
 
     public List<AdminSearchDtos.EventItem> events(String query) {
@@ -55,7 +54,7 @@ public class AdminSearchService {
         return found.stream().map(e -> {
             Workspace w = workspaces.get(e.getWorkspaceId());
             return new AdminSearchDtos.EventItem(e.getPublicId(), e.getSlug(), e.getName(), e.getStatus(),
-                    w == null ? null : w.getPublicId(), w == null ? null : w.getName(), offset(e.getCreatedAt()));
+                    w == null ? null : w.getPublicId(), w == null ? null : w.getName(), Times.offset(e.getCreatedAt(), clock));
         }).toList();
     }
 
@@ -73,9 +72,5 @@ public class AdminSearchService {
         }
         String escaped = query.strip().toLowerCase(Locale.ROOT).replace("!", "!!").replace("%", "!%").replace("_", "!_");
         return "%" + escaped + "%";
-    }
-
-    private OffsetDateTime offset(LocalDateTime value) {
-        return value == null ? null : value.atZone(clock.getZone()).toOffsetDateTime();
     }
 }

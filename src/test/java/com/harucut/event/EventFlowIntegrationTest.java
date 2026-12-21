@@ -1,5 +1,6 @@
 package com.harucut.event;
 
+import com.harucut.support.EventFixtures;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.event.dto.EventPatchRequest;
@@ -187,10 +188,7 @@ class EventFlowIntegrationTest {
         FrameResponse frame = orgFrame(FrameType.CLASSIC);
         FrameVersionResponse version = frameVersionService.publish(operator.getPublicId(), frame.frameId());
         EventResponse created = eventService.create(operator.getPublicId(), org.workspaceId(), settings("행사", "uses-frame"));
-        eventService.patch(operator.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(), patch(Map.of(
-                "allowedLayouts", List.of("CLASSIC"),
-                "frames", List.of(Map.of("frameVersionId", version.frameVersionId(), "layoutType", "CLASSIC", "isDefault", true)),
-                "consentItems", List.of(Map.of("code", "c", "version", 1, "title", "t", "required", true, "body", "b"))))));
+        eventService.patch(operator.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(), patch(EventFixtures.publishable(version.frameVersionId()))));
         eventService.publish(operator.getPublicId(), created.eventId());
 
         assertThatThrownBy(() -> frameService.deleteFrame(operator.getPublicId(), frame.frameId()))
@@ -205,10 +203,7 @@ class EventFlowIntegrationTest {
         EventResponse created = eventService.create(operator.getPublicId(), org.workspaceId(), new EventSettings("상시", "always-1",
                 null, java.time.OffsetDateTime.now().plusDays(30), null, null, null, null, null, null, null, null, null, EventKind.ALWAYS_ON));
         assertThat(created.settings().kind()).isEqualTo(EventKind.ALWAYS_ON);
-        eventService.patch(operator.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(), patch(Map.of(
-                "allowedLayouts", List.of("CLASSIC"),
-                "frames", List.of(Map.of("frameVersionId", frameVersionId, "layoutType", "CLASSIC", "isDefault", true)),
-                "consentItems", List.of(Map.of("code", "c", "version", 1, "title", "t", "required", true, "body", "b"))))));
+        eventService.patch(operator.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(), patch(EventFixtures.publishable(frameVersionId))));
 
         assertThatThrownBy(() -> eventService.publish(operator.getPublicId(), created.eventId()))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
@@ -258,7 +253,7 @@ class EventFlowIntegrationTest {
     }
 
     private static EventSettings settings(String name, String slug) {
-        return new EventSettings(name, slug, null, null, null, null, null, null, null, null, null, null, null, null);
+        return EventFixtures.settings(name, slug);
     }
 
     private ObjectNode patch(Map<String, Object> fields) {

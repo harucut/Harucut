@@ -12,7 +12,13 @@ public final class S3Keys {
     public static final String UPLOAD_ROOT = "uploads/";
 
     public static String userRoot(String publicId) {
-        return "uploads/users/" + publicId + "/";
+        return UPLOAD_ROOT + "users/" + publicId + "/";
+    }
+
+    // 점 없는 확장자. 없으면(점이 없거나 맨 끝이면) 빈 문자열 — 업로드 파일명의 형식 판정에 쓴다
+    public static String bareExtension(String filename) {
+        int dot = filename.lastIndexOf('.');
+        return (dot == -1 || dot == filename.length() - 1) ? "" : filename.substring(dot + 1);
     }
 
     // 내려받을 파일 이름에 붙이는 확장자(점 포함). 없으면 결과물 기본인 .jpg

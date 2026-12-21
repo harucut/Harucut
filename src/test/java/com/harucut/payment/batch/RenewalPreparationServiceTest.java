@@ -137,7 +137,7 @@ class RenewalPreparationServiceTest {
     }
 
     @Test
-    @DisplayName("#43: 리더가 고른 뒤 스토어 등록이 커밋됐으면(출처 APP_STORE) 잠그고 다시 봐서 건너뛴다 — 주문을 만들지 않는다")
+    @DisplayName("리더가 고른 뒤 스토어 등록이 커밋됐으면(출처 APP_STORE) 잠그고 다시 봐서 건너뛴다 — 주문을 만들지 않는다")
     void skipsWhenSwitchedToStore() {
         UserSubscription store = UserSubscription.createBasic(USER_ID);
         store.activateStore(SubscriptionSource.APP_STORE, PlanTier.PLUS, SubscriptionStatus.ACTIVE,

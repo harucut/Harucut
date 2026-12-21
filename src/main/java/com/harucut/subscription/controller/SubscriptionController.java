@@ -28,8 +28,8 @@ public class SubscriptionController {
                     ⚠️ **`planTier` 와 `status` 의 기준이 다르다.**
                     `planTier` 는 지금 실제로 적용되는 등급이고, `status` 는 DB 에 저장된 진행 상태다.
 
-                    결제 주기가 밤 10시에 끝났는데 강등 배치는 새벽 1시 30분에 돈다.
-                    그 사이 3시간 반 동안 `status` 는 `ACTIVE` 인데 `planTier` 는 `BASIC` 으로 내려온다.
+                    결제 주기가 밤 10시에 끝났는데 강등 배치는 새벽 2시 30분에 돈다.
+                    그 사이 4시간 반 동안 `status` 는 `ACTIVE` 인데 `planTier` 는 `BASIC` 으로 내려온다.
                     **권한을 판단할 때는 언제나 `planTier` 를 본다.** 그래야 내 정보·사용량 API 와 값이 맞는다.
 
                     BASIC 사용자는 결제 주기가 없어 `currentPeriodStart`·`currentPeriodEnd` **키 자체가 없다.**

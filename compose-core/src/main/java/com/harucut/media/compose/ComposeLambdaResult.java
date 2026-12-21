@@ -12,7 +12,4 @@ public record ComposeLambdaResult(
         Integer contract,
         String inputFingerprint
 ) {
-    public static ComposeLambdaResult legacy() {
-        return new ComposeLambdaResult(true, null, null, null, null, null);
-    }
 }

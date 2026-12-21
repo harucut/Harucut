@@ -29,6 +29,7 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import java.util.List;
+import com.harucut.auth.service.AuthRateLimits;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -44,7 +45,7 @@ class AuthControllerTest extends SecurityBeansMockSupport {
     private MockMvcTester mockMvc;
 
     @MockitoBean
-    private com.harucut.auth.service.AuthRateLimits authRateLimits;
+    private AuthRateLimits authRateLimits;
 
     @MockitoBean
     private RegisterService registerService;

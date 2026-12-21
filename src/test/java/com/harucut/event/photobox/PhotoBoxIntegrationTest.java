@@ -1,10 +1,10 @@
 package com.harucut.event.photobox;
 
-import com.harucut.common.exception.BusinessException;
-import com.harucut.common.exception.ErrorCode;
+import com.harucut.support.ComposeFixtures;
+import com.harucut.support.EventFixtures;
+import static com.harucut.support.ApiAssertions.assertCode;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.dto.PhotoDtos;
 import com.harucut.event.entity.Event;
 import com.harucut.event.enums.EventStatus;
@@ -15,9 +15,6 @@ import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.EventGrantService;
 import com.harucut.event.service.EventService;
 import com.harucut.event.service.PhotoService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.enums.FrameType;
-import com.harucut.media.compose.ComposeSpec;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.enums.ComposeStatus;
 import com.harucut.media.repository.ComposeJobRepository;
@@ -39,7 +36,6 @@ import com.harucut.workspace.dto.WorkspaceResponse;
 import com.harucut.workspace.service.InvitationService;
 import com.harucut.workspace.service.WorkspaceService;
 import jakarta.persistence.EntityManager;
-import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -57,7 +53,6 @@ import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -113,7 +108,7 @@ class PhotoBoxIntegrationTest {
         stranger = userRepository.save(User.localUser("stranger@harucut.com", "e", "남"));
         WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "웨딩홀");
         EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings("민지 ♥ 준호", "photo-box", null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("민지 ♥ 준호", "photo-box"));
         event = eventRepository.findByPublicId(created.eventId()).orElseThrow();
 
         Participant byod = participantRepository.save(Participant.byod(event.getId()));
@@ -303,8 +298,7 @@ class PhotoBoxIntegrationTest {
 
     private ComposeJob job(Participant participant, String key, Long frameVersionId) {
         return composeJobRepository.save(ComposeJob.forParticipant(participant.getId(), "uploads/events/e/", 1L, key,
-                List.of("a", "b", "c", "d"), new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#FFF"),
-                        FrameType.CLASSIC.getLayout().slots(), List.of(false, false, false, false), List.of()),
+                List.of("a", "b", "c", "d"), ComposeFixtures.spec(),
                 event.getId(), null, null, frameVersionId));
     }
 
@@ -316,9 +310,5 @@ class PhotoBoxIntegrationTest {
     private PhotoDtos.PhotoPage page(User user, String cursor, Integer limit, ParticipantChannel channel,
                                      ComposeStatus status, Long frameVersionId) {
         return photoService.page(user.getPublicId(), event.getPublicId(), cursor, limit, null, null, channel, frameVersionId, status);
-    }
-
-    private static void assertCode(ThrowableAssert.ThrowingCallable call, ErrorCode code) {
-        assertThatThrownBy(call).isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(code);
     }
 }

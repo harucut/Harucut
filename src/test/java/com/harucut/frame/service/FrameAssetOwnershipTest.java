@@ -97,7 +97,7 @@ class FrameAssetOwnershipTest {
         FrameCreateRequest request =
                 request(myRoot + "frames/p.png", color(), List.of(photo(othersKey)));
 
-        assertThatThrownBy(() -> assembler.assembleOwned(owner, request))
+        assertThatThrownBy(() -> assembler.assembleOwned(owner, request, null))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", GlobalErrorCode.FORBIDDEN);
     }
@@ -108,7 +108,7 @@ class FrameAssetOwnershipTest {
         FrameCreateRequest request =
                 request(myRoot + "frames/p.png", color(), List.of(text(othersKey)));
 
-        assertThatThrownBy(() -> assembler.assembleOwned(owner, request))
+        assertThatThrownBy(() -> assembler.assembleOwned(owner, request, null))
                 .isInstanceOf(BusinessException.class);
     }
 
@@ -118,7 +118,7 @@ class FrameAssetOwnershipTest {
         FrameCreateRequest request = request(myRoot + "frames/p.png",
                 new BackgroundAttributes.Image(othersKey, 0.8, null), List.of());
 
-        assertThatThrownBy(() -> assembler.assembleOwned(owner, request))
+        assertThatThrownBy(() -> assembler.assembleOwned(owner, request, null))
                 .isInstanceOf(BusinessException.class);
     }
 
@@ -127,7 +127,7 @@ class FrameAssetOwnershipTest {
     void foreignPreviewKeyIsForbidden() {
         FrameCreateRequest request = request(othersKey, color(), List.of());
 
-        assertThatThrownBy(() -> assembler.assembleOwned(owner, request))
+        assertThatThrownBy(() -> assembler.assembleOwned(owner, request, null))
                 .isInstanceOf(BusinessException.class);
     }
 
@@ -137,7 +137,7 @@ class FrameAssetOwnershipTest {
         FrameCreateRequest request =
                 request(myRoot + "frames/p.png", color(), List.of(sticker(othersKey)));
 
-        assertThatThrownBy(() -> assembler.assembleOwned(owner, request))
+        assertThatThrownBy(() -> assembler.assembleOwned(owner, request, null))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", GlobalErrorCode.FORBIDDEN);
     }
@@ -149,7 +149,7 @@ class FrameAssetOwnershipTest {
         FrameCreateRequest request =
                 request(myRoot + "frames/p.png", color(), List.of(sticker(wrapped)));
 
-        assertThatThrownBy(() -> assembler.assembleOwned(owner, request))
+        assertThatThrownBy(() -> assembler.assembleOwned(owner, request, null))
                 .isInstanceOf(BusinessException.class);
     }
 
@@ -157,10 +157,10 @@ class FrameAssetOwnershipTest {
     @DisplayName("수정(replaceContent)에서도 남의 STICKER key 는 막힌다")
     void updatePathGuardsStickerToo() {
         Frame frame = assembler.assembleOwned(owner,
-                request(myRoot + "frames/p.png", color(), List.of()));
+                request(myRoot + "frames/p.png", color(), List.of()), null);
 
         assertThatThrownBy(() -> assembler.replaceContent(frame,
-                request(myRoot + "frames/p.png", color(), List.of(sticker(othersKey)))))
+                request(myRoot + "frames/p.png", color(), List.of(sticker(othersKey))), owner))
                 .isInstanceOf(BusinessException.class);
     }
 
@@ -171,7 +171,7 @@ class FrameAssetOwnershipTest {
         FrameCreateRequest request =
                 request(myRoot + "frames/p.png", color(), List.of(photo(wrapped)));
 
-        assertThatThrownBy(() -> assembler.assembleOwned(owner, request))
+        assertThatThrownBy(() -> assembler.assembleOwned(owner, request, null))
                 .isInstanceOf(BusinessException.class);
     }
 
@@ -179,10 +179,10 @@ class FrameAssetOwnershipTest {
     @DisplayName("수정(replaceContent)도 같은 관문을 통과한다 — 생성만 막으면 우회된다")
     void updatePathIsGuardedToo() {
         Frame frame = assembler.assembleOwned(owner,
-                request(myRoot + "frames/p.png", color(), List.of()));
+                request(myRoot + "frames/p.png", color(), List.of()), null);
 
         assertThatThrownBy(() -> assembler.replaceContent(frame,
-                request(myRoot + "frames/p.png", color(), List.of(photo(othersKey)))))
+                request(myRoot + "frames/p.png", color(), List.of(photo(othersKey))), owner))
                 .isInstanceOf(BusinessException.class);
     }
 
@@ -196,7 +196,7 @@ class FrameAssetOwnershipTest {
                 List.of(photo(myRoot + "components/photo.png"),
                         text(myRoot + "components/text.png")));
 
-        assertThatCode(() -> assembler.assembleOwned(owner, request)).doesNotThrowAnyException();
+        assertThatCode(() -> assembler.assembleOwned(owner, request, null)).doesNotThrowAnyException();
     }
 
     @Test
@@ -204,7 +204,7 @@ class FrameAssetOwnershipTest {
     void ownStickerPassesUnchanged() {
         String mine = "https://harucut-test.s3.ap-northeast-2.amazonaws.com/" + myRoot + "components/s.png";
         Frame frame = assembler.assembleOwned(owner,
-                request(myRoot + "frames/p.png", color(), List.of(sticker(mine))));
+                request(myRoot + "frames/p.png", color(), List.of(sticker(mine))), null);
 
         assertThat(frame.getComponents().get(0).getSource()).isEqualTo(mine);
     }
@@ -226,7 +226,7 @@ class FrameAssetOwnershipTest {
         FrameCreateRequest request =
                 request(myRoot + "frames/p.png", color(), List.of(sticker, text(null)));
 
-        assertThatCode(() -> assembler.assembleOwned(owner, request)).doesNotThrowAnyException();
+        assertThatCode(() -> assembler.assembleOwned(owner, request, null)).doesNotThrowAnyException();
     }
 
     @Test

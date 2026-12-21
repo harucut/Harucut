@@ -3891,7 +3891,7 @@
             "type" : "boolean"
           },
           "outputLogo" : {
-            "description" : "완성 이미지 로고 정책. P2B 는 저장·발행만(합성 반영은 P5)",
+            "description" : "완성 이미지 로고 정책. ORGANIZER_LOGO 면 주최자 로고를 완성 이미지 오른쪽 아래에 얹는다",
             "enum" : [ "NONE", "ORGANIZER_LOGO" ],
             "type" : "string"
           }
@@ -7245,7 +7245,7 @@
         "description" : "요금제 사용량",
         "properties" : {
           "frameRetentionLimit" : {
-            "description" : "프레임 동시 보관 한도. **무제한이면 `-1`** (BASIC 0 / PLUS 3 / PRO -1)",
+            "description" : "프레임 동시 보관 한도. **무제한이면 `-1`** (지금은 세 요금제 모두 무제한)",
             "example" : 3,
             "format" : "int32",
             "type" : "integer"
@@ -7834,7 +7834,7 @@
             "type" : "string"
           },
           "type" : {
-            "description" : "공간 종류. P1 에서는 PERSONAL 하나만 나온다",
+            "description" : "공간 종류 — PERSONAL(개인 공간, 사용자당 하나) 또는 ORGANIZATION(조직 공간)",
             "enum" : [ "PERSONAL", "ORGANIZATION" ],
             "example" : "PERSONAL",
             "type" : "string"
@@ -11707,7 +11707,7 @@
     },
     "/api/admin/terms/consents/{userId}" : {
       "get" : {
-        "description" : "**기존 서버에 없던 API 다.** 특정 사용자가 언제 어느 버전에 동의·철회했는지를\n최신순으로 돌려준다. 개인정보 동의는 법적 증빙 대상이라 이력 전체가 남아야 한다.\n\n이 기록은 **추가만 되고 수정·삭제되지 않는다.** 같은 약관에 동의 → 철회 → 재동의를 했다면\n세 행이 모두 나온다. `version` 은 그때 동의한 버전이라 지금 최신 버전과 다를 수 있다.\n\n`userId` 는 내부 숫자 PK 다 — 사용자 API 가 쓰는 12자 publicId 가 아니다.\n",
+        "description" : "특정 사용자가 언제 어느 버전에 동의·철회했는지를\n최신순으로 돌려준다. 개인정보 동의는 법적 증빙 대상이라 이력 전체가 남아야 한다.\n\n이 기록은 **추가만 되고 수정·삭제되지 않는다.** 같은 약관에 동의 → 철회 → 재동의를 했다면\n세 행이 모두 나온다. `version` 은 그때 동의한 버전이라 지금 최신 버전과 다를 수 있다.\n\n`userId` 는 내부 숫자 PK 다 — 사용자 API 가 쓰는 12자 publicId 가 아니다.\n",
         "operationId" : "getAgreementHistory",
         "parameters" : [ {
           "description" : "사용자 내부 ID (publicId 아님)",
@@ -19538,7 +19538,7 @@
     },
     "/api/auth/subscriptions" : {
       "get" : {
-        "description" : "⚠️ **`planTier` 와 `status` 의 기준이 다르다.**\n`planTier` 는 지금 실제로 적용되는 등급이고, `status` 는 DB 에 저장된 진행 상태다.\n\n결제 주기가 밤 10시에 끝났는데 강등 배치는 새벽 1시 30분에 돈다.\n그 사이 3시간 반 동안 `status` 는 `ACTIVE` 인데 `planTier` 는 `BASIC` 으로 내려온다.\n**권한을 판단할 때는 언제나 `planTier` 를 본다.** 그래야 내 정보·사용량 API 와 값이 맞는다.\n\nBASIC 사용자는 결제 주기가 없어 `currentPeriodStart`·`currentPeriodEnd` **키 자체가 없다.**\nnull 체크가 아니라 필드 존재 체크로 다룰 것.\n",
+        "description" : "⚠️ **`planTier` 와 `status` 의 기준이 다르다.**\n`planTier` 는 지금 실제로 적용되는 등급이고, `status` 는 DB 에 저장된 진행 상태다.\n\n결제 주기가 밤 10시에 끝났는데 강등 배치는 새벽 2시 30분에 돈다.\n그 사이 4시간 반 동안 `status` 는 `ACTIVE` 인데 `planTier` 는 `BASIC` 으로 내려온다.\n**권한을 판단할 때는 언제나 `planTier` 를 본다.** 그래야 내 정보·사용량 API 와 값이 맞는다.\n\nBASIC 사용자는 결제 주기가 없어 `currentPeriodStart`·`currentPeriodEnd` **키 자체가 없다.**\nnull 체크가 아니라 필드 존재 체크로 다룰 것.\n",
         "operationId" : "mySubscription",
         "responses" : {
           "200" : {
@@ -20316,7 +20316,7 @@
     },
     "/api/auth/terms/consents/me" : {
       "get" : {
-        "description" : "**활성 약관 전체**가 기준이다. 내가 한 번도 건드리지 않은 약관도 `NOT_AGREED` 로 나온다.\n비활성화된 약관에 예전에 동의했더라도 목록에 끼지 않는다.\n\n`NEEDS_RECONSENT` 는 동의한 뒤 약관이 개정됐다는 뜻이다.\n⚠️ **서버는 재동의를 강제하지 않는다** — 재동의하지 않아도 다른 API 는 전부 정상 동작한다.\n재동의 모달을 띄울지는 프론트가 정한다.\n\n`agreedVersion` 은 동의한 적이 없거나 철회했으면 **키 자체가 없다.**\n",
+        "description" : "**활성 약관 전체**가 기준이다. 내가 한 번도 건드리지 않은 약관도 `NOT_AGREED` 로 나온다.\n비활성화된 약관에 예전에 동의했더라도 목록에 끼지 않는다.\n\n`NEEDS_RECONSENT` 는 동의한 뒤 약관이 개정됐다는 뜻이다.\n⚠️ **필수 약관은 서버가 재동의를 강제한다** — 현재 버전에 동의하기 전까지 보호 API 가 `403 TERMS-004` 로\n막힌다. 선택 약관은 강제하지 않으므로 재동의 모달을 띄울지는 프론트가 정한다.\n\n`agreedVersion` 은 동의한 적이 없거나 철회했으면 **키 자체가 없다.**\n",
         "operationId" : "getMyAgreementStatus",
         "responses" : {
           "200" : {
@@ -20576,7 +20576,7 @@
     },
     "/api/auth/user/change/username" : {
       "patch" : {
-        "description" : "⚠️ **쿼리 파라미터가 아니라 JSON 바디로 받는다.** 기존 서버는 `?username=...` 이었다.\n\n바뀐 김에 검증 실패 코드도 달라졌다 — `GEN-002` 가 아니라 **`GEN-003`** 이고,\n`data` 배열에 어느 필드가 왜 틀렸는지 들어온다.\n\n중복 검사는 없다. 같은 닉네임을 여러 사람이 쓸 수 있다.\n",
+        "description" : "⚠️ **쿼리 파라미터가 아니라 JSON 바디로 받는다.**\n\n검증 실패는 **`GEN-003`** 이고, `data` 배열에 어느 필드가 왜 틀렸는지 들어온다.\n\n중복 검사는 없다. 같은 닉네임을 여러 사람이 쓸 수 있다.\n",
         "operationId" : "changeUsername",
         "requestBody" : {
           "content" : {
@@ -23710,7 +23710,7 @@
     },
     "/api/auth/user/media/{mediaId}" : {
       "delete" : {
-        "description" : "**기존 서버에 없던 API 다.** DB 행과 S3 파일(원본·썸네일)을 함께 지운다.\n**되돌릴 수 없다.** 이 사진의 공유 링크도 함께 닫힌다.\n\n조회·이름변경과 달리 **보관 기간을 보지 않는다.** 기간이 지나 목록에서 안 보이는 사진도\n삭제는 된다 — 안 보인다고 정리조차 못 하면 곤란하기 때문이다.\n",
+        "description" : "DB 행과 S3 파일(원본·썸네일)을 함께 지운다.\n**되돌릴 수 없다.** 이 사진의 공유 링크도 함께 닫힌다.\n\n조회·이름변경과 달리 **보관 기간을 보지 않는다.** 기간이 지나 목록에서 안 보이는 사진도\n삭제는 된다 — 안 보인다고 정리조차 못 하면 곤란하기 때문이다.\n",
         "operationId" : "deleteMedia",
         "parameters" : [ {
           "description" : "미디어 ID",
@@ -24381,7 +24381,7 @@
     },
     "/api/auth/workspaces" : {
       "get" : {
-        "description" : "프레임·자산·초안이 속하는 공간. P1 에서는 **개인 공간 하나**가 나온다.\n처음 부르면 개인 공간이 없던 사용자에게도 만들어진다.\n",
+        "description" : "프레임·자산·초안이 속하는 공간. 개인 공간 하나와 내가 멤버인 조직 공간이 나온다.\n처음 부르면 개인 공간이 없던 사용자에게도 만들어진다.\n",
         "operationId" : "listMine",
         "responses" : {
           "200" : {
@@ -24698,7 +24698,7 @@
                     }
                   },
                   "GEN-021" : {
-                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자",
+                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / 멤버지만 OWNER·ADMIN 이 아니다",
                     "value" : {
                       "code" : "GEN-021",
                       "message" : "Access denied.",
@@ -24711,14 +24711,14 @@
                 }
               }
             },
-            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_"
+            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / 멤버지만 OWNER·ADMIN 이 아니다 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_"
           },
           "404" : {
             "content" : {
               "application/json" : {
                 "examples" : {
                   "GEN-031" : {
-                    "summary" : "GEN-031 — 없는 공간이거나 OWNER·ADMIN 이 아니다",
+                    "summary" : "GEN-031 — 없는 공간이거나 멤버가 아니다",
                     "value" : {
                       "code" : "GEN-031",
                       "message" : "Resource not found.",
@@ -24731,7 +24731,7 @@
                 }
               }
             },
-            "description" : "- `GEN-031` — 없는 공간이거나 OWNER·ADMIN 이 아니다 _(Resource not found.)_"
+            "description" : "- `GEN-031` — 없는 공간이거나 멤버가 아니다 _(Resource not found.)_"
           }
         },
         "security" : [ {
@@ -26138,7 +26138,7 @@
                     }
                   },
                   "GEN-021" : {
-                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자",
+                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / 멤버지만 OWNER·ADMIN 이 아니다",
                     "value" : {
                       "code" : "GEN-021",
                       "message" : "Access denied.",
@@ -26151,14 +26151,14 @@
                 }
               }
             },
-            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_"
+            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / 멤버지만 OWNER·ADMIN 이 아니다 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_"
           },
           "404" : {
             "content" : {
               "application/json" : {
                 "examples" : {
                   "GEN-031" : {
-                    "summary" : "GEN-031 — 없는 공간이거나 OWNER·ADMIN 이 아니다",
+                    "summary" : "GEN-031 — 없는 공간이거나 멤버가 아니다",
                     "value" : {
                       "code" : "GEN-031",
                       "message" : "Resource not found.",
@@ -26171,7 +26171,7 @@
                 }
               }
             },
-            "description" : "- `GEN-031` — 없는 공간이거나 OWNER·ADMIN 이 아니다 _(Resource not found.)_"
+            "description" : "- `GEN-031` — 없는 공간이거나 멤버가 아니다 _(Resource not found.)_"
           }
         },
         "security" : [ {
@@ -26296,7 +26296,7 @@
                     }
                   },
                   "GEN-021" : {
-                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / OWNER 초대를 OWNER 가 아닌 사람이",
+                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / 멤버지만 OWNER·ADMIN 이 아니다, 또는 OWNER 초대를 OWNER 가 아닌 사람이",
                     "value" : {
                       "code" : "GEN-021",
                       "message" : "Access denied.",
@@ -26317,14 +26317,14 @@
                 }
               }
             },
-            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / OWNER 초대를 OWNER 가 아닌 사람이 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_\n- `GEN-022` — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님 _(Request origin is not allowed.)_"
+            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / 멤버지만 OWNER·ADMIN 이 아니다, 또는 OWNER 초대를 OWNER 가 아닌 사람이 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_\n- `GEN-022` — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님 _(Request origin is not allowed.)_"
           },
           "404" : {
             "content" : {
               "application/json" : {
                 "examples" : {
                   "GEN-031" : {
-                    "summary" : "GEN-031 — 없는 공간이거나 OWNER·ADMIN 이 아니다",
+                    "summary" : "GEN-031 — 없는 공간이거나 멤버가 아니다",
                     "value" : {
                       "code" : "GEN-031",
                       "message" : "Resource not found.",
@@ -26337,7 +26337,7 @@
                 }
               }
             },
-            "description" : "- `GEN-031` — 없는 공간이거나 OWNER·ADMIN 이 아니다 _(Resource not found.)_"
+            "description" : "- `GEN-031` — 없는 공간이거나 멤버가 아니다 _(Resource not found.)_"
           }
         },
         "security" : [ {
@@ -26429,7 +26429,7 @@
                     }
                   },
                   "GEN-021" : {
-                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자",
+                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / 멤버지만 OWNER·ADMIN 이 아니다",
                     "value" : {
                       "code" : "GEN-021",
                       "message" : "Access denied.",
@@ -26450,14 +26450,14 @@
                 }
               }
             },
-            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_\n- `GEN-022` — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님 _(Request origin is not allowed.)_"
+            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / 멤버지만 OWNER·ADMIN 이 아니다 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_\n- `GEN-022` — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님 _(Request origin is not allowed.)_"
           },
           "404" : {
             "content" : {
               "application/json" : {
                 "examples" : {
                   "GEN-031" : {
-                    "summary" : "GEN-031 — 없는 초대이거나 OWNER·ADMIN 이 아니다",
+                    "summary" : "GEN-031 — 없는 공간·초대이거나 멤버가 아니다",
                     "value" : {
                       "code" : "GEN-031",
                       "message" : "Resource not found.",
@@ -26470,7 +26470,7 @@
                 }
               }
             },
-            "description" : "- `GEN-031` — 없는 초대이거나 OWNER·ADMIN 이 아니다 _(Resource not found.)_"
+            "description" : "- `GEN-031` — 없는 공간·초대이거나 멤버가 아니다 _(Resource not found.)_"
           }
         },
         "security" : [ {
@@ -26484,7 +26484,7 @@
     },
     "/api/auth/workspaces/{workspaceId}/members" : {
       "get" : {
-        "description" : "멤버 누구나.",
+        "description" : "OPERATOR 를 뺀 멤버 누구나.",
         "operationId" : "members",
         "parameters" : [ {
           "description" : "공간 public id",
@@ -26555,7 +26555,7 @@
                     }
                   },
                   "GEN-021" : {
-                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자",
+                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / OPERATOR 다",
                     "value" : {
                       "code" : "GEN-021",
                       "message" : "Access denied.",
@@ -26568,7 +26568,7 @@
                 }
               }
             },
-            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_"
+            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / OPERATOR 다 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_"
           },
           "404" : {
             "content" : {
@@ -26681,7 +26681,7 @@
                     }
                   },
                   "GEN-021" : {
-                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / OWNER 를 OWNER 가 아닌 사람이",
+                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / 멤버지만 OWNER·ADMIN 이 아니다(남을 내보낼 때), 또는 OWNER 를 OWNER 가 아닌 사람이",
                     "value" : {
                       "code" : "GEN-021",
                       "message" : "Access denied.",
@@ -26702,14 +26702,14 @@
                 }
               }
             },
-            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / OWNER 를 OWNER 가 아닌 사람이 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_\n- `GEN-022` — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님 _(Request origin is not allowed.)_"
+            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / 멤버지만 OWNER·ADMIN 이 아니다(남을 내보낼 때), 또는 OWNER 를 OWNER 가 아닌 사람이 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_\n- `GEN-022` — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님 _(Request origin is not allowed.)_"
           },
           "404" : {
             "content" : {
               "application/json" : {
                 "examples" : {
                   "GEN-031" : {
-                    "summary" : "GEN-031 — 없는 공간·멤버",
+                    "summary" : "GEN-031 — 없는 공간·멤버이거나 내가 멤버가 아니다",
                     "value" : {
                       "code" : "GEN-031",
                       "message" : "Resource not found.",
@@ -26722,7 +26722,7 @@
                 }
               }
             },
-            "description" : "- `GEN-031` — 없는 공간·멤버 _(Resource not found.)_"
+            "description" : "- `GEN-031` — 없는 공간·멤버이거나 내가 멤버가 아니다 _(Resource not found.)_"
           },
           "409" : {
             "content" : {
@@ -26867,7 +26867,7 @@
                     }
                   },
                   "GEN-021" : {
-                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / OWNER 관련 변경을 OWNER 가 아닌 사람이",
+                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / 멤버지만 OWNER·ADMIN 이 아니다, 또는 OWNER 관련 변경을 OWNER 가 아닌 사람이",
                     "value" : {
                       "code" : "GEN-021",
                       "message" : "Access denied.",
@@ -26888,14 +26888,14 @@
                 }
               }
             },
-            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / OWNER 관련 변경을 OWNER 가 아닌 사람이 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_\n- `GEN-022` — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님 _(Request origin is not allowed.)_"
+            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / 멤버지만 OWNER·ADMIN 이 아니다, 또는 OWNER 관련 변경을 OWNER 가 아닌 사람이 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_\n- `GEN-022` — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님 _(Request origin is not allowed.)_"
           },
           "404" : {
             "content" : {
               "application/json" : {
                 "examples" : {
                   "GEN-031" : {
-                    "summary" : "GEN-031 — 없는 공간·멤버",
+                    "summary" : "GEN-031 — 없는 공간·멤버이거나 내가 멤버가 아니다",
                     "value" : {
                       "code" : "GEN-031",
                       "message" : "Resource not found.",
@@ -26908,7 +26908,7 @@
                 }
               }
             },
-            "description" : "- `GEN-031` — 없는 공간·멤버 _(Resource not found.)_"
+            "description" : "- `GEN-031` — 없는 공간·멤버이거나 내가 멤버가 아니다 _(Resource not found.)_"
           },
           "409" : {
             "content" : {
@@ -27897,7 +27897,7 @@
     },
     "/api/harucut/change/password" : {
       "patch" : {
-        "description" : "로그인한 상태에서 현재 비밀번호를 확인하고 바꾼다.\n\n**소셜 계정에는 이 메뉴를 보여주지 말 것.** `GET /api/auth/user/info` 의 `loginPlatform`\n이 `HARUCUT` 이 아니면 비밀번호가 없다. 그래도 호출하면 `AUTH-008` 이다.\n\n재설정과 달리 **여기서는 세션을 끊지 않는다.** 본인이 현재 비밀번호를 알고 있는 상황이라\n다른 기기를 강제로 로그아웃시킬 이유가 없다고 봤다.\n",
+        "description" : "로그인한 상태에서 현재 비밀번호를 확인하고 바꾼다.\n\n**소셜 계정에는 이 메뉴를 보여주지 말 것.** `GET /api/auth/user/info` 의 `loginPlatform`\n이 `HARUCUT` 이 아니면 비밀번호가 없다. 그래도 호출하면 `AUTH-008` 이다.\n\n재설정과 마찬가지로 **이 기기를 포함한 모든 기기의 세션을 끊는다.** 비밀번호를 바꾼 이유가 탈취일 수\n있어서다. access 토큰은 만료(30분)까지 유효하고, 그 뒤에는 다시 로그인해야 한다.\n",
         "operationId" : "changePassword",
         "requestBody" : {
           "content" : {

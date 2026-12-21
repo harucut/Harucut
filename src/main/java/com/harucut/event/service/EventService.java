@@ -37,6 +37,7 @@ import com.harucut.workspace.entity.Workspace;
 import com.harucut.workspace.enums.WorkspaceRole;
 import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.WorkspaceService;
+import com.harucut.common.utils.Times;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
@@ -50,7 +51,6 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -68,10 +68,7 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class EventService {
 
-    private static final Set<WorkspaceRole> OPERATOR_ROLES = Set.of(WorkspaceRole.OWNER, WorkspaceRole.ADMIN);
-    // 공간의 행사 목록·행사 만들기를 부를 수 있는 역할 — OPERATOR 는 그 안에서 다시 배정·프로젝트 권한으로 거른다
     private static final Set<String> THEME_ONLY_KEYS = Set.of("theme", "frames");
-    private static final Set<WorkspaceRole> MEMBER_OPERATOR_ROLES = Set.of(WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.OPERATOR);
     private static final Pattern SLUG = Pattern.compile("^[a-z0-9-]{3,40}$");
 
     private final EventRepository eventRepository;
@@ -98,8 +95,8 @@ public class EventService {
     private final ProjectMembershipRepository projectMembershipRepository;
 
     public EventResponse create(String publicId, String workspacePublicId, EventSettings settings) {
-        User user = getUser(publicId);
-        Workspace workspace = workspaceService.requireRole(workspacePublicId, user.getId(), MEMBER_OPERATOR_ROLES);
+        User user = userRepository.getByPublicId(publicId);
+        Workspace workspace = workspaceService.requireRole(workspacePublicId, user.getId(), WorkspaceRole.OPERATORS);
         if (workspace.isPersonal()) {
             // 개인 공간은 회원 탈퇴 때 통째로 지워진다 — 행사 사진을 개인 탈퇴로 연쇄 삭제하지 않는다(R5 14절)
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "행사는 조직 공간에만 만들 수 있습니다.");
@@ -170,8 +167,8 @@ public class EventService {
 
     @Transactional(readOnly = true)
     public List<EventResponse> list(String publicId, String workspacePublicId) {
-        User user = getUser(publicId);
-        Workspace workspace = workspaceService.requireRole(workspacePublicId, user.getId(), MEMBER_OPERATOR_ROLES);
+        User user = userRepository.getByPublicId(publicId);
+        Workspace workspace = workspaceService.requireRole(workspacePublicId, user.getId(), WorkspaceRole.OPERATORS);
         boolean admin = isAdmin(workspace.getId(), user.getId());
         // OPERATOR 는 운영 권한(행사·프로젝트)이 하나라도 있는 행사만
         return eventRepository.findAllByWorkspaceIdOrderByCreatedAtDesc(workspace.getId()).stream()
@@ -301,8 +298,8 @@ public class EventService {
         }
 
         EventSettings typed = settingsResolver.typed(settings, EventSettings.class);
-        LocalDateTime starts = settings.has("captureStartsAt") ? local(typed.captureStartsAt()) : event.getCaptureStartsAt();
-        LocalDateTime ends = settings.has("captureEndsAt") ? local(typed.captureEndsAt()) : event.getCaptureEndsAt();
+        LocalDateTime starts = settings.has("captureStartsAt") ? Times.local(typed.captureStartsAt(), clock) : event.getCaptureStartsAt();
+        LocalDateTime ends = settings.has("captureEndsAt") ? Times.local(typed.captureEndsAt(), clock) : event.getCaptureEndsAt();
         if (starts != null && ends != null && !ends.isAfter(starts)) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "촬영 종료는 시작보다 뒤여야 합니다.");
         }
@@ -524,13 +521,13 @@ public class EventService {
     public Event requireOperable(String userPublicId, Long eventId) {
         Event event = eventRepository.findById(eventId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-        accessPolicy.requireOperation(event, getUser(userPublicId).getId(), OperationPermission.MANAGE_BOOTH);
+        accessPolicy.requireOperation(event, userRepository.getByPublicId(userPublicId).getId(), OperationPermission.MANAGE_BOOTH);
         return event;
     }
 
     // 운영 관문 — operation 이 null 이면 운영 권한이 하나라도 있으면 된다(조회·미리보기)
     private Operated operate(String publicId, String eventId, OperationPermission operation) {
-        User user = getUser(publicId);
+        User user = userRepository.getByPublicId(publicId);
         Event event = eventRepository.findByPublicId(eventId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         EventAccessPolicy.Access access = accessPolicy.requireOperation(event, user.getId(), operation);
@@ -539,7 +536,7 @@ public class EventService {
     }
 
     private boolean isAdmin(Long workspaceId, Long userId) {
-        return workspaceService.roleOf(workspaceId, userId).filter(OPERATOR_ROLES::contains).isPresent();
+        return workspaceService.roleOf(workspaceId, userId).filter(WorkspaceRole.ADMINS::contains).isPresent();
     }
 
     // OPERATOR 가 프로젝트 단위로 행사를 만들 수 있는가 — 그 프로젝트의 MANAGE_EVENT. 아니면 403 GEN-021
@@ -630,7 +627,7 @@ public class EventService {
         EffectiveSettingsResolver.Effective effective = resolved.effective();
         InheritableSettings values = effective.values();
         return new EventSettings(event.getName(), event.getSlug(),
-                offset(event.getCaptureStartsAt()), offset(event.getCaptureEndsAt()), effective.timezone(),
+                Times.offset(event.getCaptureStartsAt(), clock), Times.offset(event.getCaptureEndsAt(), clock), effective.timezone(),
                 effective.byodEnabled(), effective.boothEnabled(), effective.resultRetentionDays(),
                 effective.orEmpty(values.allowedLayouts()), effective.orEmpty(values.frames()),
                 effective.orEmpty(values.consentItems()), values.theme(),
@@ -645,14 +642,6 @@ public class EventService {
 
     private String write(EventExperienceDocument document) {
         return objectMapper.writeValueAsString(document);
-    }
-
-    private LocalDateTime local(OffsetDateTime value) {
-        return value == null ? null : value.atZoneSameInstant(clock.getZone()).toLocalDateTime();
-    }
-
-    private OffsetDateTime offset(LocalDateTime value) {
-        return value == null ? null : value.atZone(clock.getZone()).toOffsetDateTime();
     }
 
     private static String requireText(String value, String field) {
@@ -680,11 +669,6 @@ public class EventService {
 
     private static Map<String, String> violation(String field, String reason) {
         return Map.of("field", field, "reason", reason);
-    }
-
-    private User getUser(String publicId) {
-        return userRepository.findByPublicId(publicId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
     }
 
     private record Operated(User user, Event event, Workspace workspace, boolean admin, Set<OperationPermission> operations) {

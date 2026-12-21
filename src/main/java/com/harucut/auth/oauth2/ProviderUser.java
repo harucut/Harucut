@@ -18,15 +18,9 @@ public record ProviderUser(
 
     public static ProviderUser from(Provider provider, Map<String, Object> attributes) {
         return switch (provider) {
-            case GOOGLE, APPLE -> new ProviderUser(provider,
-                    string(attributes, "sub"),
-                    string(attributes, "email"),
-                    string(attributes, "name"));
+            case GOOGLE, APPLE -> oidc(provider, attributes, "name");
 
-            case KAKAO -> new ProviderUser(provider,
-                    string(attributes, "sub"),
-                    string(attributes, "email"),
-                    string(attributes, "nickname"));
+            case KAKAO -> oidc(provider, attributes, "nickname");
 
             case NAVER -> {
                 Map<?, ?> response = nested(attributes, "response");
@@ -38,6 +32,13 @@ public record ProviderUser(
 
             case HARUCUT -> throw new IllegalArgumentException("HARUCUT은 소셜 제공자가 아니다");
         };
+    }
+
+    private static ProviderUser oidc(Provider provider, Map<String, Object> attributes, String nameKey) {
+        return new ProviderUser(provider,
+                string(attributes, "sub"),
+                string(attributes, "email"),
+                string(attributes, nameKey));
     }
 
     private static String resolveUsername(String nickname, String email) {

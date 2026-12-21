@@ -30,6 +30,7 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.*;
 import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.anyString;
 
 @ExtendWith(MockitoExtension.class)
 class PasswordResetServiceTest {
@@ -78,7 +79,7 @@ class PasswordResetServiceTest {
     class SendResetCode {
 
         @Test
-        @DisplayName("생성한 코드를 email:reset:code 키로 저장한다")
+        @DisplayName("생성한 코드를 계정 주소로 저장한다")
         void storesCodeWithTtl() {
             givenCooldownAcquired();
             givenRegistered(true);
@@ -246,6 +247,21 @@ class PasswordResetServiceTest {
         @DisplayName("코드가 틀리면 AUTH-003을 던지되 재시도할 수 있게 code를 남긴다")
         void wrongCodeKeepsCodeForRetry() {
             givenUser();
+            given(repository.findCode(EMAIL)).willReturn(Optional.of("ZZZZZZ"));
+
+            assertThatThrownBy(() -> service.verifyResetCode(EMAIL, CODE))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(AuthErrorCode.INVALID_VERIFICATION_CODE);
+
+            then(repository).should(never()).removeCode(any());
+            then(repository).should(never()).saveToken(any(), any());
+        }
+
+        @Test
+        @DisplayName("저장된 코드가 없으면(만료) AUTH-003을 던진다")
+        void missingCodeRejected() {
+            givenUser();
             given(repository.findCode(EMAIL)).willReturn(Optional.empty());
 
             assertThatThrownBy(() -> service.verifyResetCode(EMAIL, CODE))
@@ -339,29 +355,29 @@ class PasswordResetServiceTest {
     @Test
     @DisplayName("재설정 코드를 틀린 횟수가 상한을 넘으면 코드를 지우고 AUTH-040 — 대입으로 계정을 뺏지 못한다")
     void removesResetCodeWhenMissesExceeded() {
-        org.mockito.BDDMockito.given(userRepository.findByProviderAndEmail(com.harucut.user.enums.Provider.HARUCUT, "a@b.c"))
-                .willReturn(java.util.Optional.of(UserFixtures.localUser("a@b.c", "$2a$04$hash")));
-        org.mockito.BDDMockito.given(repository.findCode("a@b.c")).willReturn(java.util.Optional.of("ABCDEF"));
-        org.mockito.BDDMockito.given(emailRateLimit.codeAttemptsExceeded("a@b.c")).willReturn(true);
+        given(userRepository.findByProviderAndEmail(Provider.HARUCUT, "a@b.c"))
+                .willReturn(Optional.of(UserFixtures.localUser("a@b.c", "$2a$04$hash")));
+        given(repository.findCode("a@b.c")).willReturn(Optional.of("ABCDEF"));
+        given(emailRateLimit.codeAttemptsExceeded("a@b.c")).willReturn(true);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.verifyResetCode("a@b.c", "ZZZZZZ"))
-                .isInstanceOf(com.harucut.common.exception.BusinessException.class)
+        assertThatThrownBy(() -> service.verifyResetCode("a@b.c", "ZZZZZZ"))
+                .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Too many");
-        org.mockito.BDDMockito.then(repository).should().removeCode("a@b.c");
-        org.mockito.BDDMockito.then(repository).should(org.mockito.Mockito.never()).saveToken(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+        then(repository).should().removeCode("a@b.c");
+        then(repository).should(never()).saveToken(anyString(), anyString());
     }
 
     @Test
     @DisplayName("일일 발송 상한을 넘으면 이미 보낸 재설정 코드를 덮어쓰지 않고 GEN-061")
     void dailyLimitKeepsExistingResetCode() {
-        org.mockito.BDDMockito.given(emailRateLimit.tryAcquireCooldown("a@b.c")).willReturn(true);
-        org.mockito.BDDMockito.given(userRepository.findByProviderAndEmail(com.harucut.user.enums.Provider.HARUCUT, "a@b.c"))
-                .willReturn(java.util.Optional.of(UserFixtures.localUser("a@b.c", "$2a$04$hash")));
-        org.mockito.BDDMockito.given(emailRateLimit.dailySendLimitExceeded()).willReturn(true);
+        given(emailRateLimit.tryAcquireCooldown("a@b.c")).willReturn(true);
+        given(userRepository.findByProviderAndEmail(Provider.HARUCUT, "a@b.c"))
+                .willReturn(Optional.of(UserFixtures.localUser("a@b.c", "$2a$04$hash")));
+        given(emailRateLimit.dailySendLimitExceeded()).willReturn(true);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.sendResetCode("a@b.c"))
-                .isInstanceOf(com.harucut.common.exception.BusinessException.class);
-        org.mockito.BDDMockito.then(repository).should(org.mockito.Mockito.never()).saveCode(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
-        org.mockito.BDDMockito.then(emailRateLimit).should().releaseCooldown("a@b.c");
+        assertThatThrownBy(() -> service.sendResetCode("a@b.c"))
+                .isInstanceOf(BusinessException.class);
+        then(repository).should(never()).saveCode(anyString(), anyString());
+        then(emailRateLimit).should().releaseCooldown("a@b.c");
     }
 }

@@ -313,7 +313,7 @@ class FrameComponentAssemblerTest {
             FrameCreateRequest request = new FrameCreateRequest("제목", null, PREVIEW_KEY, FrameType.CLASSIC,
                     null, null, new BackgroundAttributes.Color("#FFFFFF"), null, layers);
 
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> tight.assembleOwned(owner, request))
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> tight.assembleOwned(owner, request, null))
                     .isInstanceOf(BusinessException.class)
                     .extracting("errorCode").isEqualTo(FrameErrorCode.SPEC_TOO_LARGE);
         }
@@ -483,7 +483,7 @@ class FrameComponentAssemblerTest {
                     FrameType.CLASSIC, null, null, new BackgroundAttributes.Color("#FFF"),
                     List.of(true, false, false, true), null);
 
-            Frame frame = assembler.assembleOwned(user, request);
+            Frame frame = assembler.assembleOwned(user, request, null);
 
             assertThat(frame.getUser()).isSameAs(user);
             assertThat(frame.isSystem()).isFalse();
@@ -534,7 +534,7 @@ class FrameComponentAssemblerTest {
             given(frameAssetManager.normalizeSource(eq(ComponentType.PHOTO), eq("uploads/new1.png"), any()))
                     .willReturn("uploads/new1.png");
 
-            assembler.replaceContent(frame, request);
+            assembler.replaceContent(frame, request, frame.getUser());
 
             ArgumentCaptor<Collection<String>> captor = ArgumentCaptor.captor();
             then(frameAssetManager).should().deleteAfterCommit(captor.capture());
@@ -566,7 +566,7 @@ class FrameComponentAssemblerTest {
             given(frameAssetManager.normalizeImageKey(eq("uploads/text-kept.png"), any()))
                     .willReturn("uploads/text-kept.png");
 
-            assembler.replaceContent(frame, request);
+            assembler.replaceContent(frame, request, frame.getUser());
 
             ArgumentCaptor<Collection<String>> captor = ArgumentCaptor.captor();
             then(frameAssetManager).should().deleteAfterCommit(captor.capture());
@@ -588,7 +588,7 @@ class FrameComponentAssemblerTest {
             given(frameAssetManager.normalizeSource(eq(ComponentType.PHOTO), eq("uploads/kept.png"), any()))
                     .willReturn("uploads/kept.png");
 
-            assembler.replaceContent(frame, request);
+            assembler.replaceContent(frame, request, frame.getUser());
 
             then(frameAssetManager).should(never()).deleteAfterCommit(any());
         }
@@ -604,7 +604,7 @@ class FrameComponentAssemblerTest {
                     List.of(false, true, true, false), null);
             given(frameAssetManager.normalizeImageKey(eq(PREVIEW_KEY), any())).willReturn(PREVIEW_KEY);
 
-            assembler.replaceContent(frame, request);
+            assembler.replaceContent(frame, request, frame.getUser());
 
             assertThat(frame.getCellCutouts()).containsExactly(false, true, true, false);
         }

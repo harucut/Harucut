@@ -1,18 +1,17 @@
 package com.harucut.isolation;
 
+import com.harucut.support.ComposeFixtures;
+import com.harucut.support.EventFixtures;
+import com.harucut.support.AccessCookies;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.entity.Event;
 import com.harucut.event.enums.OperationPermission;
 import com.harucut.event.enums.PhotoPermission;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.EventGrantService;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.enums.FrameType;
-import com.harucut.media.compose.ComposeSpec;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.enums.ComposeStatus;
 import com.harucut.media.repository.ComposeJobRepository;
@@ -46,17 +45,13 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -185,23 +180,14 @@ class RoleBoundaryIsolationTest {
     @Test
     @DisplayName("플랫폼 관리자가 아니면 /api/admin 은 공간 OWNER 라도 전부 403 — 계약의 관리자 경로 전수")
     void adminPathsNeedPlatformAdmin() throws IOException {
-        JsonNode paths = objectMapper.readTree(Files.readString(Path.of("docs/api/openapi.generated.json"))).path("paths");
         List<String> violations = new ArrayList<>();
         int checked = 0;
-        for (Map.Entry<String, JsonNode> path : paths.properties()) {
-            if (!path.getKey().startsWith("/api/admin")) {
-                continue;
-            }
-            for (Map.Entry<String, JsonNode> operation : path.getValue().properties()) {
-                if (!Set.of("get", "post", "put", "patch", "delete").contains(operation.getKey())) {
-                    continue;
-                }
-                String uri = path.getKey().replaceAll("\\{\\w+}", "1");
-                MvcTestResult result = call(owner, operation.getKey().toUpperCase(), uri);
-                checked++;
-                if (result.getResponse().getStatus() != 403) {
-                    violations.add(operation.getKey().toUpperCase() + " " + path.getKey() + " → " + result.getResponse().getStatus());
-                }
+        for (ApiContract.Endpoint endpoint : ApiContract.endpoints(objectMapper, path -> path.startsWith("/api/admin"))) {
+            String uri = endpoint.template().replaceAll("\\{\\w+}", "1");
+            MvcTestResult result = call(owner, endpoint.method().toUpperCase(), uri);
+            checked++;
+            if (result.getResponse().getStatus() != 403) {
+                violations.add(endpoint.key() + " → " + result.getResponse().getStatus());
             }
         }
         assertThat(checked).isGreaterThan(20);
@@ -210,7 +196,7 @@ class RoleBoundaryIsolationTest {
 
     private String event(String name, String slug, String projectId) {
         EventResponse created = eventService.create(owner.getPublicId(), workspace,
-                new EventSettings(name, slug, null, null, null, null, null, null, null, null, null, null, projectId, null));
+                EventFixtures.settings(name, slug, projectId));
         return created.eventId();
     }
 
@@ -219,8 +205,7 @@ class RoleBoundaryIsolationTest {
         Participant participant = participantRepository.save(Participant.byod(event.getId()));
         ComposeJob job = composeJobRepository.save(ComposeJob.forParticipant(participant.getId(), "uploads/events/w/", 1L,
                 "w-" + eventPublicId, List.of("a", "b", "c", "d"),
-                new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#FFF"), FrameType.CLASSIC.getLayout().slots(),
-                        List.of(false, false, false, false), List.of()),
+                ComposeFixtures.spec(),
                 event.getId(), null, null, 41L));
         composeJobRepository.markDone(job.getId(), "uploads/events/w/results/" + job.getId() + ".jpg", ComposeStatus.PENDING, ComposeStatus.DONE);
         return job.getId();
@@ -238,8 +223,7 @@ class RoleBoundaryIsolationTest {
 
     private MvcTestResult call(User user, String method, String uri) {
         var request = mvc.method(HttpMethod.valueOf(method)).uri(uri)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + jwtTokenService
-                        .createAccessToken(user.getPublicId(), user.getUserRole(), user.getUserStatus()).value());
+                .header(HttpHeaders.AUTHORIZATION, AccessCookies.bearer(jwtTokenService, user));
         if (!method.equals("GET") && !method.equals("DELETE")) {
             request = request.contentType("application/json").content("{}");
         }

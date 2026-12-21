@@ -116,9 +116,6 @@ public final class ParticipantDtos {
             String idempotencyKey,
             @Valid @Schema(description = "자유 문구(행사가 허용할 때만) — 없으면 프레임 그대로 합성한다") FreeText freeText
     ) {
-        public ComposeRequest(String captureRunId, Long frameVersionId, List<String> sourceAssetIds, String idempotencyKey) {
-            this(captureRunId, frameVersionId, sourceAssetIds, idempotencyKey, null);
-        }
     }
 
     @Schema(description = "참가자 자유 문구 — 문자열과 스타일 id 만. 서버가 구워 합성한다(R5 D06)")

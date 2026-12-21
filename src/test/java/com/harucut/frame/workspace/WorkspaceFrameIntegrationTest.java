@@ -1,5 +1,7 @@
 package com.harucut.frame.workspace;
 
+import com.harucut.support.Images;
+import static com.harucut.support.Images.png;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.frame.exception.FrameErrorCode;
 import com.harucut.common.exception.GlobalErrorCode;
@@ -16,7 +18,6 @@ import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.media.dto.ComposeRequest;
 import com.harucut.media.service.ComposeService;
-import com.harucut.storage.dto.StoredObject;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.user.entity.User;
@@ -36,12 +37,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.List;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -81,8 +78,7 @@ class WorkspaceFrameIntegrationTest {
     @BeforeEach
     void setUp() throws IOException {
         byte[] png = png();
-        given(fileStorageService.head(anyString())).willReturn(Optional.of(new StoredObject(png.length, "image/png")));
-        given(fileStorageService.downloadBytes(anyString())).willReturn(png);
+        Images.stubStored(fileStorageService, png);
         given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
 
         owner = userRepository.save(User.localUser("owner@harucut.com", "e", "owner"));
@@ -291,11 +287,5 @@ class WorkspaceFrameIntegrationTest {
     private static void assertNotFound(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
         assertThatThrownBy(call).isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(GlobalErrorCode.NOT_FOUND);
-    }
-
-    private static byte[] png() throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImageIO.write(new BufferedImage(64, 64, BufferedImage.TYPE_INT_RGB), "png", out);
-        return out.toByteArray();
     }
 }

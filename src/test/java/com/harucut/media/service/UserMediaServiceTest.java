@@ -1,5 +1,6 @@
 package com.harucut.media.service;
 
+import com.harucut.support.UserFixtures;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.common.response.PageResponse;
@@ -89,14 +90,13 @@ class UserMediaServiceTest {
     void setUp() {
         userMediaService = new UserMediaService(userRepository, userMediaRepository,
                 fileStorageService, mediaSubscriptionPolicy, s3Deleter, mediaShareRepository, CLOCK);
-        user = User.localUser("owner@harucut.com", "encoded", "소유자");
-        ReflectionTestUtils.setField(user, "id", 1L);
+        user = UserFixtures.withId(User.localUser("owner@harucut.com", "encoded", "소유자"), 1L);
     }
 
     @Test
     @DisplayName("사용자가 없으면 GEN-031이다")
     void unknownUser() {
-        given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.empty());
+        given(userRepository.getByPublicId(PUBLIC_ID)).willThrow(new BusinessException(GlobalErrorCode.NOT_FOUND));
 
         assertThatThrownBy(() -> userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null, null, null, null))
                 .isInstanceOf(BusinessException.class)
@@ -112,7 +112,7 @@ class UserMediaServiceTest {
         @DisplayName("cutoff가 없으면(무제한) 전체 쿼리를 쓰고 항목마다 보기·다운로드 URL이 둘 다 붙는다")
         void unlimitedUsesFullQuery() {
             UserMedia media = media();
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(mediaSubscriptionPolicy.resolveHistoryCutoff(1L)).willReturn(null);
             given(userMediaRepository.search(eq(user), isNull(), isNull(), isNull(), any(Pageable.class)))
                     .willReturn(new PageImpl<>(List.of(media), PageRequest.of(0, 10), 1));
@@ -134,7 +134,7 @@ class UserMediaServiceTest {
         @DisplayName("thumbnailKey가 있으면 thumbnailUrl도 plain GET으로 서명된다")
         void thumbnailSignedWhenPresent() {
             UserMedia media = mediaWithThumbnail();
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(mediaSubscriptionPolicy.resolveHistoryCutoff(1L)).willReturn(null);
             given(userMediaRepository.search(eq(user), isNull(), isNull(), isNull(), any(Pageable.class)))
                     .willReturn(new PageImpl<>(List.of(media), PageRequest.of(0, 10), 1));
@@ -152,7 +152,7 @@ class UserMediaServiceTest {
         @DisplayName("cutoff가 있으면 기간 쿼리를 쓰고 cutoff가 그대로 전달된다")
         void limitedUsesCutoffQuery() {
             LocalDateTime cutoff = LocalDateTime.of(2026, 7, 19, 10, 0);
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(mediaSubscriptionPolicy.resolveHistoryCutoff(1L)).willReturn(cutoff);
             given(userMediaRepository.search(
                     eq(user), isNull(), eq(cutoff), isNull(), any(Pageable.class)))
@@ -166,7 +166,7 @@ class UserMediaServiceTest {
         @Test
         @DisplayName("month가 있으면 그 달 1일 0시 ~ 다음 달 1일 0시 범위 쿼리를 쓴다")
         void monthUsesRangeQuery() {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(mediaSubscriptionPolicy.resolveHistoryCutoff(1L)).willReturn(null);
             given(userMediaRepository.search(
                     eq(user), isNull(), eq(LocalDateTime.of(2026, 12, 1, 0, 0)), eq(LocalDateTime.of(2027, 1, 1, 0, 0)), any(Pageable.class)))
@@ -179,7 +179,7 @@ class UserMediaServiceTest {
         @DisplayName("보관 기간 cutoff가 그 달 안이면 cutoff부터, 그 달 전이면 1일부터")
         void monthStartsAtLaterOfCutoffAndFirstDay() {
             LocalDateTime cutoff = LocalDateTime.of(2026, 12, 10, 9, 30);
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(mediaSubscriptionPolicy.resolveHistoryCutoff(1L)).willReturn(cutoff);
             given(userMediaRepository.search(
                     any(), isNull(), any(), any(), any(Pageable.class)))
@@ -198,7 +198,7 @@ class UserMediaServiceTest {
         @ValueSource(strings = {"2026-1", "2026-13", "2026-00", "2026/12", "202612", "", "+12026-01", "2026-12-01"})
         @DisplayName("month가 YYYY-MM이 아니면 GEN-002이고 쿼리는 나가지 않는다")
         void invalidMonthRejected(String month) {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
 
             assertThatThrownBy(() -> userMediaService.getMyMedia(PUBLIC_ID, 0, 10, month, null, null, null))
                     .isInstanceOf(BusinessException.class)
@@ -210,7 +210,7 @@ class UserMediaServiceTest {
         @Test
         @DisplayName("page가 음수면 GEN-002이고 쿼리는 나가지 않는다")
         void negativePageRejected() {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
 
             assertThatThrownBy(() -> userMediaService.getMyMedia(PUBLIC_ID, -1, 10, null, null, null, null))
                     .isInstanceOf(BusinessException.class)
@@ -229,7 +229,7 @@ class UserMediaServiceTest {
         @DisplayName("내 미디어면 기간 검사를 거쳐 서명 URL을 돌려준다")
         void returnsSignedUrl() {
             UserMedia media = media();
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(userMediaRepository.findByIdAndUser(MEDIA_ID, user)).willReturn(Optional.of(media));
             given(fileStorageService.generatePresignedDownloadUrl(KEY, "이름.png")).willReturn(SIGNED_URL);
 
@@ -241,7 +241,7 @@ class UserMediaServiceTest {
         @Test
         @DisplayName("남의 것이든 없는 것이든 GEN-031이고 서명하지 않는다")
         void hiddenWhenNotMine() {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(userMediaRepository.findByIdAndUser(MEDIA_ID, user)).willReturn(Optional.empty());
 
             assertThatThrownBy(() -> userMediaService.getDownloadUrl(PUBLIC_ID, MEDIA_ID))
@@ -256,7 +256,7 @@ class UserMediaServiceTest {
         @DisplayName("기간이 지났으면 SUBS-002이고 서명하지 않는다")
         void retentionExpired() {
             UserMedia media = media();
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(userMediaRepository.findByIdAndUser(MEDIA_ID, user)).willReturn(Optional.of(media));
             willThrow(new BusinessException(SubscriptionErrorCode.PLAN_HISTORY_RETENTION_EXCEEDED))
                     .given(mediaSubscriptionPolicy).assertHistoryAccessible(1L, CREATED);
@@ -278,7 +278,7 @@ class UserMediaServiceTest {
         @DisplayName("정제기를 거친 이름으로 바뀐다 — 확장자는 key에서 붙는다")
         void renamesThroughSanitizer() {
             UserMedia media = media();
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(userMediaRepository.findByIdAndUser(MEDIA_ID, user)).willReturn(Optional.of(media));
             given(fileStorageService.generatePresignedGetUrl(KEY)).willReturn(VIEW_URL);
             given(fileStorageService.generatePresignedDownloadUrl(KEY, "my_holiday_photo.png"))
@@ -296,7 +296,7 @@ class UserMediaServiceTest {
         @DisplayName("기간이 지났으면 SUBS-002이고 이름이 바뀌지 않는다")
         void retentionExpiredKeepsName() {
             UserMedia media = media();
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(userMediaRepository.findByIdAndUser(MEDIA_ID, user)).willReturn(Optional.of(media));
             willThrow(new BusinessException(SubscriptionErrorCode.PLAN_HISTORY_RETENTION_EXCEEDED))
                     .given(mediaSubscriptionPolicy).assertHistoryAccessible(1L, CREATED);
@@ -316,7 +316,7 @@ class UserMediaServiceTest {
         @DisplayName("S3 삭제를 예약한 다음 공유 링크(FK)·행 순서로 지운다 — 기간 검사는 없다")
         void deletesWithS3Reservation() {
             UserMedia media = media();
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(userMediaRepository.findByIdAndUser(MEDIA_ID, user)).willReturn(Optional.of(media));
 
             userMediaService.deleteMedia(PUBLIC_ID, MEDIA_ID);
@@ -333,7 +333,7 @@ class UserMediaServiceTest {
         @DisplayName("썸네일이 있으면 원본과 썸네일 둘 다 삭제 예약된다")
         void deletesThumbnailToo() {
             UserMedia media = mediaWithThumbnail();
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(userMediaRepository.findByIdAndUser(MEDIA_ID, user)).willReturn(Optional.of(media));
 
             userMediaService.deleteMedia(PUBLIC_ID, MEDIA_ID);
@@ -344,7 +344,7 @@ class UserMediaServiceTest {
         @Test
         @DisplayName("남의 것이든 없는 것이든 GEN-031이고 아무것도 지워지지 않는다")
         void hiddenNothingDeleted() {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(userMediaRepository.findByIdAndUser(MEDIA_ID, user)).willReturn(Optional.empty());
 
             assertThatThrownBy(() -> userMediaService.deleteMedia(PUBLIC_ID, MEDIA_ID))
@@ -380,7 +380,7 @@ class UserMediaServiceTest {
 
         @BeforeEach
         void ownedMedia() {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
         }
 
         @Test

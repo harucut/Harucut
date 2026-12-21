@@ -1,19 +1,19 @@
 package com.harucut.isolation;
 
+import com.harucut.support.Images;
+import static com.harucut.support.Images.png;
+import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventFixtures;
+import static com.harucut.support.ApiAssertions.data;
 import com.harucut.booth.service.BoothDeviceService;
 import com.harucut.config.RateLimiter;
 import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.storage.dto.PresignedPut;
-import com.harucut.storage.dto.StoredObject;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.support.TestEntitlements;
@@ -35,26 +35,16 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -78,8 +68,6 @@ class CrossEventCredentialIsolationTest {
 
     private static final String BOOTH = "X-Booth-Token";
     private static final String PARTICIPANT = "X-Participant-Token";
-    private static final Pattern PATH_VARIABLE = Pattern.compile("\\{(\\w+)}");
-    private static final Set<String> METHODS = Set.of("get", "post", "put", "patch", "delete");
 
     @Autowired private MockMvcTester mvc;
     @Autowired private ObjectMapper objectMapper;
@@ -112,8 +100,7 @@ class CrossEventCredentialIsolationTest {
                 .willReturn(new PresignedPut("https://s3/put", Map.of(), Instant.now().plusSeconds(600)));
         given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
         given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/get");
-        given(fileStorageService.head(anyString())).willReturn(Optional.of(new StoredObject(png.length, "image/png")));
-        given(fileStorageService.downloadBytes(anyString())).willReturn(png);
+        Images.stubStored(fileStorageService, png);
 
         Live a = live("a@a.com", "A사", "a-live");
         Live b = live("b@b.com", "B사", "b-live");
@@ -163,7 +150,7 @@ class CrossEventCredentialIsolationTest {
     void foreignEventIdsWithEventCredentials() throws IOException {
         List<String> violations = new ArrayList<>();
         int checked = 0;
-        for (Endpoint endpoint : contract()) {
+        for (ApiContract.Endpoint endpoint : contract()) {
             String header = endpoint.template().startsWith("/api/booth/") ? BOOTH : PARTICIPANT;
             String token = header.equals(BOOTH) ? boothA : participantA;
             String body = bodies.get(endpoint.key());
@@ -171,7 +158,7 @@ class CrossEventCredentialIsolationTest {
                 violations.add(endpoint.key() + " — 본문 견본이 없다(bodies 에 B 기준 유효 본문을 더할 것)");
                 continue;
             }
-            var request = mvc.method(HttpMethod.valueOf(endpoint.method().toUpperCase())).uri(resolve(endpoint))
+            var request = mvc.method(HttpMethod.valueOf(endpoint.method().toUpperCase())).uri(ApiContract.resolve(endpoint, ids::get, ids::get))
                     .header(header, token);
             if (body != null) {
                 request = request.contentType(MediaType.APPLICATION_JSON).content(body);
@@ -191,76 +178,23 @@ class CrossEventCredentialIsolationTest {
         assertThat(violations).isEmpty();
     }
 
-    record Endpoint(String method, String template, boolean hasBody, List<String> requiredQuery) {
-        String key() {
-            return method.toUpperCase() + " " + template;
-        }
-    }
-
     // 참가·부스 API 중 경로에 B 의 id 를 넣을 수 있는 것 전부
-    private List<Endpoint> contract() throws IOException {
-        JsonNode paths = objectMapper.readTree(Files.readString(Path.of("docs/api/openapi.generated.json"))).path("paths");
-        List<Endpoint> endpoints = new ArrayList<>();
-        for (Map.Entry<String, JsonNode> path : paths.properties()) {
-            if (!path.getKey().startsWith("/api/participant/") && !path.getKey().startsWith("/api/booth/")
-                    || !path.getKey().contains("{")) {
-                continue;
-            }
-            for (Map.Entry<String, JsonNode> operation : path.getValue().properties()) {
-                if (METHODS.contains(operation.getKey())) {
-                    endpoints.add(new Endpoint(operation.getKey(), path.getKey(), operation.getValue().has("requestBody"),
-                            requiredQuery(operation.getValue())));
-                }
-            }
-        }
+    private List<ApiContract.Endpoint> contract() throws IOException {
+        List<ApiContract.Endpoint> endpoints = new ArrayList<>(ApiContract.endpoints(objectMapper,
+                path -> (path.startsWith("/api/participant/") || path.startsWith("/api/booth/")) && path.contains("{")));
         // 부스의 회차 닫기는 그 손님 세션을 끝낸다 — 참가 API 를 먼저 부른다(본문 검증용으로 B 자격으로 돌려도 순서가 맞게)
-        endpoints.sort(Comparator.comparing((Endpoint endpoint) -> endpoint.template().startsWith("/api/booth/")));
+        endpoints.sort(Comparator.comparing((ApiContract.Endpoint endpoint) -> endpoint.template().startsWith("/api/booth/")));
         return endpoints;
-    }
-
-    private String resolve(Endpoint endpoint) {
-        String template = endpoint.template();
-        Matcher matcher = PATH_VARIABLE.matcher(template);
-        StringBuilder uri = new StringBuilder();
-        while (matcher.find()) {
-            String value = ids.get(matcher.group(1));
-            if (value == null) {
-                throw new AssertionError(template + " — 처음 보는 경로 변수 {" + matcher.group(1) + "}: B 쪽 id 를 ids 에 더할 것");
-            }
-            matcher.appendReplacement(uri, Matcher.quoteReplacement(value));
-        }
-        matcher.appendTail(uri);
-        // 필수 쿼리 변수도 B 의 값으로
-        for (String name : endpoint.requiredQuery()) {
-            String value = ids.get(name);
-            if (value == null) {
-                throw new AssertionError(template + " — 처음 보는 필수 쿼리 변수 " + name + ": B 쪽 값을 ids 에 더할 것");
-            }
-            uri.append(uri.indexOf("?") < 0 ? '?' : '&').append(name).append('=').append(value);
-        }
-        return uri.toString();
-    }
-
-    private static List<String> requiredQuery(JsonNode operation) {
-        List<String> names = new ArrayList<>();
-        for (JsonNode parameter : operation.path("parameters")) {
-            if ("query".equals(parameter.path("in").asString()) && parameter.path("required").asBoolean()) {
-                names.add(parameter.path("name").asString());
-            }
-        }
-        return names;
     }
 
     private Live live(String email, String workspaceName, String slug) {
         User owner = userRepository.save(User.localUser(email, "e", workspaceName + " 오너"));
         WorkspaceResponse workspace = workspaceService.createOrganization(owner.getPublicId(), workspaceName);
         TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(workspace.workspaceId()).orElseThrow().getId());
-        Long frameId = frameService.createFrame(owner.getPublicId(), new FrameCreateRequest(workspaceName + " 프레임", null,
-                S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", FrameType.CLASSIC, null, null,
-                new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, workspace.workspaceId())).frameId();
+        Long frameId = frameService.createFrame(owner.getPublicId(), FrameFixtures.classic(workspaceName + " 프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", workspace.workspaceId())).frameId();
         Long frameVersionId = frameVersionService.publish(owner.getPublicId(), frameId).frameVersionId();
         EventResponse created = eventService.create(owner.getPublicId(), workspace.workspaceId(),
-                new EventSettings(workspaceName + " 행사", slug, null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings(workspaceName + " 행사", slug));
         eventService.patch(owner.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
                 objectMapper.valueToTree(Map.of(
                         "boothEnabled", true,
@@ -295,18 +229,7 @@ class CrossEventCredentialIsolationTest {
         return mvc.post().uri(uri).header(PARTICIPANT, token).contentType(MediaType.APPLICATION_JSON).content(json(body)).exchange();
     }
 
-    private JsonNode data(MvcTestResult result, int status) {
-        assertThat(result).hasStatus(status);
-        return objectMapper.readTree(result.getResponse().getContentAsByteArray()).path("data");
-    }
-
     private String json(Object value) {
         return objectMapper.writeValueAsString(value);
-    }
-
-    private static byte[] png() throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImageIO.write(new BufferedImage(64, 64, BufferedImage.TYPE_INT_RGB), "png", out);
-        return out.toByteArray();
     }
 }

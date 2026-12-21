@@ -1,5 +1,12 @@
 package com.harucut.booth;
 
+import com.harucut.support.Images;
+import static com.harucut.support.Images.png;
+import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventFixtures;
+import static com.harucut.support.ApiAssertions.assertCode;
+import static com.harucut.support.ApiAssertions.body;
+import static com.harucut.support.ApiAssertions.data;
 import com.harucut.booth.dto.BoothDtos;
 import com.harucut.booth.exception.BoothErrorCode;
 import com.harucut.booth.service.BoothDeviceService;
@@ -7,15 +14,10 @@ import com.harucut.common.exception.BusinessException;
 import com.harucut.config.RateLimiter;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.dto.FrameCreateRequest;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.storage.dto.PresignedPut;
-import com.harucut.storage.dto.StoredObject;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.user.entity.User;
@@ -40,16 +42,11 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -108,19 +105,16 @@ class BoothFlowIntegrationTest {
                 .willReturn(new PresignedPut("https://s3/put", Map.of(), Instant.now().plusSeconds(600)));
         given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
         given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/get-short");
-        given(fileStorageService.head(anyString())).willReturn(Optional.of(new StoredObject(png.length, "image/png")));
-        given(fileStorageService.downloadBytes(anyString())).willReturn(png);
+        Images.stubStored(fileStorageService, png);
 
         operator = userRepository.save(User.localUser("op@harucut.com", "encoded", "운영자"));
         WorkspaceResponse org = workspaceService.createOrganization(operator.getPublicId(), "웨딩팀");
         TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId());
-        Long frameId = frameService.createFrame(operator.getPublicId(), new FrameCreateRequest("프레임", null,
-                S3Keys.userRoot(operator.getPublicId()) + "frames/p.png", FrameType.CLASSIC, null, null,
-                new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId())).frameId();
+        Long frameId = frameService.createFrame(operator.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(operator.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
         frameVersionId = frameVersionService.publish(operator.getPublicId(), frameId).frameVersionId();
         String slug = "booth-" + UUID.randomUUID().toString().substring(0, 8);
         EventResponse created = eventService.create(operator.getPublicId(), org.workspaceId(),
-                new EventSettings("민지 ♥ 준호", slug, null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("민지 ♥ 준호", slug));
         eventService.patch(operator.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
                 objectMapper.valueToTree(Map.of(
                         "boothEnabled", true,
@@ -363,35 +357,9 @@ class BoothFlowIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)).exchange();
     }
 
-    private JsonNode data(MvcTestResult result, int status) {
-        JsonNode body = body(result);
-        assertThat(result.getResponse().getStatus()).as(body.toString()).isEqualTo(status);
-        return body.path("data");
-    }
-
-    private void assertCode(MvcTestResult result, int status, String code) {
-        JsonNode body = body(result);
-        assertThat(result.getResponse().getStatus()).as(body.toString()).isEqualTo(status);
-        assertThat(body.path("code").asString()).isEqualTo(code);
-    }
-
-    private JsonNode body(MvcTestResult result) {
-        try {
-            return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
     // 비밀 4자의 첫 글자를 다른 base32 문자로
     private static String flip(String secret) {
         char replaced = secret.charAt(0) == 'A' ? 'B' : 'A';
         return replaced + secret.substring(1);
-    }
-
-    private static byte[] png() throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImageIO.write(new BufferedImage(64, 64, BufferedImage.TYPE_INT_RGB), "png", out);
-        return out.toByteArray();
     }
 }

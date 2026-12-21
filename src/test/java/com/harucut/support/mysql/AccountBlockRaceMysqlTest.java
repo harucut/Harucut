@@ -10,18 +10,14 @@ import com.harucut.user.entity.User;
 import com.harucut.user.enums.UserStatus;
 import com.harucut.user.repository.UserRepository;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
 import java.util.List;
@@ -35,20 +31,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 관리자 두 명이 서로를 동시에 정지 — 행 잠금으로 줄을 서서 뒤에 온 쪽은 자기가 정지된 것을 보고 403 이다.
  * 교착도, 관리자 0명도 없어야 한다(「마지막 ADMIN 은 정지하지 못한다」를 이 판정이 지킨다).
  */
-@Tag("mysql")
-@Testcontainers
-@SpringBootTest(properties = {
-        "spring.flyway.enabled=true",
-        "spring.jpa.hibernate.ddl-auto=validate",
-})
-@ActiveProfiles("test")
+@MysqlTest
 @DisplayName("계정 정지 경쟁 — 실제 MySQL")
 class AccountBlockRaceMysqlTest {
 
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql();
 
     @Autowired private AdminUserService adminUserService;
     @Autowired private UserRepository userRepository;

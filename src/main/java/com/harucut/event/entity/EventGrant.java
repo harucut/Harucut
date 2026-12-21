@@ -60,10 +60,6 @@ public class EventGrant extends BaseEntity {
         return permissions.isEmpty() && operations.isEmpty();
     }
 
-    public boolean allows(PhotoPermission permission) {
-        return permissions.contains(permission);
-    }
-
     public void replace(Set<PhotoPermission> permissions) {
         this.permissions = permissions.isEmpty() ? EnumSet.noneOf(PhotoPermission.class) : EnumSet.copyOf(permissions);
     }

@@ -103,7 +103,6 @@ public class Entitlement extends BaseEntity {
     @Column(name = "revoke_reason", length = 500)
     private String revokeReason;
 
-    // 한도 알림(ADR-0009 §4-1) — 확정 사용량이 그 비율을 처음 넘은 시각. 조건부 UPDATE 로 한 번만 채운다
     // 행사 배분(자식)이면 부모 — 기업 총량 이용권(ADR-0009 §5). 자식의 기간·기능·계약은 부모를 따른다
     @Column(name = "parent_entitlement_id")
     private Long parentEntitlementId;
@@ -112,6 +111,7 @@ public class Entitlement extends BaseEntity {
     @Column(name = "allocated_quota", nullable = false)
     private int allocatedQuota;
 
+    // 한도 알림(ADR-0009 §4-1) — 확정 사용량이 그 비율을 처음 넘은 시각. 조건부 UPDATE 로 한 번만 채운다
     @Column(name = "notified_80_at")
     private LocalDateTime notified80At;
 

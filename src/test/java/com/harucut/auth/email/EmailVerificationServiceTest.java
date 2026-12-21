@@ -24,6 +24,7 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.*;
 import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.anyString;
 
 @ExtendWith(MockitoExtension.class)
 class EmailVerificationServiceTest {
@@ -64,7 +65,7 @@ class EmailVerificationServiceTest {
     class SendVerificationCode {
 
         @Test
-        @DisplayName("생성한 코드를 email:code 키에 5분 TTL로 저장한다")
+        @DisplayName("생성한 코드를 그 주소로 저장한다")
         void storesCodeWithTtl() {
             givenCooldownAcquired(EMAIL);
             given(userRepository.existsByProviderAndEmail(Provider.HARUCUT, EMAIL)).willReturn(false);
@@ -119,22 +120,7 @@ class EmailVerificationServiceTest {
         }
 
         @Test
-        @DisplayName("SMTP 전송이 실패하면 MailException을 AUTH-090으로 감싼다")
-        void wrapsMailFailure() {
-            givenCooldownAcquired(EMAIL);
-            given(userRepository.existsByProviderAndEmail(Provider.HARUCUT, EMAIL)).willReturn(false);
-            given(generator.generate()).willReturn(CODE);
-            willThrow(new MailSendException("smtp down"))
-                    .given(mailService).sendHtml(any(), any(), any());
-
-            assertThatThrownBy(() -> service.sendVerificationCode(EMAIL))
-                    .isInstanceOf(BusinessException.class)
-                    .extracting("errorCode")
-                    .isEqualTo(AuthErrorCode.EMAIL_SEND_FAILED);
-        }
-
-        @Test
-        @DisplayName("SMTP 전송이 실패하면 쿨다운을 풀어 즉시 재요청을 허용한다")
+        @DisplayName("SMTP 전송이 실패하면 MailException을 AUTH-090으로 감싸고, 쿨다운을 풀어 즉시 재요청을 허용한다")
         void releasesCooldownOnMailFailure() {
             givenCooldownAcquired(EMAIL);
             given(userRepository.existsByProviderAndEmail(Provider.HARUCUT, EMAIL)).willReturn(false);
@@ -246,25 +232,25 @@ class EmailVerificationServiceTest {
     @Test
     @DisplayName("코드를 틀린 횟수가 상한을 넘으면 코드를 지우고 AUTH-040 — 대입으로 뚫지 못한다")
     void removesCodeWhenMissesExceeded() {
-        org.mockito.BDDMockito.given(repository.findCode("a@b.c")).willReturn(java.util.Optional.of("ABCDEF"));
-        org.mockito.BDDMockito.given(emailRateLimit.codeAttemptsExceeded("a@b.c")).willReturn(true);
+        given(repository.findCode("a@b.c")).willReturn(Optional.of("ABCDEF"));
+        given(emailRateLimit.codeAttemptsExceeded("a@b.c")).willReturn(true);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.verifyCode("a@b.c", "ZZZZZZ"))
-                .isInstanceOf(com.harucut.common.exception.BusinessException.class)
+        assertThatThrownBy(() -> service.verifyCode("a@b.c", "ZZZZZZ"))
+                .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Too many");
-        org.mockito.BDDMockito.then(repository).should().removeCode("a@b.c");
+        then(repository).should().removeCode("a@b.c");
     }
 
     @Test
     @DisplayName("일일 발송 상한을 넘으면 보내지 않고 GEN-061 — 이미 보낸 코드를 덮어쓰지 않고, 그 주소의 쿨다운은 풀어 준다")
     void stopsAtDailyLimit() {
-        org.mockito.BDDMockito.given(emailRateLimit.tryAcquireCooldown("a@b.c")).willReturn(true);
-        org.mockito.BDDMockito.given(emailRateLimit.dailySendLimitExceeded()).willReturn(true);
+        given(emailRateLimit.tryAcquireCooldown("a@b.c")).willReturn(true);
+        given(emailRateLimit.dailySendLimitExceeded()).willReturn(true);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.sendVerificationCode("a@b.c"))
-                .isInstanceOf(com.harucut.common.exception.BusinessException.class);
-        org.mockito.BDDMockito.then(repository).should(org.mockito.Mockito.never()).saveCode(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
-        org.mockito.BDDMockito.then(mailService).shouldHaveNoInteractions();
-        org.mockito.BDDMockito.then(emailRateLimit).should().releaseCooldown("a@b.c");
+        assertThatThrownBy(() -> service.sendVerificationCode("a@b.c"))
+                .isInstanceOf(BusinessException.class);
+        then(repository).should(never()).saveCode(anyString(), anyString());
+        then(mailService).shouldHaveNoInteractions();
+        then(emailRateLimit).should().releaseCooldown("a@b.c");
     }
 }

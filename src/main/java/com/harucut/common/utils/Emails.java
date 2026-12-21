@@ -2,7 +2,7 @@ package com.harucut.common.utils;
 
 import java.util.Locale;
 
-public class Emails {
+public final class Emails {
 
     private Emails() {}
 

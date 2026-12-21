@@ -11,7 +11,7 @@ public record WorkspaceResponse(
         @Schema(description = "공간 public id", example = "Ws1aB2cD3eF4")
         String workspaceId,
 
-        @Schema(description = "공간 종류. P1 에서는 PERSONAL 하나만 나온다", example = "PERSONAL")
+        @Schema(description = "공간 종류 — PERSONAL(개인 공간, 사용자당 하나) 또는 ORGANIZATION(조직 공간)", example = "PERSONAL")
         WorkspaceType type,
 
         @Schema(description = "공간 이름", example = "내 공간")

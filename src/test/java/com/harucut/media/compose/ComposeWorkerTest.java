@@ -1,7 +1,6 @@
 package com.harucut.media.compose;
 
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.enums.FrameType;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.media.service.ComposeService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
@@ -138,9 +137,7 @@ class ComposeWorkerTest {
 
     private static ComposeRequestedEvent event() {
         return new ComposeRequestedEvent(JOB_ID,
-                new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#FFF"),
-                        FrameType.CLASSIC.getLayout().slots(),
-                        List.of(false, false, false, false), List.of()),
-                SOURCE_KEYS, RESULT_KEY, THUMB_KEY, ImageFormat.PNG);
+                ComposeFixtures.spec(),
+                SOURCE_KEYS, RESULT_KEY, THUMB_KEY, ImageFormat.PNG, null, null, null);
     }
 }

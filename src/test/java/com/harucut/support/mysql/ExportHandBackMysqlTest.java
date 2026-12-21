@@ -1,8 +1,8 @@
 package com.harucut.support.mysql;
 
+import com.harucut.support.EventFixtures;
 import com.harucut.common.utils.OpaqueTokens;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.entity.Event;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.EventService;
@@ -74,8 +74,7 @@ class ExportHandBackMysqlTest {
 
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql();
 
     @Autowired private ExportJobRepository exportJobRepository;
     @Autowired private ExportJobItemRepository itemRepository;
@@ -99,7 +98,7 @@ class ExportHandBackMysqlTest {
         User owner = userRepository.save(User.localUser("handback@harucut.com", "e", "오너"));
         WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "내려놓기");
         EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings("행사", "handback", null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("행사", "handback"));
         Event event = eventRepository.findByPublicId(created.eventId()).orElseThrow();
         ExportJob saved = exportJobRepository.save(ExportJob.pending(event.getWorkspaceId(), event.getId(), event.getPublicId(), owner.getId(), 1));
         String oldKey = saved.getS3Key();

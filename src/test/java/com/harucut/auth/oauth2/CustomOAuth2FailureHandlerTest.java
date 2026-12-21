@@ -10,6 +10,8 @@ import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
 
 import java.io.IOException;
+import com.harucut.auth.oauth2.app.AppLoginFixtures;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -66,8 +68,8 @@ class CustomOAuth2FailureHandlerTest {
     @Test
     @DisplayName("앱에서 시작한 로그인이 실패·취소되면 앱 스킴으로 error=oauth2")
     void appLoginFailure() throws IOException {
-        MockHttpServletRequest callback = com.harucut.auth.oauth2.app.AppLoginFixtures.callback(
-                java.util.Map.of("client", "app", "code_challenge", com.harucut.auth.oauth2.app.AppLoginFixtures.CHALLENGE));
+        MockHttpServletRequest callback = AppLoginFixtures.callback(
+                Map.of("client", "app", "code_challenge", AppLoginFixtures.CHALLENGE));
 
         handler.onAuthenticationFailure(callback, response, exception("access_denied"));
 

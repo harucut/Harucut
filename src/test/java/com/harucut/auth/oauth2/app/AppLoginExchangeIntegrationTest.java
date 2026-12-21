@@ -17,6 +17,8 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
+import org.springframework.security.oauth2.client.web.HttpSessionOAuth2AuthorizationRequestRepository;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 
 import static com.harucut.auth.oauth2.app.AppLoginFixtures.CHALLENGE;
 import static com.harucut.auth.oauth2.app.AppLoginFixtures.VERIFIER;
@@ -83,9 +85,9 @@ class AppLoginExchangeIntegrationTest {
         assertThat(result).hasStatus(302);
         assertThat(result.getResponse().getRedirectedUrl()).startsWith("https://accounts.google.com/");
         Object stored = result.getRequest().getSession().getAttribute(
-                org.springframework.security.oauth2.client.web.HttpSessionOAuth2AuthorizationRequestRepository.class.getName()
+                HttpSessionOAuth2AuthorizationRequestRepository.class.getName()
                         + ".AUTHORIZATION_REQUEST");
-        assertThat(stored).isInstanceOfSatisfying(org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest.class,
+        assertThat(stored).isInstanceOfSatisfying(OAuth2AuthorizationRequest.class,
                 authorization -> {
                     assertThat(authorization.<String>getAttribute(AppLoginRequest.CLIENT_ATTRIBUTE)).isEqualTo("app");
                     assertThat(authorization.<String>getAttribute(AppLoginRequest.CHALLENGE_ATTRIBUTE)).isEqualTo(CHALLENGE);

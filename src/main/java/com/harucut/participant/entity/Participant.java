@@ -50,8 +50,4 @@ public class Participant extends BaseEntity {
     public static Participant booth(Long eventId, Long boothDeviceId) {
         return new Participant(eventId, ParticipantChannel.BOOTH, boothDeviceId);
     }
-
-    public boolean isBooth() {
-        return channel == ParticipantChannel.BOOTH;
-    }
 }

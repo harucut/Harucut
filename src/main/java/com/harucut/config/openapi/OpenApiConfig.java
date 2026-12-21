@@ -40,14 +40,10 @@ public class OpenApiConfig {
                                 "행사 참가자 세션 토큰. `POST /api/public/events/{slug}/sessions` 응답의 token 원문을 그대로 싣는다. 쿠키가 아니다."))
                         .addSecuritySchemes(BOOTH_SCHEME, headerScheme("X-Booth-Token",
                                 "등록된 부스 기기의 토큰. 페어링 교환 응답에서 한 번만 받는다."))
-                        .addSecuritySchemes(RESULT_SCHEME, new SecurityScheme()
-                                .type(SecurityScheme.Type.HTTP)
-                                .scheme("bearer")
-                                .description("결과 토큰. 결과 링크 `/r#<token>` 의 fragment 를 `Authorization: Bearer <token>` 으로 싣는다."))
-                        .addSecuritySchemes(MEDIA_SHARE_SCHEME, new SecurityScheme()
-                                .type(SecurityScheme.Type.HTTP)
-                                .scheme("bearer")
-                                .description("사진 공유 토큰. 공유 주소 `/s/<token>` 의 토큰을 `Authorization: Bearer <token>` 으로 싣는다. 쿠키가 아니다.")));
+                        .addSecuritySchemes(RESULT_SCHEME, opaqueBearerScheme(
+                                "결과 토큰. 결과 링크 `/r#<token>` 의 fragment 를 `Authorization: Bearer <token>` 으로 싣는다."))
+                        .addSecuritySchemes(MEDIA_SHARE_SCHEME, opaqueBearerScheme(
+                                "사진 공유 토큰. 공유 주소 `/s/<token>` 의 토큰을 `Authorization: Bearer <token>` 으로 싣는다. 쿠키가 아니다.")));
 
         return openAPI;
     }
@@ -126,6 +122,14 @@ public class OpenApiConfig {
                 .type(SecurityScheme.Type.APIKEY)
                 .in(SecurityScheme.In.HEADER)
                 .name(header)
+                .description(description);
+    }
+
+    // JWT 가 아닌 불투명 토큰을 Authorization: Bearer 로 싣는 스킴
+    private SecurityScheme opaqueBearerScheme(String description) {
+        return new SecurityScheme()
+                .type(SecurityScheme.Type.HTTP)
+                .scheme("bearer")
                 .description(description);
     }
 

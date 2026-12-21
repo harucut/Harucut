@@ -81,7 +81,7 @@ public class BoothService {
             throw new BusinessException(BoothErrorCode.PAIRING_CODE_INVALID);
         }
         String lookup = code.substring(0, 4);
-        LocalDateTime now = now();
+        LocalDateTime now = LocalDateTime.now(clock);
         List<BoothPairing> candidates = pairingRepository.findAllByLookupOrderByIdDesc(lookup).stream()
                 .filter(pairing -> now.isBefore(pairing.getExpiresAt()))
                 .toList();
@@ -127,7 +127,7 @@ public class BoothService {
 
     public BoothDtos.MeResponse me(BoothPrincipal principal) {
         BoothDevice device = device(principal);
-        device.seen(now());
+        device.seen(LocalDateTime.now(clock));
         Event event = eventRepository.findById(device.getEventId()).orElseThrow();
         return new BoothDtos.MeResponse(device.getPublicId(), device.getName(), device.getStatus(), publicEvent(event));
     }
@@ -156,7 +156,7 @@ public class BoothService {
     @Transactional(readOnly = true)
     public BoothDtos.RunView current(BoothPrincipal principal, Integer version) {
         return captureRunRepository.findByActiveBoothDeviceId(principal.deviceId())
-                .filter(run -> run.activeAt(now()))
+                .filter(run -> run.activeAt(LocalDateTime.now(clock)))
                 .map(run -> view(run, version != null && version == run.getStateVersion()))
                 .orElse(null);
     }
@@ -165,7 +165,7 @@ public class BoothService {
     public BoothDtos.RunView close(BoothPrincipal principal, String captureRunId, int stateVersion) {
         CaptureRun run = ownRun(principal, captureRunId, stateVersion);
         if (run.getStatus() == CaptureRunStatus.ACTIVE) {
-            run.close(now());
+            run.close(LocalDateTime.now(clock));
         }
         sessionRepository.revokeAllByParticipantId(run.getParticipantId());
         participantService.discardUnboundInputs(run.getId());
@@ -180,7 +180,7 @@ public class BoothService {
          * 지금 손님의 열린 회차에만 준다(2026-11-30 보안 점검). 닫은 회차도 version 만 맞으면 받을 수 있어서, 같은 공용 부스
          * 기기를 만지는 다음 사람이 앞 손님 사진의 수령 토큰을 새로 받을 수 있었다. 닫힌 회차는 없는 회차와 같이 답한다.
          */
-        if (!run.activeAt(now())) {
+        if (!run.activeAt(LocalDateTime.now(clock))) {
             throw new BusinessException(GlobalErrorCode.NOT_FOUND);
         }
         ComposeJob job = composeJobRepository.findFirstByCaptureRunIdOrderByIdDesc(run.getId())
@@ -212,9 +212,5 @@ public class BoothService {
         return deviceRepository.findById(principal.deviceId())
                 .filter(found -> !found.isRevoked())
                 .orElseThrow(() -> new BusinessException(BoothErrorCode.DEVICE_UNAVAILABLE));
-    }
-
-    private LocalDateTime now() {
-        return LocalDateTime.now(clock);
     }
 }

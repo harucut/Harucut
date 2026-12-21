@@ -61,7 +61,7 @@ public class PaymentTransactionService {
                                            BillingKeyResult issued) {
         // 스토어 등록과 줄을 세운다 — 구독 행 → 빌링키 → 주문 행(ADR-0011 §2). 출처 검사 뒤 스토어로 구독했으면 청구하지 않는다
         userSubscriptionRepository.lockByUserId(userId)
-                .filter(subscription -> isStore(subscription.activeSourceAt(LocalDateTime.now(clock))))
+                .filter(subscription -> SubscriptionSource.isStore(subscription.activeSourceAt(LocalDateTime.now(clock))))
                 .ifPresent(subscription -> {
                     throw new BusinessException(SubscriptionErrorCode.SUBSCRIBED_ELSEWHERE, "스토어로 구독 중",
                             Map.of("source", subscription.getSource()));
@@ -99,7 +99,7 @@ public class PaymentTransactionService {
         order.markPaid();
         paymentRepository.save(payment);
 
-        if (locked.filter(subscription -> isStore(subscription.activeSourceAt(now))).isPresent()) {
+        if (locked.filter(subscription -> SubscriptionSource.isStore(subscription.activeSourceAt(now))).isPresent()) {
             log.error("[payment] orderId={} 첫 웹 결제는 성공했지만 그사이 스토어로 구독했다 — 구독은 스토어 그대로, 환불 확인 필요", orderId);
             return ChargeApplyResult.superseded(locked.get());
         }
@@ -110,10 +110,6 @@ public class PaymentTransactionService {
         subscription.activatePaid(order.getTargetTier(), now, now.plusMonths(1));
 
         return ChargeApplyResult.ok(subscription);
-    }
-
-    private static boolean isStore(SubscriptionSource source) {
-        return source == SubscriptionSource.APP_STORE || source == SubscriptionSource.PLAY_STORE;
     }
 
     private LocalDateTime approvedAtOrNow(PaymentResult result, LocalDateTime now) {

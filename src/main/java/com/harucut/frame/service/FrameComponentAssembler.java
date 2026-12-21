@@ -20,6 +20,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -211,9 +212,7 @@ public class FrameComponentAssembler {
                 .map(c -> new ComposeSpec.Layer(
                         Objects.requireNonNullElse(c.getType() == ComponentType.TEXT ? c.getRenderedKey() : c.getSource(), ""),
                         c.getX(), c.getY(),
-                        c.getWidth() == null ? 0.0 : c.getWidth(),
-                        c.getHeight() == null ? 0.0 : c.getHeight(),
-                        c.getScale() == null ? 1.0 : c.getScale(),
+                        c.effectiveWidth(), c.effectiveHeight(), c.effectiveScale(),
                         c.getRotation(), c.getZIndex(), 1.0))
                 .toList();
         int chars = objectMapper.writeValueAsString(Map.of("background", background, "layers", layers)).length();
@@ -231,10 +230,6 @@ public class FrameComponentAssembler {
     }
 
     // ── 생성 조립 — "DB에 URL을 저장하지 않는다"는 정규화 규칙을 서비스가 아니라 여기서 강제한다 ──
-
-    public Frame assembleOwned(User user, FrameCreateRequest request) {
-        return assembleOwned(user, request, null);
-    }
 
     // workspaceId: 프레임이 들어갈 공간 — 그 공간의 검증된 자산 key 를 문자열로도 받는다
     public Frame assembleOwned(User user, FrameCreateRequest request, Long workspaceId) {
@@ -265,23 +260,18 @@ public class FrameComponentAssembler {
         return frame;
     }
 
-    // 전체 교체 수정의 공통 절차: 메타데이터 갱신 + 컴포넌트 재조립 + 참조 잃은 key 삭제 예약.
-    // 사용자/관리자 서비스가 각자의 관문 뒤에서 부른다 — 수집 규칙이 두 벌로 갈라지면 안 되는 코드다
-    public void replaceContent(Frame frame, FrameCreateRequest request) {
-        replaceContent(frame, request, frame.getUser());
-    }
-
     /**
+     * 전체 교체 수정: 메타데이터 갱신 + 컴포넌트 재조립 + 참조 잃은 key 삭제 예약. FrameService.updateFrame 이 관문 뒤에서 부른다.
      * editor: 지금 고치는 사람. 개인 프레임이면 소유자 자신이고, 조직 공간 프레임이면 편집 역할의 아무 멤버다 —
      * 새로 넣는 key 는 그 사람 폴더(또는 공간 자산)여야 하고, 프레임이 이미 쓰던 key 는 그대로 받는다.
-     * null 이면 시스템 프레임(검사 없음)
+     * 시스템 프레임이거나 editor 가 null 이면 검사 없음 — 관리자 수정 API 가 없어져(2026-11-03) 운영에서는 오지 않고, 테스트만 이 길을 쓴다
      */
     public void replaceContent(Frame frame, FrameCreateRequest request, User editor) {
         String oldBackgroundKey = extractBackgroundKey(frame.getBackground());
         String oldPreviewKey = frame.getPreviewKey();
         List<String> oldAssetKeys = extractAssetKeys(frame.getComponents());
 
-        // 시스템 프레임(user=null)은 관리자 경로라 검사가 없다 — 사용자 경로에서 시스템 프레임은 관문에서 이미 404 다
+        // 시스템 프레임(user=null)은 검사가 없다 — 사용자 경로에서 시스템 프레임은 관문에서 이미 404 라 운영에서는 여기 오지 않는다
         KeyCheck keys = frame.getUser() == null || editor == null
                 ? KeyCheck.NONE
                 : new KeyCheck(editor.getPublicId(), carriedKeys(frame), frame.getWorkspaceId());
@@ -317,9 +307,9 @@ public class FrameComponentAssembler {
     /**
      * 프레임이 놓아 버린 key 를 커밋 후 지운다. 단 자산 행이 있는 key 는 건너뛴다 — 발행본이 편입했거나
      * 초안이 참조할 수 있어서, 자산은 미참조 자산 정리 배치가 참조를 세어 지운다(ADR-0006 §2).
-     * 사용자 삭제·관리자 삭제·탈퇴·수정이 모두 이 입구를 쓴다.
+     * 사용자 삭제·탈퇴·수정이 모두 이 입구를 쓴다.
      */
-    public void scheduleDeletion(java.util.Collection<String> keys) {
+    public void scheduleDeletion(Collection<String> keys) {
         List<String> candidates = keys.stream().filter(Objects::nonNull).distinct().toList();
         if (candidates.isEmpty()) {
             return;

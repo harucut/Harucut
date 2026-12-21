@@ -2,7 +2,7 @@ package com.harucut.auth.security;
 
 import com.harucut.auth.cookie.CookieManager;
 import com.harucut.common.exception.GlobalErrorCode;
-import com.harucut.common.response.Response;
+import com.harucut.common.response.ErrorResponses;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
@@ -10,7 +10,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.util.StringUtils;
 import org.springframework.web.cors.CorsUtils;
@@ -19,7 +18,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Locale;
@@ -80,10 +78,7 @@ public class OriginCheckFilter extends OncePerRequestFilter {
 
         log.warn("[출처 검사] 거절 method={} uri={} origin={} refererOrigin={}", request.getMethod(),
                 request.getRequestURI(), origin, origin == null ? source : null);
-        response.setStatus(GlobalErrorCode.CROSS_ORIGIN_REJECTED.getHttpStatus().value());
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        objectMapper.writeValue(response.getOutputStream(), Response.error(GlobalErrorCode.CROSS_ORIGIN_REJECTED));
+        ErrorResponses.write(objectMapper, response, GlobalErrorCode.CROSS_ORIGIN_REJECTED);
     }
 
     private static boolean hasAuthCookie(HttpServletRequest request) {

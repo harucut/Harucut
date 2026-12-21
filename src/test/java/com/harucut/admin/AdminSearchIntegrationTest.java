@@ -1,11 +1,11 @@
 package com.harucut.admin;
 
+import com.harucut.support.EventFixtures;
 import com.harucut.admin.dto.AdminSearchDtos;
 import com.harucut.admin.service.AdminSearchService;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.event.dto.EventResponse;
-import com.harucut.event.dto.EventSettings;
 import com.harucut.event.enums.EventStatus;
 import com.harucut.event.service.EventService;
 import com.harucut.storage.service.FileStorageService;
@@ -64,7 +64,7 @@ class AdminSearchIntegrationTest {
     @DisplayName("행사: slug·이름 부분 일치, 공간 id·이름·상태가 함께 나온다")
     void events() {
         EventResponse event = eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings("민지 ♥ 준호", "minji-junho", null, null, null, null, null, null, null, null, null, null, null, null));
+                EventFixtures.settings("민지 ♥ 준호", "minji-junho"));
 
         assertThat(searchService.events("junho")).singleElement().satisfies(e -> {
             assertThat(e.eventId()).isEqualTo(event.eventId());

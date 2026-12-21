@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.DateTimeException;
 
 /**
  * 인바운드 unlink — 사용자가 네이버 쪽에서 연동을 끊으면 네이버가 웹훅으로 알려온다.
@@ -101,7 +102,7 @@ public class NaverOAuth2UnlinkService {
             Instant sent = value > MILLIS_THRESHOLD ? Instant.ofEpochMilli(value) : Instant.ofEpochSecond(value);
             Instant now = clock.instant();
             return sent.isBefore(now.minus(MAX_AGE)) || sent.isAfter(now.plus(MAX_CLOCK_SKEW));
-        } catch (NumberFormatException | java.time.DateTimeException e) {
+        } catch (NumberFormatException | DateTimeException e) {
             return true;
         }
     }

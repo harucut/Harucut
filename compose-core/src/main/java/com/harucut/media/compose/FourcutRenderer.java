@@ -35,7 +35,7 @@ import java.util.Map;
 // 그래서 픽셀 테스트가 S3 없이 돌고, 이 코드가 그대로 Lambda 함수 안으로 들어간다.
 // 수식·순서·상수는 프론트 composeFrame.ts(drawFrameOnce)와 1:1이다 —
 // 어긋나면 예외 없이 결과물만 편집 화면 미리보기와 틀어진다.
-// 공유 모듈(compose-core) 소속이라 스프링 애노테이션이 없다 — 빈 등록은 앱의 ComposeConfig 몫
+// 공유 모듈(compose-core) 소속이라 스프링 애노테이션이 없다 — 쓰는 곳은 Lambda 핸들러(ComposeHandler)다
 public class FourcutRenderer {
 
     // 프론트 DEFAULT_FRAME_BACKGROUND_COLOR — IMAGE 배경 아래에 깔리는 기본색
@@ -70,10 +70,8 @@ public class FourcutRenderer {
         };
     }
 
-    // 그리기만 — 인코딩과 분리해 둔다. 같은 캔버스를 포맷 여러 벌로 인코딩해 비교하려면
-    // (EncodingBenchmark) 캔버스를 손에 쥘 수 있어야 하고, 렌더와 인코딩의 시간 비중도
-    // 나눠 놓지 않으면 못 잰다. 포맷이 선택 가능해지면 render가 이 위에 얹힌다
-    BufferedImage draw(ComposeSpec spec, List<byte[]> sourcePhotos, Map<String, byte[]> assets) {
+    // 그리기만 — 인코딩과 분리해 둔다. 같은 캔버스를 원본과 썸네일 두 벌로 인코딩한다
+    private BufferedImage draw(ComposeSpec spec, List<byte[]> sourcePhotos, Map<String, byte[]> assets) {
         if (sourcePhotos == null || sourcePhotos.size() != spec.slots().size()) {
             throw new IllegalArgumentException("원본 사진 수가 슬롯 수와 다르다");
         }
@@ -175,7 +173,6 @@ public class FourcutRenderer {
     // 셀 누끼는 서버가 그리지 않는다 — 프론트가 배경을 제거하고 검은 배경까지 픽셀에
     // 구워서 업로드한다 (필터와 같은 계약). cellCutouts 플래그는 "프론트가 누끼를 딸 셀"
     // 이라는 표시로 스펙에 남지만, 렌더러는 읽지 않는다.
-    // 이전의 가짜 비네트(방사형 그라디언트 + 녹색 링) 구현은 git 이력에 있다
 
     // ── 공통 도구 ──────────────────────
 
@@ -268,7 +265,7 @@ public class FourcutRenderer {
         return bytes;
     }
 
-    static byte[] encodePng(BufferedImage canvas) {
+    private static byte[] encodePng(BufferedImage canvas) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try {
             if (!ImageIO.write(canvas, "png", out)) {
@@ -303,9 +300,8 @@ public class FourcutRenderer {
     }
 
     // 크기는 그대로 두고 알파만 버린다 — 원본을 JPEG로 인코딩하려면 먼저 거쳐야 하는 단계다.
-    // 지금은 벤치(☐1-2)가 이 비용만 따로 재려고 쓴다. 배율 1의 drawScaled와 같은 일이라
-    // 구현을 나누지 않는다 — 두 벌이 되면 한쪽만 고쳐지는 날이 온다
-    static BufferedImage toRgb(BufferedImage source) {
+    // 배율 1의 drawScaled와 같은 일이라 구현을 나누지 않는다 — 두 벌이 되면 한쪽만 고쳐지는 날이 온다
+    private static BufferedImage toRgb(BufferedImage source) {
         return drawScaled(source, source.getWidth(), source.getHeight());
     }
 
@@ -326,7 +322,7 @@ public class FourcutRenderer {
     // 품질 지정은 ImageIO.write 기본 경로로는 안 된다 — writer의 압축 파라미터를 직접 만진다.
     // 품질을 상수로 읽지 않고 인자로 받는 이유: 썸네일과 원본이 같은 값을 쓸 이유가 없다.
     // 상수에 묶여 있으면 썸네일 품질을 건드릴 때 원본까지 따라 바뀐다
-    static byte[] encodeJpeg(BufferedImage image, float quality) {
+    private static byte[] encodeJpeg(BufferedImage image, float quality) {
         Iterator<ImageWriter> writers = ImageIO.getImageWritersByFormatName("jpg");
         if (!writers.hasNext()) {
             throw new IllegalStateException("JPEG 인코더를 찾을 수 없다");

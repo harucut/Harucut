@@ -1,14 +1,12 @@
 package com.harucut.auth.controller;
 
+import com.harucut.support.AccessCookies;
+import com.harucut.support.SecuredWebMvcTest;
 import com.harucut.auth.cookie.CookieManager;
 import com.harucut.auth.dto.AuthTokenCookies;
 import com.harucut.auth.jwt.JwtProperties;
-import com.harucut.auth.security.CustomAccessDeniedHandler;
-import com.harucut.auth.security.CustomAuthenticationEntryPoint;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.auth.service.RefreshTokenService;
-import com.harucut.config.SecurityConfig;
-import com.harucut.support.FixedClockConfig;
 import com.harucut.support.SecurityBeansMockSupport;
 import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
@@ -19,19 +17,16 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,11 +34,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.*;
 import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.anyString;
 
-@WebMvcTest(TokenController.class)
-@Import({SecurityConfig.class, CustomAuthenticationEntryPoint.class, CustomAccessDeniedHandler.class,
-        JwtTokenService.class, CookieManager.class, FixedClockConfig.class})
-@ActiveProfiles("test")
+@SecuredWebMvcTest(TokenController.class)
+@Import(CookieManager.class)
 class TokenControllerTest extends SecurityBeansMockSupport {
 
     private static final String REISSUE_URI = "/api/harucut/reissue";
@@ -127,7 +121,7 @@ class TokenControllerTest extends SecurityBeansMockSupport {
 
             assertThat(result).hasStatusOk();
             then(refreshTokenService).should().revokeSession(jwtTokenService.parse(refresh));
-            then(refreshTokenService).should(org.mockito.Mockito.never()).revokeAll(org.mockito.ArgumentMatchers.anyString());
+            then(refreshTokenService).should(never()).revokeAll(anyString());
             assertExpiredCookies(result);
         }
 
@@ -262,16 +256,11 @@ class TokenControllerTest extends SecurityBeansMockSupport {
     }
 
     private String accessToken(User user) {
-        return jwtTokenService
-                .createAccessToken(user.getPublicId(), user.getUserRole(), user.getUserStatus())
-                .value();
+        return AccessCookies.token(jwtTokenService, user);
     }
 
     private String expiredAccessToken() {
-        Clock past = Clock.offset(clock,
-                jwtProperties.accessExpiration().plus(Duration.ofMinutes(1)).negated());
-        return new JwtTokenService(jwtProperties, past)
-                .createAccessToken("expired-user", UserRole.ROLE_USER, UserStatus.ACTIVE).value();
+        return AccessCookies.expiredToken(jwtProperties, clock);
     }
 
     private Cookie cookie(String name, String value) {

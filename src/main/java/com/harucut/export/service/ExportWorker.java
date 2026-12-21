@@ -14,6 +14,7 @@ import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
 import com.harucut.storage.service.S3MultipartOutputStream;
+import com.harucut.storage.util.S3Keys;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -200,7 +201,7 @@ public class ExportWorker {
                     }
                     String folder = multi ? slugs.getOrDefault(job.getEventId(), "event") + "/" : "";
                     int index = indexes.merge(folder, 1, Integer::sum);
-                    zip.putNextEntry(new ZipEntry(folder + String.format("%04d-%d%s", index, job.getId(), extensionOf(job.getResultKey()))));
+                    zip.putNextEntry(new ZipEntry(folder + String.format("%04d-%d%s", index, job.getId(), S3Keys.extensionOf(job.getResultKey()))));
                     try (InputStream in = fileStorageService.openStream(job.getResultKey())) {
                         in.transferTo(zip);
                     }
@@ -233,12 +234,8 @@ public class ExportWorker {
                 // 객체는 완료됐는데 DONE 기록이 실패했다 — FAILED 로 남을 묶음의 객체를 지운다(만료 정리·무효화는 DONE 만 본다).
                 // DB 장애일 수 있어 DB 없이 먼저 한 번 지우고, 아래 실패 기록과 함께 삭제도 예약한다(S3 가 실패했을 때 다시 지우게)
                 deleteQuietly(export.getS3Key());
-            } else if (upload != null) {
-                try {
-                    upload.abort();
-                } catch (RuntimeException abortFailure) {
-                    log.warn("[묶음] {} multipart 취소 실패 — 버킷 수명 규칙이 정리한다", export.getPublicId(), abortFailure);
-                }
+            } else {
+                abortQuietly(export, upload);
             }
             String reason = e.getClass().getSimpleName();
             transaction.executeWithoutResult(status -> {
@@ -254,13 +251,7 @@ public class ExportWorker {
     // 행을 잠그지 않는다). 버려진 옛 key 는 더 올릴 것이 없으니 같은 트랜잭션에서 지울 차례로 당긴다
     private void handBack(Long exportJobId, ExportJob export, S3MultipartOutputStream upload) {
         Thread.interrupted();   // 종료 인터럽트 — 남아 있으면 커넥션을 빌리지 못한다
-        if (upload != null) {
-            try {
-                upload.abort();
-            } catch (RuntimeException abortFailure) {
-                log.warn("[묶음] {} multipart 취소 실패 — 버킷 수명 규칙이 정리한다", export.getPublicId(), abortFailure);
-            }
-        }
+        abortQuietly(export, upload);
         transaction.executeWithoutResult(status -> {
             if (exportJobRepository.requeue(exportJobId, ExportJob.retryKey(export.getS3Key()), LocalDateTime.now(clock)) == 1) {
                 s3Deleter.deleteHeldAfterCommit(export.getS3Key());
@@ -300,6 +291,18 @@ public class ExportWorker {
                 }));
     }
 
+    // 업로드를 시작하기 전에 실패했으면 취소할 것이 없다
+    private void abortQuietly(ExportJob export, S3MultipartOutputStream upload) {
+        if (upload == null) {
+            return;
+        }
+        try {
+            upload.abort();
+        } catch (RuntimeException abortFailure) {
+            log.warn("[묶음] {} multipart 취소 실패 — 버킷 수명 규칙이 정리한다", export.getPublicId(), abortFailure);
+        }
+    }
+
     private void deleteQuietly(String key) {
         try {
             fileStorageService.delete(key);
@@ -322,11 +325,6 @@ public class ExportWorker {
 
     // 종료 중이라 압축을 멈춘다는 신호 — 실패가 아니다
     private static final class ShutdownInProgress extends RuntimeException {
-    }
-
-    private static String extensionOf(String key) {
-        int dot = key.lastIndexOf('.');
-        return dot < 0 ? ".jpg" : key.substring(dot);
     }
 
     // ZIP 크기를 세려고 — 업로드 스트림은 길이를 알려 주지 않는다.

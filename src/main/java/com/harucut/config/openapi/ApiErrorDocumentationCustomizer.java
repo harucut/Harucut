@@ -1,12 +1,9 @@
 package com.harucut.config.openapi;
 
 import com.harucut.auth.exception.AuthErrorCode;
-import com.harucut.booth.exception.BoothErrorCode;
 import com.harucut.common.exception.GlobalErrorCode;
+import com.harucut.config.EventCredentialKind;
 import com.harucut.config.SecurityPaths;
-import com.harucut.media.exception.MediaErrorCode;
-import com.harucut.participant.exception.ParticipantErrorCode;
-import com.harucut.result.exception.ResultErrorCode;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
@@ -112,27 +109,23 @@ public class ApiErrorDocumentationCustomizer implements GlobalOpenApiCustomizer 
         if (SecurityPaths.isEventOpen(path)) {
             return;
         }
-        if (path.startsWith("/api/participant/")) {
-            requireScheme(operation, OpenApiConfig.PARTICIPANT_SCHEME);
-            errors.put(ParticipantErrorCode.SESSION_INVALID.getCode(),
-                    DocumentedError.of(ParticipantErrorCode.SESSION_INVALID, "참가자 토큰이 없거나 만료·회수"));
-        } else if (path.startsWith("/api/public/results")) {
-            requireScheme(operation, OpenApiConfig.RESULT_SCHEME);
-            errors.put(ResultErrorCode.TOKEN_INVALID.getCode(),
-                    DocumentedError.of(ResultErrorCode.TOKEN_INVALID, "결과 토큰이 없거나 틀림"));
-            errors.put(GlobalErrorCode.TOO_MANY_REQUESTS.getCode(),
-                    DocumentedError.of(GlobalErrorCode.TOO_MANY_REQUESTS, "같은 IP 의 틀린 결과 토큰이 너무 잦다(분당 30회)"));
-        } else if (path.startsWith("/api/public/media-shares")) {
-            requireScheme(operation, OpenApiConfig.MEDIA_SHARE_SCHEME);
-            errors.put(MediaErrorCode.SHARE_CLOSED.getCode(),
-                    DocumentedError.of(MediaErrorCode.SHARE_CLOSED, "공유 토큰이 없거나 틀림 — 닫힌 링크와 같은 코드"));
-            errors.put(GlobalErrorCode.TOO_MANY_REQUESTS.getCode(),
-                    DocumentedError.of(GlobalErrorCode.TOO_MANY_REQUESTS, "같은 IP 의 틀린 공유 토큰이 너무 잦다(분당 30회)"));
-        } else if (path.startsWith("/api/booth/")) {
-            requireScheme(operation, OpenApiConfig.BOOTH_SCHEME);
-            errors.put(BoothErrorCode.DEVICE_UNAVAILABLE.getCode(),
-                    DocumentedError.of(BoothErrorCode.DEVICE_UNAVAILABLE, "기기 토큰이 없거나 무효(회수·재연결로 바뀜)"));
-        }
+        EventCredentialKind.forPath(path).ifPresent(kind -> {
+            // 스킴, 자격이 없거나 무효일 때의 설명, (토큰 대입을 세는 경로만) 429 설명
+            String[] doc = switch (kind) {
+                case PARTICIPANT -> new String[]{OpenApiConfig.PARTICIPANT_SCHEME, "참가자 토큰이 없거나 만료·회수", null};
+                case RESULT -> new String[]{OpenApiConfig.RESULT_SCHEME, "결과 토큰이 없거나 틀림",
+                        "같은 IP 의 틀린 결과 토큰이 너무 잦다(분당 30회)"};
+                case MEDIA_SHARE -> new String[]{OpenApiConfig.MEDIA_SHARE_SCHEME, "공유 토큰이 없거나 틀림 — 닫힌 링크와 같은 코드",
+                        "같은 IP 의 틀린 공유 토큰이 너무 잦다(분당 30회)"};
+                case BOOTH -> new String[]{OpenApiConfig.BOOTH_SCHEME, "기기 토큰이 없거나 무효(회수·재연결로 바뀜)", null};
+            };
+            requireScheme(operation, doc[0]);
+            errors.put(kind.invalidCode().getCode(), DocumentedError.of(kind.invalidCode(), doc[1]));
+            if (doc[2] != null) {
+                errors.put(GlobalErrorCode.TOO_MANY_REQUESTS.getCode(),
+                        DocumentedError.of(GlobalErrorCode.TOO_MANY_REQUESTS, doc[2]));
+            }
+        });
     }
 
     private void requireScheme(Operation operation, String scheme) {

@@ -10,7 +10,6 @@ import com.harucut.entitlement.service.EntitlementService;
 import com.harucut.event.entity.Event;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.EventAccessPolicy;
-import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -41,8 +40,7 @@ public class EventUsageController {
     @GetMapping("/api/auth/events/{eventId}/usage")
     public Response<EntitlementDtos.EventUsage> usage(@AuthenticationPrincipal AuthenticatedUser principal,
                                                       @Parameter(description = "행사 public id") @PathVariable String eventId) {
-        Long userId = userRepository.findByPublicId(principal.publicId()).map(User::getId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+        Long userId = userRepository.getByPublicId(principal.publicId()).getId();
         Event event = eventRepository.findByPublicId(eventId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         EventAccessPolicy.Access access = policy.accessOf(event, userId);

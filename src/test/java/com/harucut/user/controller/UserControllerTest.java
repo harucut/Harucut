@@ -1,16 +1,13 @@
 package com.harucut.user.controller;
 
-import com.harucut.auth.cookie.CookieManager;
-import com.harucut.auth.security.CustomAccessDeniedHandler;
-import com.harucut.auth.security.CustomAuthenticationEntryPoint;
+import com.harucut.support.AccessCookies;
+import com.harucut.support.SecuredWebMvcTest;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
-import com.harucut.config.SecurityConfig;
 import com.harucut.subscription.dto.SubscriptionUsageResponse;
 import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.service.SubscriptionUsageService;
-import com.harucut.support.FixedClockConfig;
 import com.harucut.support.SecurityBeansMockSupport;
 import com.harucut.user.dto.UserInfoResponse;
 import com.harucut.user.enums.UserRole;
@@ -21,11 +18,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
@@ -34,10 +28,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
 
-@WebMvcTest(UserController.class)
-@Import({SecurityConfig.class, CustomAuthenticationEntryPoint.class, CustomAccessDeniedHandler.class,
-        JwtTokenService.class, FixedClockConfig.class})
-@ActiveProfiles("test")
+@SecuredWebMvcTest(UserController.class)
 @DisplayName("UserController")
 class UserControllerTest extends SecurityBeansMockSupport {
 
@@ -370,7 +361,6 @@ class UserControllerTest extends SecurityBeansMockSupport {
     }
 
     private Cookie accessCookie(String publicId, UserStatus status) {
-        return new Cookie(CookieManager.ACCESS_TOKEN, jwtTokenService
-                .createAccessToken(publicId, UserRole.ROLE_USER, status).value());
+        return AccessCookies.of(jwtTokenService, publicId, UserRole.ROLE_USER, status);
     }
 }

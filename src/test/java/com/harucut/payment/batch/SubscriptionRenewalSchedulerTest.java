@@ -1,5 +1,6 @@
 package com.harucut.payment.batch;
 
+import com.harucut.support.FixedClockConfig;
 import com.harucut.payment.enums.OrderStatus;
 import com.harucut.payment.enums.OrderType;
 import com.harucut.payment.repository.PaymentOrderRepository;
@@ -48,7 +49,7 @@ class SubscriptionRenewalSchedulerTest {
 
     @BeforeEach
     void setUp() {
-        Clock clock = Clock.fixed(NOW.atZone(ZONE).toInstant(), ZONE);
+        Clock clock = FixedClockConfig.at(NOW);
         scheduler = new SubscriptionRenewalScheduler(userSubscriptionRepository, paymentOrderRepository,
                 renewalPreparationService, renewalChargeService, clock);
     }

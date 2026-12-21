@@ -32,6 +32,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * 행사 체인의 자격 확인 — 경로마다 정해진 헤더 하나만 본다 (ADR-0007 §1·§2).
@@ -90,32 +91,33 @@ public class EventCredentialFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String path = request.getRequestURI();
-        Optional<AbstractAuthenticationToken> authentication = Optional.empty();
-        if (path.startsWith("/api/participant/")) {
-            authentication = participant(request.getHeader(PARTICIPANT_HEADER));
-        } else if (path.startsWith("/api/public/results")) {
-            String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-            authentication = resultAccess(header);
-            // 토큰을 냈는데 틀렸다 — 같은 IP 의 틀린 시도를 센다(ADR-0007 §10). 토큰이 없는 요청은 세지 않는다
-            if (authentication.isEmpty() && header != null && tooManyMisses("result-token-miss", request)) {
-                request.setAttribute(RATE_LIMITED, Boolean.TRUE);
-            }
-        } else if (path.startsWith("/api/public/media-shares")) {
-            String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-            authentication = mediaShare(header);
-            // 결과 토큰과 같은 규칙, 따로 센다. 맞는 토큰은 세지 않는다 — 널리 퍼진 링크를 막지 않으려고
-            if (authentication.isEmpty() && header != null && tooManyMisses("media-share-miss", request)) {
-                request.setAttribute(RATE_LIMITED, Boolean.TRUE);
-            }
-        } else if (path.startsWith("/api/booth/")) {
-            authentication = booth(request.getHeader(BOOTH_HEADER));
-        }
+        Optional<AbstractAuthenticationToken> authentication = EventCredentialKind.forPath(path)
+                .flatMap(kind -> switch (kind) {
+                    case PARTICIPANT -> participant(request.getHeader(PARTICIPANT_HEADER));
+                    // 토큰을 냈는데 틀렸다 — 같은 IP 의 틀린 시도를 센다(ADR-0007 §10). 토큰이 없는 요청은 세지 않는다
+                    case RESULT -> bearer(request, this::resultAccess, "result-token-miss");
+                    // 결과 토큰과 같은 규칙, 따로 센다. 맞는 토큰은 세지 않는다 — 널리 퍼진 링크를 막지 않으려고
+                    case MEDIA_SHARE -> bearer(request, this::mediaShare, "media-share-miss");
+                    case BOOTH -> booth(request.getHeader(BOOTH_HEADER));
+                });
         authentication.ifPresent(token -> {
             SecurityContext context = SecurityContextHolder.createEmptyContext();
             context.setAuthentication(token);
             SecurityContextHolder.setContext(context);
         });
         chain.doFilter(request, response);
+    }
+
+    // Authorization 헤더로 찾고, 헤더가 있는데 못 찾았으면 틀린 시도로 센다
+    private Optional<AbstractAuthenticationToken> bearer(HttpServletRequest request,
+                                                         Function<String, Optional<AbstractAuthenticationToken>> lookup,
+                                                         String missBucket) {
+        String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+        Optional<AbstractAuthenticationToken> authentication = lookup.apply(header);
+        if (authentication.isEmpty() && header != null && tooManyMisses(missBucket, request)) {
+            request.setAttribute(RATE_LIMITED, Boolean.TRUE);
+        }
+        return authentication;
     }
 
     private Optional<AbstractAuthenticationToken> participant(String token) {

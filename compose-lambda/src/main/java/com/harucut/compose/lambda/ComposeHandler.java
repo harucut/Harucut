@@ -91,7 +91,7 @@ public class ComposeHandler implements RequestStreamHandler {
         if (payload.thumbnailKey() != null) {
             s3Client.putObject(PutObjectRequest.builder()
                             .bucket(payload.bucket()).key(payload.thumbnailKey())
-                            .contentType("image/jpeg").build(),
+                            .contentType(ImageFormat.JPEG.mimeType()).build(),
                     RequestBody.fromBytes(result.thumbnailJpeg()));
         }
 
@@ -109,12 +109,12 @@ public class ComposeHandler implements RequestStreamHandler {
         String resultSha = sha256(result.full());
         String thumbSha = sha256(result.thumbnailJpeg());
         putIfAbsent(payload.bucket(), payload.resultKey(), format.mimeType(), result.full(), resultSha);
-        putIfAbsent(payload.bucket(), payload.thumbnailKey(), "image/jpeg", result.thumbnailJpeg(), thumbSha);
+        putIfAbsent(payload.bucket(), payload.thumbnailKey(), ImageFormat.JPEG.mimeType(), result.thumbnailJpeg(), thumbSha);
         return new ComposeLambdaResult(true, resultSha, thumbSha, payload.attemptNo(), payload.contract(), payload.inputFingerprint());
     }
 
     // If-None-Match: * — 이미 있으면 412. 그때는 저장된 객체의 체크섬(ChecksumMode)을 읽어 같은 바이트인지만 본다.
-    // SDK 2.25.67 에는 ifNoneMatch() 가 없어 헤더로 싣는다(서버 S3FileStorageService.presignPut 과 같은 방식)
+    // SDK 2.25.67 에는 ifNoneMatch() 가 없어 헤더로 싣는다(서버 FileStorageService.presignPut 과 같은 방식)
     private void putIfAbsent(String bucket, String key, String contentType, byte[] bytes, String sha256) {
         try {
             s3Client.putObject(PutObjectRequest.builder()

@@ -17,10 +17,12 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.Optional;
+import com.harucut.auth.service.RefreshTokenService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
 
 @ExtendWith(MockitoExtension.class)
 class PasswordChangeServiceTest {
@@ -33,7 +35,7 @@ class PasswordChangeServiceTest {
     private UserRepository userRepository;
 
     @Mock
-    private com.harucut.auth.service.RefreshTokenService refreshTokenService;
+    private RefreshTokenService refreshTokenService;
 
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder(4);
 
@@ -113,7 +115,7 @@ class PasswordChangeServiceTest {
 
         service.changePassword(PUBLIC_ID, OLD_PASSWORD, NEW_PASSWORD);
 
-        org.mockito.BDDMockito.then(refreshTokenService).should().revokeAll(PUBLIC_ID);
+        then(refreshTokenService).should().revokeAll(PUBLIC_ID);
     }
 
     @Test
@@ -122,8 +124,8 @@ class PasswordChangeServiceTest {
         givenLocalUser();
 
         assertThatThrownBy(() -> service.changePassword(PUBLIC_ID, "wrong-password", NEW_PASSWORD))
-                .isInstanceOf(com.harucut.common.exception.BusinessException.class);
+                .isInstanceOf(BusinessException.class);
 
-        org.mockito.BDDMockito.then(refreshTokenService).shouldHaveNoInteractions();
+        then(refreshTokenService).shouldHaveNoInteractions();
     }
 }

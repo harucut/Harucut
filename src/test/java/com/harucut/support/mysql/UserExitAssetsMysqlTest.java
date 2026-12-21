@@ -23,17 +23,13 @@ import com.harucut.workspace.repository.WorkspaceMembershipRepository;
 import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.WorkspaceService;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
 import java.time.LocalDateTime;
@@ -49,20 +45,13 @@ import static org.mockito.Mockito.atLeast;
  * 탈퇴의 자산 정리를 실제 MySQL(Flyway 스키마의 FK) 위에서 돌린다. H2 스키마에는 frame_component·frame_version_asset → asset FK 가
  * 없어(엔티티가 id 를 값으로 들고 있다) 이 실패가 재현되지 않는다. 테스트 트랜잭션 없이 돌려 탈퇴 트랜잭션이 실제로 커밋되는지 본다.
  */
-@Tag("mysql")
-@Testcontainers
-@SpringBootTest(properties = {
-        "spring.flyway.enabled=true",
-        "spring.jpa.hibernate.ddl-auto=validate",
-})
-@ActiveProfiles("test")
+@MysqlTest
 @DisplayName("탈퇴 — 조직 프레임이 쓰는 개인 자산, 실제 MySQL")
 class UserExitAssetsMysqlTest {
 
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql();
 
     @Autowired private UserExitService userExitService;
     @Autowired private UserRepository userRepository;

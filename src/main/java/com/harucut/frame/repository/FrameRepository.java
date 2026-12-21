@@ -34,9 +34,6 @@ public interface FrameRepository extends JpaRepository<Frame, Long> {
     @Query(value = "update frame set last_version_no = :versionNo where frame_id = :id", nativeQuery = true)
     int raiseVersionNo(@Param("id") Long id, @Param("versionNo") int versionNo);
 
-    @Query("select f.id from Frame f where f.user.id = :userId")
-    List<Long> findIdsByUserId(Long userId);
-
     // "개인 프레임" = 공간이 없던 옛 행이거나 조직 공간이 아닌 공간의 프레임. 조직 공간 프레임은 만든 사람의
     // 개인 목록·요금제 한도·보관 판정에서 빠진다 — 그 공간의 것이다(공간 목록·역할로 다룬다).
     // 개인 공간을 지연 생성하지 않으려고(읽기 전용 트랜잭션) 개인 공간 id 대신 조직 공간을 제외하는 식으로 쓴다

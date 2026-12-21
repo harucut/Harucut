@@ -6,14 +6,10 @@ import com.harucut.push.service.DeviceTokenService;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
 import java.util.ArrayList;
@@ -29,20 +25,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 푸시 기기 등록 경쟁 — upsert(ON DUPLICATE KEY UPDATE) 문법과 잠금 순서(회원 행 → 기기 행)를 실제 MySQL 에서 본다.
  * 교착·유니크 위반이 나면 예외로 돌아와 실패한다.
  */
-@Tag("mysql")
-@Testcontainers
-@SpringBootTest(properties = {
-        "spring.flyway.enabled=true",
-        "spring.jpa.hibernate.ddl-auto=validate",
-})
-@ActiveProfiles("test")
+@MysqlTest
 @DisplayName("푸시 기기 등록 경쟁 — 실제 MySQL")
 class DeviceTokenMysqlTest {
 
     @Container
     @ServiceConnection
-    static MySQLContainer mysql = new MySQLContainer("mysql:8.0")
-            .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
+    static MySQLContainer mysql = MysqlContainers.mysql();
 
     @Autowired private DeviceTokenService service;
     @Autowired private UserRepository userRepository;

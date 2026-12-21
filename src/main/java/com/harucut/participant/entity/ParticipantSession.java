@@ -49,8 +49,4 @@ public class ParticipantSession extends BaseEntity {
     public boolean usable(LocalDateTime now) {
         return status != SessionStatus.REVOKED && now.isBefore(expiresAt);
     }
-
-    public void revoke() {
-        this.status = SessionStatus.REVOKED;
-    }
 }

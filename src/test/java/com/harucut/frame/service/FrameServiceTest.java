@@ -1,5 +1,6 @@
 package com.harucut.frame.service;
 
+import com.harucut.support.UserFixtures;
 import com.harucut.workspace.entity.Workspace;
 import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.WorkspaceService;
@@ -88,8 +89,7 @@ class FrameServiceTest {
         frameService = new FrameService(frameRepository, workspaceRepository, userRepository,
                 frameComponentAssembler, frameSubscriptionPolicy, workspaceService, frameVersionCleaner, frameDraftCleaner,
                 transactionManager);
-        user = User.localUser("user@harucut.com", "encoded", "하루컷");
-        ReflectionTestUtils.setField(user, "id", 1L);
+        user = UserFixtures.withId(User.localUser("user@harucut.com", "encoded", "하루컷"), 1L);
     }
 
     @Nested
@@ -102,7 +102,7 @@ class FrameServiceTest {
             FrameCreateRequest request = request();
             Frame frame = ownedFrame(CREATED);
             FrameResponse expected = response(1L);
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(userRepository.lockByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
             given(frameRepository.countPersonalByUser(user)).willReturn(2L);
             Workspace personal = Workspace.personal(1L);
@@ -145,7 +145,7 @@ class FrameServiceTest {
         @Test
         @DisplayName("한도 초과면 SUBS-003이 전파되고 조립·저장 어느 것도 일어나지 않는다")
         void limitExceeded() {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(userRepository.lockByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
             given(frameRepository.countPersonalByUser(user)).willReturn(3L);
             Workspace personal = Workspace.personal(1L);
@@ -166,7 +166,7 @@ class FrameServiceTest {
         @Test
         @DisplayName("사용자가 없으면 GEN-031이다")
         void userNotFound() {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.empty());
+            given(userRepository.getByPublicId(PUBLIC_ID)).willThrow(new BusinessException(GlobalErrorCode.NOT_FOUND));
 
             assertThatThrownBy(() -> frameService.createFrame(PUBLIC_ID, request()))
                     .isInstanceOf(BusinessException.class)
@@ -188,7 +188,7 @@ class FrameServiceTest {
             Frame expired = ownedFrame(cutoff.minusNanos(1));
             FrameResponse recentResponse = response(1L);
             FrameResponse cutoffResponse = response(2L);
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(frameSubscriptionPolicy.resolveHistoryCutoff(1L)).willReturn(cutoff);
             given(frameSubscriptionPolicy.resolveFrameRetentionCap(1L)).willReturn(null);
             given(frameRepository.findPersonalWithComponentsByUser(user))
@@ -208,7 +208,7 @@ class FrameServiceTest {
             Frame second = ownedFrame(CREATED.plusDays(2));
             Frame third = ownedFrame(CREATED.plusDays(1));
             Frame capped = ownedFrame(CREATED);
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(frameSubscriptionPolicy.resolveHistoryCutoff(1L)).willReturn(null);
             given(frameSubscriptionPolicy.resolveFrameRetentionCap(1L)).willReturn(3);
             given(frameRepository.findPersonalWithComponentsByUser(user))
@@ -227,7 +227,7 @@ class FrameServiceTest {
         void unlimitedAndSystemAppended() {
             Frame mine = ownedFrame(CREATED);
             Frame system = systemFrame();
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(frameSubscriptionPolicy.resolveHistoryCutoff(1L)).willReturn(null);
             given(frameSubscriptionPolicy.resolveFrameRetentionCap(1L)).willReturn(null);
             given(frameRepository.findPersonalWithComponentsByUser(user)).willReturn(List.of(mine));
@@ -249,7 +249,7 @@ class FrameServiceTest {
         void systemFrameBypassesAllChecks() {
             Frame system = systemFrame();
             FrameResponse expected = response(99L);
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(frameRepository.findById(FRAME_ID)).willReturn(Optional.of(system));
             given(frameComponentAssembler.toFrameResponse(system)).willReturn(expected);
 
@@ -260,7 +260,7 @@ class FrameServiceTest {
         @Test
         @DisplayName("남의 프레임은 GEN-031이고 정책 검사까지 가지도 않는다 — 소유권이 첫 관문")
         void othersFrameHidden() {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(frameRepository.findById(FRAME_ID)).willReturn(Optional.of(othersFrame()));
 
             assertThatThrownBy(() -> frameService.getFrame(PUBLIC_ID, FRAME_ID))
@@ -275,7 +275,7 @@ class FrameServiceTest {
         @DisplayName("보관 기간 밖이면 SUBS-002이고 캡 판정까지 가지 않는다")
         void beyondRetention() {
             Frame frame = ownedFrame(CREATED);
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(frameRepository.findById(FRAME_ID)).willReturn(Optional.of(frame));
             willThrow(new BusinessException(SubscriptionErrorCode.PLAN_HISTORY_RETENTION_EXCEEDED))
                     .given(frameSubscriptionPolicy).assertHistoryAccessible(1L, CREATED);
@@ -292,7 +292,7 @@ class FrameServiceTest {
         @DisplayName("자기보다 최신인 프레임이 정확히 cap개면 SUBS-003이다 — 경계")
         void capBlocksAtBoundary() {
             Frame frame = ownedFrame(CREATED);
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(frameRepository.findById(FRAME_ID)).willReturn(Optional.of(frame));
             given(frameSubscriptionPolicy.resolveFrameRetentionCap(1L)).willReturn(3);
             given(frameRepository.countPersonalByUserCreatedAfter(user, CREATED)).willReturn(3L);
@@ -308,7 +308,7 @@ class FrameServiceTest {
         void capAllowsBelowBoundary() {
             Frame frame = ownedFrame(CREATED);
             FrameResponse expected = response(1L);
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(frameRepository.findById(FRAME_ID)).willReturn(Optional.of(frame));
             given(frameSubscriptionPolicy.resolveFrameRetentionCap(1L)).willReturn(3);
             given(frameRepository.countPersonalByUserCreatedAfter(user, CREATED)).willReturn(2L);
@@ -320,7 +320,7 @@ class FrameServiceTest {
         @Test
         @DisplayName("프레임이 없으면 GEN-031이다")
         void frameNotFound() {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(frameRepository.findById(FRAME_ID)).willReturn(Optional.empty());
 
             assertThatThrownBy(() -> frameService.getFrame(PUBLIC_ID, FRAME_ID))
@@ -340,7 +340,7 @@ class FrameServiceTest {
             Frame frame = ownedFrame(CREATED);
             FrameCreateRequest request = request();
             FrameResponse expected = response(1L);
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(frameRepository.findById(FRAME_ID)).willReturn(Optional.of(frame));
             given(frameSubscriptionPolicy.resolveFrameRetentionCap(1L)).willReturn(null);
             given(frameComponentAssembler.toFrameResponse(frame)).willReturn(expected);
@@ -358,7 +358,7 @@ class FrameServiceTest {
         @DisplayName("보관 기간 밖 프레임은 덮어쓸 수 없다 — SUBS-002 (조회와 같은 관문)")
         void hiddenFrameCannotBeUpdated() {
             Frame frame = ownedFrame(CREATED);
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(frameRepository.findById(FRAME_ID)).willReturn(Optional.of(frame));
             willThrow(new BusinessException(SubscriptionErrorCode.PLAN_HISTORY_RETENTION_EXCEEDED))
                     .given(frameSubscriptionPolicy).assertHistoryAccessible(1L, CREATED);
@@ -375,7 +375,7 @@ class FrameServiceTest {
         @Test
         @DisplayName("남의 프레임 수정은 GEN-031이고 아무것도 바뀌지 않는다")
         void othersFrameHidden() {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(frameRepository.findById(FRAME_ID)).willReturn(Optional.of(othersFrame()));
 
             assertThatThrownBy(() -> frameService.updateFrame(PUBLIC_ID, FRAME_ID, request()))
@@ -396,7 +396,7 @@ class FrameServiceTest {
         @DisplayName("수집된 key 전부를 예약하고 행을 지운다. 정책 검사는 없다 — 숨겨진 프레임도 정리 가능")
         void deletesWithAllKeys() {
             Frame frame = ownedFrame(CREATED);
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(frameRepository.findById(FRAME_ID)).willReturn(Optional.of(frame));
             given(frameComponentAssembler.collectAllKeys(frame))
                     .willReturn(List.of("uploads/k1.png", "uploads/bg.png", "uploads/preview.png"));
@@ -417,7 +417,7 @@ class FrameServiceTest {
         @Test
         @DisplayName("남의 프레임 삭제는 GEN-031이고 아무것도 지워지지 않는다")
         void othersFrameHidden() {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
             given(frameRepository.findById(FRAME_ID)).willReturn(Optional.of(othersFrame()));
 
             assertThatThrownBy(() -> frameService.deleteFrame(PUBLIC_ID, FRAME_ID))
@@ -440,8 +440,7 @@ class FrameServiceTest {
     }
 
     private Frame othersFrame() {
-        User other = User.localUser("other@harucut.com", "encoded", "남");
-        ReflectionTestUtils.setField(other, "id", 2L);
+        User other = UserFixtures.withId(User.localUser("other@harucut.com", "encoded", "남"), 2L);
         Frame frame = Frame.owned(other, "남의 것", "설명", "uploads/p.png", FrameType.CLASSIC, COLOR);
         ReflectionTestUtils.setField(frame, "id", FRAME_ID);
         ReflectionTestUtils.setField(frame, "createdAt", CREATED);

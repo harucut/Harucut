@@ -34,7 +34,6 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
-import java.time.Clock;
 import java.time.Duration;
 import java.util.Optional;
 
@@ -206,8 +205,7 @@ class LoginServiceTest {
     private JwtTokenService jwtTokenService() {
         return new JwtTokenService(
                 new JwtProperties(SECRET, Duration.ofMinutes(30), Duration.ofDays(14)),
-                Clock.fixed(FixedClockConfig.FIXED_NOW.atZone(FixedClockConfig.ZONE).toInstant(),
-                        FixedClockConfig.ZONE));
+                FixedClockConfig.at(FixedClockConfig.FIXED_NOW));
     }
 
     private CookieManager cookieManager() {

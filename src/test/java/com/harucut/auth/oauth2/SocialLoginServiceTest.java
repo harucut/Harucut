@@ -18,7 +18,6 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -50,7 +49,7 @@ class SocialLoginServiceTest {
     class ExistingUser {
 
         @Test
-        @DisplayName("providerId로 찾은 사용자의 publicId를 돌려준다")
+        @DisplayName("providerId로 찾은 사용자의 publicId를 돌려준다 — 다시 저장하지 않고 가입 이벤트도 발행하지 않는다")
         void reusesUser() {
             User existing = kakaoUser();
             given(userRepository.findByProviderAndProviderId(Provider.KAKAO, "kakao-sub-1"))
@@ -59,27 +58,7 @@ class SocialLoginServiceTest {
             AuthenticatedUser result = service.resolve("kakao", kakaoAttributes());
 
             assertThat(result.publicId()).isEqualTo(existing.getPublicId());
-        }
-
-        @Test
-        @DisplayName("다시 저장하지 않는다")
-        void doesNotSaveAgain() {
-            given(userRepository.findByProviderAndProviderId(Provider.KAKAO, "kakao-sub-1"))
-                    .willReturn(Optional.of(kakaoUser()));
-
-            service.resolve("kakao", kakaoAttributes());
-
             then(userRepository).should(never()).save(any(User.class));
-        }
-
-        @Test
-        @DisplayName("가입 이벤트를 발행하지 않는다")
-        void doesNotPublishEvent() {
-            given(userRepository.findByProviderAndProviderId(Provider.KAKAO, "kakao-sub-1"))
-                    .willReturn(Optional.of(kakaoUser()));
-
-            service.resolve("kakao", kakaoAttributes());
-
             then(eventPublisher).shouldHaveNoInteractions();
         }
     }
@@ -88,28 +67,24 @@ class SocialLoginServiceTest {
     @DisplayName("처음 로그인하는 사용자")
     class NewUser {
 
+        /*
+         * 가입 이벤트가 BASIC 구독 생성으로 이어진다(SubscriptionProvisioningListener).
+         * 발행이 빠지면 소셜 유저만 구독 행이 없는 상태로 돌아간다.
+         */
         @Test
-        @DisplayName("제공자가 준 값으로 가입시킨다")
+        @DisplayName("제공자가 준 값으로 비밀번호 없이 가입시키고 UserRegisterEvent를 발행한다")
         void registersWithProviderValues() {
             givenNoKakaoUser();
             givenSaveReturnsArgument();
 
             service.resolve("kakao", kakaoAttributes());
 
-            assertThat(savedUser())
+            User saved = savedUser();
+            assertThat(saved)
                     .extracting(User::getProvider, User::getProviderId, User::getEmail, User::getUsername)
                     .containsExactly(Provider.KAKAO, "kakao-sub-1", "user@kakao.com", "하루컷");
-        }
-
-        @Test
-        @DisplayName("비밀번호 없이 가입한다")
-        void hasNoPassword() {
-            givenNoKakaoUser();
-            givenSaveReturnsArgument();
-
-            service.resolve("kakao", kakaoAttributes());
-
-            assertThat(savedUser().getPassword()).isNull();
+            assertThat(saved.getPassword()).isNull();
+            then(eventPublisher).should().publishEvent(any(UserRegisterEvent.class));
         }
 
         @Test
@@ -124,20 +99,6 @@ class SocialLoginServiceTest {
             assertThat(savedUser().getProviderId()).isEqualTo("naver-id-1");
         }
 
-        /*
-         * 이 이벤트가 BASIC 구독 생성으로 이어진다(SubscriptionProvisioningListener).
-         * 발행이 빠지면 소셜 유저만 구독 행이 없는 상태로 돌아간다.
-         */
-        @Test
-        @DisplayName("가입하면 UserRegisterEvent를 발행한다")
-        void publishesRegisterEvent() {
-            givenNoKakaoUser();
-            givenSaveReturnsArgument();
-
-            service.resolve("kakao", kakaoAttributes());
-
-            then(eventPublisher).should().publishEvent(any(UserRegisterEvent.class));
-        }
     }
 
     @Nested
@@ -145,19 +106,12 @@ class SocialLoginServiceTest {
     class MissingRequiredInfo {
 
         @Test
-        @DisplayName("providerId가 없으면 OAuth2AuthenticationException을 던진다")
+        @DisplayName("providerId가 없으면 OAuth2AuthenticationException을 던지고 DB를 아예 건드리지 않는다")
         void missingProviderId() {
-            assertThatThrownBy(() -> service.resolve("kakao", attributes(null, "user@kakao.com", "하루컷")))
+            assertThatThrownBy(() -> service.resolve("kakao", OAuthFixtures.kakaoAttributes(null, "user@kakao.com", "하루컷")))
                     .isInstanceOf(OAuth2AuthenticationException.class)
                     .extracting(e -> ((OAuth2AuthenticationException) e).getError().getErrorCode())
                     .isEqualTo("missing_required_user_info");
-        }
-
-        @Test
-        @DisplayName("DB를 아예 건드리지 않는다")
-        void doesNotTouchRepository() {
-            assertThatThrownBy(() -> service.resolve("kakao", attributes(null, "user@kakao.com", "하루컷")))
-                    .isInstanceOf(OAuth2AuthenticationException.class);
 
             then(userRepository).shouldHaveNoInteractions();
         }
@@ -168,7 +122,7 @@ class SocialLoginServiceTest {
     class ConcurrentRegistration {
 
         @Test
-        @DisplayName("제약 위반을 OAuth2AuthenticationException으로 바꾼다")
+        @DisplayName("제약 위반을 OAuth2AuthenticationException으로 바꾸고 가입 이벤트를 발행하지 않는다")
         void translatesConstraintViolation() {
             givenNoKakaoUser();
             given(userRepository.save(any(User.class)))
@@ -178,17 +132,6 @@ class SocialLoginServiceTest {
                     .isInstanceOf(OAuth2AuthenticationException.class)
                     .extracting(e -> ((OAuth2AuthenticationException) e).getError().getErrorCode())
                     .isEqualTo("concurrent_registration");
-        }
-
-        @Test
-        @DisplayName("저장이 실패하면 가입 이벤트를 발행하지 않는다")
-        void doesNotPublishEventOnFailure() {
-            givenNoKakaoUser();
-            given(userRepository.save(any(User.class)))
-                    .willThrow(new DataIntegrityViolationException("uk_users_provider_provider_id"));
-
-            assertThatThrownBy(() -> service.resolve("kakao", kakaoAttributes()))
-                    .isInstanceOf(OAuth2AuthenticationException.class);
 
             then(eventPublisher).shouldHaveNoInteractions();
         }
@@ -352,22 +295,10 @@ class SocialLoginServiceTest {
     }
 
     private static Map<String, Object> kakaoAttributes() {
-        return attributes("kakao-sub-1", "user@kakao.com", "하루컷");
-    }
-
-    private static Map<String, Object> attributes(String sub, String email, String nickname) {
-        Map<String, Object> attributes = new HashMap<>();
-        attributes.put("sub", sub);
-        attributes.put("email", email);
-        attributes.put("nickname", nickname);
-        return attributes;
+        return OAuthFixtures.kakaoAttributes("kakao-sub-1", "user@kakao.com", "하루컷");
     }
 
     private static Map<String, Object> naverAttributes() {
-        Map<String, Object> response = new HashMap<>();
-        response.put("id", "naver-id-1");
-        response.put("email", "user@naver.com");
-        response.put("nickname", "하루컷");
-        return Map.of("response", response);
+        return OAuthFixtures.naverAttributes("naver-id-1", "user@naver.com", "하루컷");
     }
 }

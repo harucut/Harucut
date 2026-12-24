@@ -32,6 +32,7 @@ import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
+import static org.mockito.BDDMockito.willDoNothing;
 
 /*
  * S3 삭제 예약·재시도(V18 s3_deletion) — 커밋 뒤 첫 시도, 실패분 백오프 재시도, 상한, 같은 key 멱등.
@@ -117,7 +118,7 @@ class S3DeletionIntegrationTest {
         // 재삭제 시각이 됐다 — 늦게 도착한 실행이 다시 쓴 객체를 지우고 행을 정리한다
         jdbcTemplate.update("update s3_deletion set next_attempt_at = ?", LocalDateTime.now().minusMinutes(1));
         retrier.retryDue();
-        then(fileStorageService).should(org.mockito.Mockito.times(2)).delete(KEY);
+        then(fileStorageService).should(times(2)).delete(KEY);
         assertThat(repository.findAll()).isEmpty();
     }
 
@@ -202,7 +203,7 @@ class S3DeletionIntegrationTest {
         makeDue(KEY);
         makeDue(OTHER);
         willThrow(new IllegalStateException("또 장애")).given(fileStorageService).delete(OTHER);
-        org.mockito.BDDMockito.willDoNothing().given(fileStorageService).delete(KEY);
+        willDoNothing().given(fileStorageService).delete(KEY);
 
         S3DeletionRetrier.Result result = retrier.retryDue();
 

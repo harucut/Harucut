@@ -58,14 +58,6 @@ public record EventSettings(
         @Schema(description = "참가자 자유 문구(R5 D06) — {enabled:false} 는 끔, null 은 위 단계 값을 따른다(모두 비면 끔). 객체째 대체") FreeTextPolicy freeText
 ) {
 
-    public EventSettings(String name, String slug, OffsetDateTime captureStartsAt, OffsetDateTime captureEndsAt,
-                         String timezone, Boolean byodEnabled, Boolean boothEnabled, Integer resultRetentionDays,
-                         List<FrameType> allowedLayouts, List<FrameRef> frames, List<ConsentItem> consentItems,
-                         PageTheme theme, String projectId, EventKind kind) {
-        this(name, slug, captureStartsAt, captureEndsAt, timezone, byodEnabled, boothEnabled, resultRetentionDays,
-                allowedLayouts, frames, consentItems, theme, projectId, kind, null);
-    }
-
     @Schema(description = "제공 프레임 발행본")
     public record FrameRef(
             @Schema(description = "프레임 발행본 ID", example = "41") Long frameVersionId,

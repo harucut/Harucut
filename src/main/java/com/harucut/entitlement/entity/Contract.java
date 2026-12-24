@@ -115,8 +115,7 @@ public class Contract extends BaseEntity {
         this.retentionDays = terms.retentionDays();
         this.maxBoothDevices = terms.maxBoothDevices();
         this.maxLiveEvents = terms.maxLiveEvents();
-        this.features = terms.features() == null || terms.features().isEmpty()
-                ? EnumSet.noneOf(Feature.class) : EnumSet.copyOf(terms.features());
+        this.features = terms.features();
         this.status = ContractStatus.DRAFT;
         this.createdByUserId = createdByUserId;
     }
@@ -129,8 +128,12 @@ public class Contract extends BaseEntity {
         return new Terms(composeQuota, retentionDays, maxBoothDevices, maxLiveEvents, features);
     }
 
-    /** 이용권 조건 묶음 — 계약과 수동 부여가 같은 모양을 쓴다 */
+    /** 이용권 조건 묶음 — 계약과 수동 부여가 같은 모양을 쓴다. features 는 늘 제 사본(없으면 빈 집합)이라 엔티티가 그대로 갖는다 */
     public record Terms(int composeQuota, Integer retentionDays, Integer maxBoothDevices, Integer maxLiveEvents,
                         Set<Feature> features) {
+
+        public Terms {
+            features = features == null || features.isEmpty() ? EnumSet.noneOf(Feature.class) : EnumSet.copyOf(features);
+        }
     }
 }

@@ -51,12 +51,6 @@ class RefreshTokenRepositoryTest {
                 Clock.fixed(Instant.parse("2026-11-02T00:00:00Z"), ZoneOffset.UTC));
     }
 
-    private RotationResult rotateReturning(String status, String token) {
-        given(redisTemplate.execute(eq(rotateScript), anyList(), any(Object[].class)))
-                .willReturn(List.of(status, token));
-        return repository.rotate("p", "s", "presented", CANDIDATE);
-    }
-
     // 2026-11-30 보안 점검·Codex 리뷰 #78 — 전체 로그아웃은 살아 있는 세션의 토큰(회전 직후 유예 중인 바로 앞 토큰 포함)만 받는다
     @Test
     @DisplayName("isCurrent: 지금 토큰과 유예 중인 앞 토큰은 살아 있고, 끊긴 세션·다른 토큰은 아니다")
@@ -94,5 +88,11 @@ class RefreshTokenRepositoryTest {
     @DisplayName("모르는 상태 문자열이면 조용히 통과시키지 않는다")
     void unknownStatus() {
         assertThatThrownBy(() -> rotateReturning("WAT", "")).isInstanceOf(IllegalStateException.class);
+    }
+
+    private RotationResult rotateReturning(String status, String token) {
+        given(redisTemplate.execute(eq(rotateScript), anyList(), any(Object[].class)))
+                .willReturn(List.of(status, token));
+        return repository.rotate("p", "s", "presented", CANDIDATE);
     }
 }

@@ -1,5 +1,6 @@
 package com.harucut.export;
 
+import com.harucut.event.repository.EventRepository;
 import com.harucut.export.entity.ExportJob;
 import com.harucut.export.entity.ExportJobItem;
 import com.harucut.export.enums.ExportStatus;
@@ -7,30 +8,29 @@ import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.enums.ComposeStatus;
 import com.harucut.export.repository.ExportJobItemRepository;
 import com.harucut.export.repository.ExportJobRepository;
+import com.harucut.export.service.ExportService;
 import com.harucut.export.service.ExportWorker;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
-import com.harucut.storage.service.S3MultipartOutputStream;
+import com.harucut.support.ZipUploads;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
-import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.AbortMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.CompleteMultipartUploadRequest;
-import software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest;
-import software.amazon.awssdk.services.s3.model.CreateMultipartUploadResponse;
-import software.amazon.awssdk.services.s3.model.UploadPartRequest;
-import software.amazon.awssdk.services.s3.model.UploadPartResponse;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -44,6 +44,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 
 @DisplayName("ExportWorker — 완료 뒤 기록 실패")
 class ExportWorkerTest {
@@ -51,69 +52,33 @@ class ExportWorkerTest {
     @Test
     @DisplayName("multipart 는 완료됐는데 DONE 기록이 실패하면 완료된 객체를 지운다 — 취소는 완료된 객체를 못 지운다")
     void deletesCompletedObjectWhenDoneRecordFails() {
-        ExportJobRepository exportJobRepository = mock(ExportJobRepository.class);
-        ExportJobItemRepository itemRepository = mock(ExportJobItemRepository.class);
-        ComposeJobRepository composeJobRepository = mock(ComposeJobRepository.class);
-        FileStorageService fileStorageService = mock(FileStorageService.class);
-        S3Client s3Client = mock(S3Client.class);
-        ExportJob export = ExportJob.pending(9L, 1L, "Ev1", 2L, 1);
+        Fixture f = Fixture.withoutPhotos();
+        given(f.exportJobRepository.complete(anyLong(), anyLong(), any(), any())).willThrow(new IllegalStateException("db down"));
 
-        given(exportJobRepository.claim(eq(7L), any())).willReturn(1);
-        given(exportJobRepository.findById(7L)).willReturn(Optional.of(export));
-        given(exportJobRepository.complete(anyLong(), anyLong(), any(), any())).willThrow(new IllegalStateException("db down"));
-        given(itemRepository.findAllByExportJobIdOrderBySortOrderAsc(7L)).willReturn(List.of());
-        given(composeJobRepository.findAllById(any())).willReturn(List.of());
-        given(s3Client.createMultipartUpload(any(CreateMultipartUploadRequest.class)))
-                .willReturn(CreateMultipartUploadResponse.builder().uploadId("up").build());
-        given(s3Client.uploadPart(any(UploadPartRequest.class), any(RequestBody.class)))
-                .willReturn(UploadPartResponse.builder().eTag("e").build());
-        given(fileStorageService.openMultipartUpload(anyString(), anyString()))
-                .willAnswer(i -> new S3MultipartOutputStream(s3Client, "bucket", i.getArgument(0), "application/zip", 1024));
+        f.worker.run(7L);
 
-        S3Deleter s3Deleter = mock(S3Deleter.class);
-        ExportWorker worker = new ExportWorker(exportJobRepository, itemRepository, composeJobRepository, mock(com.harucut.event.repository.EventRepository.class), fileStorageService,
-                s3Deleter, mock(PlatformTransactionManager.class), Clock.systemUTC(), Duration.ofHours(24), Duration.ofHours(6), Duration.ofMinutes(5));
-        worker.run(7L);
-
-        then(s3Client).should().completeMultipartUpload(any(CompleteMultipartUploadRequest.class));
-        then(s3Deleter).should().holdForUpload(export.getS3Key(), Duration.ofHours(6));   // 올리기 전에 지울 책임부터
-        then(fileStorageService).should().delete(export.getS3Key());   // DB 없이 먼저 한 번
-        then(s3Deleter).should().deleteHeldAfterCommit(export.getS3Key());   // 실패 기록과 함께 — S3 가 실패해도 다시 지운다
-        then(s3Deleter).should(never()).release(anyString());
-        then(s3Client).should(never()).abortMultipartUpload(any(AbortMultipartUploadRequest.class));
-        then(exportJobRepository).should().fail(eq(7L), eq("IllegalStateException"), any());
+        then(f.s3Client).should().completeMultipartUpload(any(CompleteMultipartUploadRequest.class));
+        then(f.s3Deleter).should().holdForUpload(f.export.getS3Key(), Duration.ofHours(6));   // 올리기 전에 지울 책임부터
+        then(f.fileStorageService).should().delete(f.export.getS3Key());   // DB 없이 먼저 한 번
+        then(f.s3Deleter).should().deleteHeldAfterCommit(f.export.getS3Key());   // 실패 기록과 함께 — S3 가 실패해도 다시 지운다
+        then(f.s3Deleter).should(never()).release(anyString());
+        then(f.s3Client).should(never()).abortMultipartUpload(any(AbortMultipartUploadRequest.class));
+        then(f.exportJobRepository).should().fail(eq(7L), eq("IllegalStateException"), any());
     }
+
     @Test
     @DisplayName("압축하는 동안 무효가 돼 완료 기록이 0행이면 올린 객체의 삭제를 예약한다(직접 지우지 않는다 — 실패해도 다시 지우게)")
     void schedulesDeletionWhenInvalidatedDuringUpload() {
-        ExportJobRepository exportJobRepository = mock(ExportJobRepository.class);
-        ExportJobItemRepository itemRepository = mock(ExportJobItemRepository.class);
-        ComposeJobRepository composeJobRepository = mock(ComposeJobRepository.class);
-        FileStorageService fileStorageService = mock(FileStorageService.class);
-        S3Client s3Client = mock(S3Client.class);
-        S3Deleter s3Deleter = mock(S3Deleter.class);
-        ExportJob export = ExportJob.pending(9L, 1L, "Ev1", 2L, 1);
+        Fixture f = Fixture.withoutPhotos();
+        given(f.exportJobRepository.complete(anyLong(), anyLong(), any(), any())).willReturn(0);
 
-        given(exportJobRepository.claim(eq(7L), any())).willReturn(1);
-        given(exportJobRepository.findById(7L)).willReturn(Optional.of(export));
-        given(exportJobRepository.complete(anyLong(), anyLong(), any(), any())).willReturn(0);
-        given(itemRepository.findAllByExportJobIdOrderBySortOrderAsc(7L)).willReturn(List.of());
-        given(composeJobRepository.findAllById(any())).willReturn(List.of());
-        given(s3Client.createMultipartUpload(any(CreateMultipartUploadRequest.class)))
-                .willReturn(CreateMultipartUploadResponse.builder().uploadId("up").build());
-        given(s3Client.uploadPart(any(UploadPartRequest.class), any(RequestBody.class)))
-                .willReturn(UploadPartResponse.builder().eTag("e").build());
-        given(fileStorageService.openMultipartUpload(anyString(), anyString()))
-                .willAnswer(i -> new S3MultipartOutputStream(s3Client, "bucket", i.getArgument(0), "application/zip", 1024));
+        f.worker.run(7L);
 
-        new ExportWorker(exportJobRepository, itemRepository, composeJobRepository, mock(com.harucut.event.repository.EventRepository.class), fileStorageService,
-                s3Deleter, mock(PlatformTransactionManager.class), Clock.systemUTC(), Duration.ofHours(24), Duration.ofHours(6), Duration.ofMinutes(5)).run(7L);
-
-        then(s3Deleter).should().holdForUpload(export.getS3Key(), Duration.ofHours(6));
-        then(s3Deleter).should().deleteHeldAfterCommit(export.getS3Key());   // 미뤄 둔 책임을 지금으로
-        then(s3Deleter).should(never()).release(anyString());
-        then(fileStorageService).should(never()).delete(anyString());
-        then(exportJobRepository).should(never()).fail(anyLong(), anyString(), any());
+        then(f.s3Deleter).should().holdForUpload(f.export.getS3Key(), Duration.ofHours(6));
+        then(f.s3Deleter).should().deleteHeldAfterCommit(f.export.getS3Key());   // 미뤄 둔 책임을 지금으로
+        then(f.s3Deleter).should(never()).release(anyString());
+        then(f.fileStorageService).should(never()).delete(anyString());
+        then(f.exportJobRepository).should(never()).fail(anyLong(), anyString(), any());
     }
 
     @Test
@@ -137,7 +102,7 @@ class ExportWorkerTest {
         then(f.s3Client).should().abortMultipartUpload(any(AbortMultipartUploadRequest.class));
         then(f.s3Client).should(never()).completeMultipartUpload(any(CompleteMultipartUploadRequest.class));
         then(f.exportJobRepository).should(never()).fail(anyLong(), anyString(), any());
-        then(f.fileStorageService).should(org.mockito.Mockito.times(1)).openStream(anyString());   // 두 번째 사진은 읽지 않는다
+        then(f.fileStorageService).should(times(1)).openStream(anyString());   // 두 번째 사진은 읽지 않는다
     }
 
     @Test
@@ -179,8 +144,8 @@ class ExportWorkerTest {
         Fixture f = new Fixture(clock);
         ExportJob lost = ExportJob.pending(9L, 1L, "Ev1", 2L, 1);
         ExportJob raced = ExportJob.pending(9L, 1L, "Ev2", 2L, 1);
-        org.springframework.test.util.ReflectionTestUtils.setField(lost, "id", 11L);
-        org.springframework.test.util.ReflectionTestUtils.setField(raced, "id", 12L);
+        ReflectionTestUtils.setField(lost, "id", 11L);
+        ReflectionTestUtils.setField(raced, "id", 12L);
         LocalDateTime before = LocalDateTime.parse("2026-10-26T00:05:00");
         given(f.exportJobRepository.findAllByStatusAndUpdatedAtBefore(ExportStatus.RUNNING, before)).willReturn(List.of(lost, raced));
         given(f.exportJobRepository.failStale(eq(11L), eq(before), anyString(), any())).willReturn(1);
@@ -194,13 +159,13 @@ class ExportWorkerTest {
         then(f.exportJobRepository).should(never()).fail(anyLong(), anyString(), any());
     }
 
-    // 사진 2장짜리 묶음 7번을 압축하는 작업자
+    // 묶음 7번을 압축하는 작업자 — 따로 말하지 않으면 사진 2장짜리
     private static final class Fixture {
         final ExportJobRepository exportJobRepository = mock(ExportJobRepository.class);
         final ExportJobItemRepository itemRepository = mock(ExportJobItemRepository.class);
         final ComposeJobRepository composeJobRepository = mock(ComposeJobRepository.class);
         final FileStorageService fileStorageService = mock(FileStorageService.class);
-        final S3Client s3Client = mock(S3Client.class);
+        final S3Client s3Client = ZipUploads.collectParts(fileStorageService, new ByteArrayOutputStream());
         final S3Deleter s3Deleter = mock(S3Deleter.class);
         final ExportWorker worker;
         final ExportJob export = ExportJob.pending(9L, 1L, "Ev1", 2L, 2);
@@ -210,20 +175,24 @@ class ExportWorkerTest {
         }
 
         Fixture(Clock clock, Duration staleAfter) {
+            this(clock, staleAfter, List.of(1L, 2L));
+        }
+
+        // 담긴 사진이 없는 묶음 — 읽을 사진 없이 곧장 업로드 완료·기록으로 간다
+        static Fixture withoutPhotos() {
+            return new Fixture(Clock.systemUTC(), Duration.ofMinutes(5), List.of());
+        }
+
+        private Fixture(Clock clock, Duration staleAfter, List<Long> photoIds) {
             given(exportJobRepository.claim(eq(7L), any())).willReturn(1);
             given(exportJobRepository.findById(7L)).willReturn(Optional.of(export));
-            given(itemRepository.findAllByExportJobIdOrderBySortOrderAsc(7L))
-                    .willReturn(List.of(new ExportJobItem(7L, 1L, 0), new ExportJobItem(7L, 2L, 1)));
-            List<ComposeJob> photos = List.of(photo(1L), photo(2L));   // 스터빙 안에서 다른 목을 스터빙하지 않게 먼저
+            List<ExportJobItem> items = new ArrayList<>();
+            photoIds.forEach(id -> items.add(new ExportJobItem(7L, id, items.size())));
+            given(itemRepository.findAllByExportJobIdOrderBySortOrderAsc(7L)).willReturn(items);
+            List<ComposeJob> photos = photoIds.stream().map(Fixture::photo).toList();   // 스터빙 안에서 다른 목을 스터빙하지 않게 먼저
             given(composeJobRepository.findAllById(any())).willReturn(photos);
-            given(s3Client.createMultipartUpload(any(CreateMultipartUploadRequest.class)))
-                    .willReturn(CreateMultipartUploadResponse.builder().uploadId("up").build());
-            given(s3Client.uploadPart(any(UploadPartRequest.class), any(RequestBody.class)))
-                    .willReturn(UploadPartResponse.builder().eTag("e").build());
-            given(fileStorageService.openMultipartUpload(anyString(), anyString()))
-                    .willAnswer(i -> new S3MultipartOutputStream(s3Client, "bucket", i.getArgument(0), "application/zip", 1024));
             worker = new ExportWorker(exportJobRepository, itemRepository, composeJobRepository,
-                    mock(com.harucut.event.repository.EventRepository.class), fileStorageService, s3Deleter,
+                    mock(EventRepository.class), fileStorageService, s3Deleter, mock(ExportService.class),
                     mock(PlatformTransactionManager.class), clock, Duration.ofHours(24), Duration.ofHours(6), staleAfter);
         }
 

@@ -1,5 +1,6 @@
 package com.harucut.frame.version;
 
+import com.harucut.support.ComposeFixtures;
 import com.harucut.support.Images;
 import com.harucut.support.FrameFixtures;
 import com.harucut.asset.entity.Asset;
@@ -33,10 +34,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -69,15 +66,11 @@ class FrameVersionPublishIntegrationTest {
     private FileStorageService fileStorageService;
 
     private User user;
-    private byte[] png;
 
     @BeforeEach
-    void setUp() throws IOException {
+    void setUp() {
         user = userRepository.save(User.localUser("publisher@harucut.com", "encoded", "발행자"));
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImageIO.write(new BufferedImage(40, 30, BufferedImage.TYPE_INT_ARGB), "png", out);
-        png = out.toByteArray();
-        Images.stubStored(fileStorageService, png);
+        Images.stubStored(fileStorageService, Images.png());
         given(fileStorageService.generatePresignedGetUrl(anyString(), any(Duration.class)))
                 .willAnswer(invocation -> "https://s3/" + invocation.getArgument(0));
         given(fileStorageService.generatePresignedGetUrl(anyString())).willAnswer(i -> "https://s3/" + i.getArgument(0));
@@ -89,7 +82,7 @@ class FrameVersionPublishIntegrationTest {
         String root = S3Keys.userRoot(user.getPublicId());
         FrameResponse frame = frameService.createFrame(user.getPublicId(), new FrameCreateRequest(
                 "웨딩", null, root + "frames/p.png", FrameType.CLASSIC, null, null,
-                new BackgroundAttributes.Image(root + "components/bg.png", 0.8, null), null,
+                ComposeFixtures.imageBackground(root + "components/bg.png", 0.8), null,
                 List.of(component(ComponentType.STICKER, root + "components/heart.png", null, 1),
                         component(ComponentType.TEXT, "우리 결혼해요", root + "components/text.png", 2))));
 

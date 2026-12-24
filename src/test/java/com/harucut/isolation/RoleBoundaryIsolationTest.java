@@ -1,10 +1,10 @@
 package com.harucut.isolation;
 
+import com.harucut.support.EventSetup;
 import com.harucut.support.ComposeFixtures;
 import com.harucut.support.EventFixtures;
 import com.harucut.support.AccessCookies;
 import com.harucut.auth.service.JwtTokenService;
-import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventResponse;
 import com.harucut.event.entity.Event;
 import com.harucut.event.enums.OperationPermission;
@@ -20,17 +20,13 @@ import com.harucut.participant.repository.ParticipantRepository;
 import com.harucut.project.dto.ProjectDtos;
 import com.harucut.project.service.ProjectService;
 import com.harucut.storage.service.FileStorageService;
-import com.harucut.support.TestEntitlements;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
 import com.harucut.workspace.dto.MemberDtos;
-import com.harucut.workspace.dto.WorkspaceResponse;
 import com.harucut.workspace.entity.WorkspaceMembership;
 import com.harucut.workspace.enums.WorkspaceRole;
 import com.harucut.workspace.repository.WorkspaceMembershipRepository;
-import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.InvitationService;
-import com.harucut.workspace.service.WorkspaceService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -73,14 +69,12 @@ import static org.mockito.BDDMockito.given;
 @DisplayName("격리 — 같은 공간 안의 역할 경계")
 class RoleBoundaryIsolationTest {
 
+    @Autowired private EventSetup eventSetup;
     @Autowired private MockMvcTester mvc;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JwtTokenService jwtTokenService;
     @Autowired private UserRepository userRepository;
-    @Autowired private WorkspaceService workspaceService;
-    @Autowired private WorkspaceRepository workspaceRepository;
     @Autowired private WorkspaceMembershipRepository membershipRepository;
-    @Autowired private EntitlementRepository entitlementRepository;
     @Autowired private ProjectService projectService;
     @Autowired private EventService eventService;
     @Autowired private EventRepository eventRepository;
@@ -109,10 +103,9 @@ class RoleBoundaryIsolationTest {
         given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/get");
 
         owner = userRepository.save(User.localUser("owner@w.com", "e", "오너"));
-        WorkspaceResponse w = workspaceService.createOrganization(owner.getPublicId(), "웨딩홀W");
+        EventSetup.Org w = eventSetup.organization(owner, "웨딩홀W");
         workspace = w.workspaceId();
-        Long workspaceId = workspaceRepository.findByPublicId(workspace).orElseThrow().getId();
-        TestEntitlements.grant(entitlementRepository, workspaceId);
+        Long workspaceId = w.id();
         p1 = projectService.create(owner.getPublicId(), workspace, new ProjectDtos.CreateRequest("봄시즌P1", null)).projectId();
         p2 = projectService.create(owner.getPublicId(), workspace, new ProjectDtos.CreateRequest("가을시즌P2", null)).projectId();
         e1 = event("행사E1", "role-e1", p1);
@@ -207,7 +200,7 @@ class RoleBoundaryIsolationTest {
                 "w-" + eventPublicId, List.of("a", "b", "c", "d"),
                 ComposeFixtures.spec(),
                 event.getId(), null, null, 41L));
-        composeJobRepository.markDone(job.getId(), "uploads/events/w/results/" + job.getId() + ".jpg", ComposeStatus.PENDING, ComposeStatus.DONE);
+        composeJobRepository.markDone(job.getId(), "uploads/events/w/results/" + job.getId() + ".jpg", null, null, ComposeStatus.PENDING, ComposeStatus.DONE);
         return job.getId();
     }
 

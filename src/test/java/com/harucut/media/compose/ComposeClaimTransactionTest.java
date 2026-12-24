@@ -1,7 +1,6 @@
 package com.harucut.media.compose;
 
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.enums.FrameType;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.media.service.ComposeService;
@@ -24,6 +23,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -38,13 +38,6 @@ import static org.mockito.Mockito.timeout;
 @ActiveProfiles("test")
 @DisplayName("합성 선점 트랜잭션 경계")
 class ComposeClaimTransactionTest {
-
-    private static final String PUBLIC_ROOT = "uploads/users/probe00000001/";
-    private static final List<String> SOURCE_KEYS = List.of(
-            PUBLIC_ROOT + "fourcuts/sources/1.png",
-            PUBLIC_ROOT + "fourcuts/sources/2.png",
-            PUBLIC_ROOT + "fourcuts/sources/3.png",
-            PUBLIC_ROOT + "fourcuts/sources/4.png");
 
     @Autowired
     private ComposeService composeService;
@@ -68,27 +61,14 @@ class ComposeClaimTransactionTest {
     @MockitoBean
     private LambdaComposeExecutor composeExecutor;
 
-    private ComposeSpec spec() {
-        return new ComposeSpec(
-                FrameType.CLASSIC.getLayout().canvasWidth(),
-                FrameType.CLASSIC.getLayout().canvasHeight(),
-                new BackgroundAttributes.Color("#112233"),
-                FrameType.CLASSIC.getLayout().slots(),
-                List.of(false, false, false, false),
-                List.of());
-    }
-
     private Long saveJob(String email) {
         User user = userRepository.save(UserFixtures.localUser(email, "pw"));
         return composeJobRepository.save(
-                ComposeJob.create(user, 1L, "idem-" + email, SOURCE_KEYS, spec())).getId();
+                ComposeJob.create(user, 1L, "idem-" + email, ComposeFixtures.SOURCE_KEYS, ComposeFixtures.spec())).getId();
     }
 
     private ComposeRequestedEvent eventFor(Long jobId) {
-        return new ComposeRequestedEvent(jobId, spec(), SOURCE_KEYS,
-                PUBLIC_ROOT + "fourcuts/job-" + jobId + ".png",
-                PUBLIC_ROOT + "fourcuts/job-" + jobId + "-thumb.jpg",
-                ImageFormat.PNG, null, null, null);
+        return ComposeFixtures.requested(jobId);
     }
 
     @Test
@@ -151,7 +131,7 @@ class ComposeClaimTransactionTest {
         assertThat(composeService.claim(jobId, Duration.ZERO)).isNull();
         // 그 시각도 지나 다시 집으면 시도 번호가 오른다
         transactionTemplate.executeWithoutResult(status ->
-                composeJobRepository.scheduleNextAttempt(jobId, java.time.LocalDateTime.of(2000, 1, 1, 0, 0)));
+                composeJobRepository.scheduleNextAttempt(jobId, LocalDateTime.of(2000, 1, 1, 0, 0)));
         assertThat(composeService.claim(jobId, Duration.ZERO)).isEqualTo(2);
     }
 }

@@ -29,7 +29,6 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import java.time.Clock;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.BDDMockito.given;
 
 @SecuredWebMvcTest({AuthStatusController.class, NoticeAdminController.class,
         NoticeController.class, PlainApiFixtureController.class, AdminApiFixtureController.class})

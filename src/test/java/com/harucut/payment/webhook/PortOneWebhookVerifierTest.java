@@ -1,5 +1,6 @@
 package com.harucut.payment.webhook;
 
+import com.harucut.support.PaymentFixtures;
 import com.harucut.payment.config.PaymentProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -83,7 +84,6 @@ class PortOneWebhookVerifierTest {
     }
 
     private static PaymentProperties properties(String secret) {
-        return new PaymentProperties(new PaymentProperties.Gateway("mock"), new PaymentProperties.Mock(false, false), 3,
-                new PaymentProperties.Webhook("portone", 300), new PaymentProperties.PortOne(secret, "api", "store-1", "https://api.portone.io"));
+        return PaymentFixtures.portOneProperties(secret, "api", "store-1");
     }
 }

@@ -16,11 +16,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DisplayName("ComposeJob")
 class ComposeJobTest {
 
-    private static final List<String> FOUR_KEYS = List.of(
-            "uploads/users/abc/fourcuts/sources/1.jpg",
-            "uploads/users/abc/fourcuts/sources/2.jpg",
-            "uploads/users/abc/fourcuts/sources/3.jpg",
-            "uploads/users/abc/fourcuts/sources/4.jpg");
+    private static final List<String> FOUR_KEYS = ComposeFixtures.SOURCE_KEYS;
 
     @Nested
     @DisplayName("create — 팩토리 불변식")

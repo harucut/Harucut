@@ -21,12 +21,9 @@ import static org.mockito.Mockito.never;
 class EmailVerificationRepositoryTest {
 
     private static final String EMAIL = "user@harucut.com";
-    private static final String CODE = "ABC234";
 
-    private static final String CODE_KEY = "email:code:" + EMAIL;
     private static final String VERIFIED_KEY = "email:verified:" + EMAIL;
 
-    private static final Duration CODE_TTL = Duration.ofMinutes(5);
     private static final Duration VERIFIED_TTL = Duration.ofMinutes(10);
 
     @Mock
@@ -40,48 +37,6 @@ class EmailVerificationRepositoryTest {
     @BeforeEach
     void setUp() {
         repository = new EmailVerificationRepository(redisTemplate);
-    }
-
-    @Nested
-    @DisplayName("코드")
-    class Code {
-
-        @Test
-        @DisplayName("email:code 키에 5분 TTL로 저장한다")
-        void savesWithTtl() {
-            givenValueOperations();
-
-            repository.saveCode(EMAIL, CODE);
-
-            then(valueOperations).should().set(CODE_KEY, CODE, CODE_TTL);
-        }
-
-        @Test
-        @DisplayName("대문자 이메일로 들어와도 키는 소문자로 만든다")
-        void lowercasesKey() {
-            givenValueOperations();
-
-            repository.saveCode("User@Harucut.com", CODE);
-
-            then(valueOperations).should().set(CODE_KEY, CODE, CODE_TTL);
-        }
-
-        @Test
-        @DisplayName("없으면 빈 Optional을 준다")
-        void missingCodeIsEmpty() {
-            givenValueOperations();
-            given(valueOperations.get(CODE_KEY)).willReturn(null);
-
-            assertThat(repository.findCode(EMAIL)).isEmpty();
-        }
-
-        @Test
-        @DisplayName("email:code 키를 지운다")
-        void removes() {
-            repository.removeCode(EMAIL);
-
-            then(redisTemplate).should().delete(CODE_KEY);
-        }
     }
 
     @Nested
@@ -135,5 +90,4 @@ class EmailVerificationRepositoryTest {
     private void givenValueOperations() {
         given(redisTemplate.opsForValue()).willReturn(valueOperations);
     }
-
 }

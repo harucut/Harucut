@@ -5,7 +5,6 @@ import com.harucut.asset.enums.AssetPurpose;
 import com.harucut.asset.repository.AssetRepository;
 import com.harucut.auth.service.RefreshTokenRepository;
 import com.harucut.auth.service.UserExitService;
-import com.harucut.frame.attributes.BackgroundAttributes;
 import com.harucut.frame.dto.FrameCreateRequest;
 import com.harucut.frame.enums.ComponentType;
 import com.harucut.frame.enums.FrameType;
@@ -13,6 +12,7 @@ import com.harucut.frame.service.FrameService;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
 import com.harucut.storage.util.S3Keys;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.user.entity.User;
 import com.harucut.user.enums.UserStatus;
 import com.harucut.user.repository.UserRepository;
@@ -83,7 +83,7 @@ class UserExitAssetsMysqlTest {
         // 올린 사람은 자기 자산을 공간과 상관없이 쓸 수 있다(FrameAssetResolver.checkUsable)
         frameService.createFrame(leaver.getPublicId(), new FrameCreateRequest("조직 프레임", null,
                 S3Keys.userRoot(leaver.getPublicId()) + "frames/p.png", FrameType.CLASSIC, null, null,
-                new BackgroundAttributes.Image(background.getS3Key(), 1.0, null), null,
+                ComposeFixtures.imageBackground(background.getS3Key(), 1.0), null,
                 List.of(component(sticker.getPublicId())), null, org.workspaceId()));
 
         userExitService.requestExit(leaver.getPublicId());

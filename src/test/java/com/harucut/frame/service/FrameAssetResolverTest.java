@@ -3,7 +3,6 @@ package com.harucut.frame.service;
 import com.harucut.asset.entity.Asset;
 import com.harucut.asset.enums.AssetPurpose;
 import com.harucut.asset.repository.AssetRepository;
-import com.harucut.common.exception.BusinessException;
 import com.harucut.frame.exception.FrameErrorCode;
 import com.harucut.workspace.service.WorkspaceService;
 import org.junit.jupiter.api.DisplayName;
@@ -17,9 +16,10 @@ import org.mockito.quality.Strictness;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
+import org.assertj.core.api.ThrowableAssert;
 
+import static com.harucut.support.ApiAssertions.assertCode;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 
 @ExtendWith(MockitoExtension.class)
@@ -114,9 +114,7 @@ class FrameAssetResolverTest {
         return asset;
     }
 
-    private static void assertNotUsable(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
-        assertThatThrownBy(call)
-                .isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(FrameErrorCode.ASSET_NOT_USABLE);
+    private static void assertNotUsable(ThrowableAssert.ThrowingCallable call) {
+        assertCode(call, FrameErrorCode.ASSET_NOT_USABLE);
     }
 }

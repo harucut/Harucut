@@ -1,8 +1,9 @@
 package com.harucut.booth;
 
-import com.harucut.support.Images;
+import com.harucut.support.EventSetup;
+import com.harucut.support.UploadStubs;
+import com.harucut.support.ParticipantClient;
 import static com.harucut.support.Images.png;
-import com.harucut.support.FrameFixtures;
 import com.harucut.support.EventFixtures;
 import static com.harucut.support.ApiAssertions.assertCode;
 import static com.harucut.support.ApiAssertions.body;
@@ -12,21 +13,9 @@ import com.harucut.booth.exception.BoothErrorCode;
 import com.harucut.booth.service.BoothDeviceService;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.config.RateLimiter;
-import com.harucut.event.dto.EventPatchRequest;
-import com.harucut.event.dto.EventResponse;
-import com.harucut.event.service.EventService;
-import com.harucut.frame.service.FrameService;
-import com.harucut.frame.service.FrameVersionService;
-import com.harucut.storage.dto.PresignedPut;
 import com.harucut.storage.service.FileStorageService;
-import com.harucut.storage.util.S3Keys;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
-import com.harucut.workspace.dto.WorkspaceResponse;
-import com.harucut.workspace.service.WorkspaceService;
-import com.harucut.entitlement.repository.EntitlementRepository;
-import com.harucut.support.TestEntitlements;
-import com.harucut.workspace.repository.WorkspaceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -43,19 +32,20 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import com.harucut.asset.repository.AssetRepository;
+import jakarta.persistence.EntityManager;
+import java.time.LocalDateTime;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 
@@ -71,59 +61,39 @@ import static org.mockito.BDDMockito.given;
 class BoothFlowIntegrationTest {
 
     private static final String BOOTH = "X-Booth-Token";
-    private static final String PARTICIPANT = "X-Participant-Token";
+    private static final String PARTICIPANT = ParticipantClient.TOKEN_HEADER;
 
+    @Autowired private EventSetup eventSetup;
     @Autowired private MockMvcTester mvc;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private BoothDeviceService boothDeviceService;
-    @Autowired private EventService eventService;
-    @Autowired private WorkspaceService workspaceService;
-    @Autowired private FrameService frameService;
-    @Autowired private FrameVersionService frameVersionService;
     @Autowired private UserRepository userRepository;
-
-    @Autowired private EntitlementRepository entitlementRepository;
-
-    @Autowired private WorkspaceRepository workspaceRepository;
+    @Autowired private AssetRepository assetRepository;
+    @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private EntityManager entityManager;
 
     @MockitoBean private FileStorageService fileStorageService;
-    @Autowired private com.harucut.asset.repository.AssetRepository assetRepository;
-    @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
-    @Autowired private jakarta.persistence.EntityManager entityManager;
     @MockitoBean private RateLimiter rateLimiter;
 
     private User operator;
     private String eventId;
     private Long frameVersionId;
     private byte[] png;
+    private ParticipantClient participant;
 
     @BeforeEach
     void liveBoothEvent() throws IOException {
         png = png();
         given(rateLimiter.tryAcquire(anyString(), anyString(), anyInt(), any())).willReturn(true);
-        given(fileStorageService.presignPut(anyString(), anyString(), anyLong(), any(), anyBoolean()))
-                .willReturn(new PresignedPut("https://s3/put", Map.of(), Instant.now().plusSeconds(600)));
-        given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
-        given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/get-short");
-        Images.stubStored(fileStorageService, png);
+        UploadStubs.participantUploads(fileStorageService, png);
+        participant = new ParticipantClient(mvc, objectMapper, png.length);
 
         operator = userRepository.save(User.localUser("op@harucut.com", "encoded", "운영자"));
-        WorkspaceResponse org = workspaceService.createOrganization(operator.getPublicId(), "웨딩팀");
-        TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId());
-        Long frameId = frameService.createFrame(operator.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(operator.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
-        frameVersionId = frameVersionService.publish(operator.getPublicId(), frameId).frameVersionId();
+        String workspaceId = eventSetup.organization(operator, "웨딩팀").workspaceId();
+        frameVersionId = eventSetup.publishedFrame(operator, workspaceId).frameVersionId();
         String slug = "booth-" + UUID.randomUUID().toString().substring(0, 8);
-        EventResponse created = eventService.create(operator.getPublicId(), org.workspaceId(),
-                EventFixtures.settings("민지 ♥ 준호", slug));
-        eventService.patch(operator.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
-                objectMapper.valueToTree(Map.of(
-                        "boothEnabled", true,
-                        "allowedLayouts", List.of("CLASSIC"),
-                        "frames", List.of(Map.of("frameVersionId", frameVersionId, "layoutType", "CLASSIC", "isDefault", true)),
-                        "consentItems", List.of(Map.of("code", "photo", "version", 1,
-                                "title", "사진 동의", "required", true, "body", "본문"))))));
-        eventService.publish(operator.getPublicId(), created.eventId());
-        eventId = created.eventId();
+        eventId = eventSetup.publishedEvent(operator, workspaceId, EventFixtures.settings("민지 ♥ 준호", slug),
+                EventSetup.with(EventFixtures.publishable(frameVersionId, "photo", "사진 동의", "본문"), "boothEnabled", true)).eventId();
     }
 
     @Test
@@ -147,8 +117,7 @@ class BoothFlowIntegrationTest {
         assertThat(body(mvc.get().uri("/api/booth/capture-runs/current").header(BOOTH, boothToken).exchange()).has("data")).isFalse();
 
         String guest = nextGuest(boothToken);
-        String runId = data(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId)
-                .header(PARTICIPANT, guest).exchange(), 201).path("captureRunId").asString();
+        String runId = participant.startRun(guest, eventId);
 
         // 같은 기기의 다른 손님은 회차를 못 연다
         String other = nextGuest(boothToken);
@@ -200,11 +169,8 @@ class BoothFlowIntegrationTest {
         String boothToken = data(redeem(boothDeviceService.create(operator.getPublicId(), eventId, "부스").pairingCode()), 200)
                 .path("boothToken").asString();
         String guest = nextGuest(boothToken);
-        String runId = data(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId)
-                .header(PARTICIPANT, guest).exchange(), 201).path("captureRunId").asString();
-        String unbound = data(post("/api/participant/events/" + eventId + "/upload-intents", guest,
-                Map.of("captureRunId", runId, "slotIndex", 0, "contentType", "PNG", "fileSize", png.length)), 201)
-                .path("assetId").asString();
+        String runId = participant.startRun(guest, eventId);
+        String unbound = participant.uploadIntent(guest, eventId, runId, 0);
 
         data(mvc.post().uri("/api/booth/capture-runs/{id}/close", runId).header(BOOTH, boothToken)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"stateVersion\":1}").exchange(), 200);
@@ -218,13 +184,12 @@ class BoothFlowIntegrationTest {
         String boothToken = data(redeem(boothDeviceService.create(operator.getPublicId(), eventId, "부스").pairingCode()), 200)
                 .path("boothToken").asString();
         String left = nextGuest(boothToken);
-        String runId = data(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId)
-                .header(PARTICIPANT, left).exchange(), 201).path("captureRunId").asString();
+        String runId = participant.startRun(left, eventId);
         long jobId = compose(left, runId);
         assertThat(mvc.get().uri("/api/participant/compose-jobs/{id}", jobId).header(PARTICIPANT, left).exchange()).hasStatus(200);
 
         entityManager.flush();
-        jdbcTemplate.update("update capture_run set expires_at = ? where public_id = ?", java.time.LocalDateTime.now().minusMinutes(1), runId);
+        jdbcTemplate.update("update capture_run set expires_at = ? where public_id = ?", LocalDateTime.now().minusMinutes(1), runId);
         entityManager.clear();
         assertThat(mvc.get().uri("/api/participant/compose-jobs/{id}", jobId).header(PARTICIPANT, left).exchange()).hasStatus(404);
 
@@ -328,33 +293,19 @@ class BoothFlowIntegrationTest {
     private String nextGuest(String boothToken) {
         String guest = data(mvc.post().uri("/api/booth/participant-sessions").header(BOOTH, boothToken).exchange(), 201)
                 .path("participantToken").asString();
-        data(post("/api/participant/events/" + eventId + "/consents", guest,
-                Map.of("items", List.of(Map.of("code", "photo", "version", 1, "decision", "AGREED")))), 200);
+        participant.agree(guest, eventId, "photo");
         return guest;
     }
 
     private long compose(String guest, String runId) {
-        List<String> assetIds = new ArrayList<>();
-        for (int slot = 0; slot < 4; slot++) {
-            String assetId = data(post("/api/participant/events/" + eventId + "/upload-intents", guest,
-                    Map.of("captureRunId", runId, "slotIndex", slot, "contentType", "PNG", "fileSize", png.length)), 201)
-                    .path("assetId").asString();
-            data(mvc.post().uri("/api/participant/assets/{id}/complete", assetId).header(PARTICIPANT, guest).exchange(), 200);
-            assetIds.add(assetId);
-        }
-        return data(post("/api/participant/events/" + eventId + "/compose-jobs", guest, Map.of("captureRunId", runId,
-                "frameVersionId", frameVersionId, "sourceAssetIds", assetIds, "idempotencyKey", "k-" + runId)), 202)
+        return data(participant.post("/api/participant/events/" + eventId + "/compose-jobs", guest, ParticipantClient.composeBody(
+                runId, frameVersionId, participant.uploadFour(guest, eventId, runId), "k-" + runId)), 202)
                 .path("jobId").asLong();
     }
 
     private MvcTestResult redeem(String code) {
         return mvc.post().uri("/api/public/booth-pairings/redeem").contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(Map.of("code", code))).exchange();
-    }
-
-    private MvcTestResult post(String uri, String token, Object body) {
-        return mvc.post().uri(uri).header(PARTICIPANT, token)
-                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)).exchange();
     }
 
     // 비밀 4자의 첫 글자를 다른 base32 문자로

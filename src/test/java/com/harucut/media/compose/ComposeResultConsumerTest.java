@@ -7,6 +7,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.json.JsonTest;
@@ -28,6 +30,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static com.harucut.media.compose.ComposeNotifications.JOB_ID;
+import static com.harucut.media.compose.ComposeNotifications.RESULT_KEY;
+import static com.harucut.media.compose.ComposeNotifications.THUMB_KEY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
@@ -41,6 +46,8 @@ import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.times;
 
 // 이 소비자가 PENDING -> DONE/FAILED 를 쓰는 유일한 코드인데 테스트가 하나도 없었다.
 // 실제 수명주기(start/stop)와 실제 롱폴링 루프를 태운다 — SqsClient 만 목이다.
@@ -54,9 +61,6 @@ import static org.mockito.Mockito.never;
 class ComposeResultConsumerTest {
 
     private static final String QUEUE_URL = "https://sqs.test/queue";
-    private static final Long JOB_ID = 231L;
-    private static final String RESULT_KEY = "uploads/users/abc/fourcuts/job-231.png";
-    private static final String THUMB_KEY = "uploads/users/abc/fourcuts/job-231-thumb.jpg";
 
     @Autowired
     private ObjectMapper objectMapper;
@@ -139,7 +143,7 @@ class ComposeResultConsumerTest {
         then(composeService).should().completeJob(231L, RESULT_KEY, THUMB_KEY);
         then(composeService).should().completeJob(232L, RESULT_KEY, THUMB_KEY);
         ArgumentCaptor<DeleteMessageRequest> requests = ArgumentCaptor.forClass(DeleteMessageRequest.class);
-        then(sqsClient).should(org.mockito.Mockito.times(2)).deleteMessage(requests.capture());
+        then(sqsClient).should(times(2)).deleteMessage(requests.capture());
         assertThat(requests.getAllValues()).extracting(DeleteMessageRequest::receiptHandle)
                 .containsExactlyInAnyOrder("receipt-231", "receipt-232");
     }
@@ -158,7 +162,7 @@ class ComposeResultConsumerTest {
             CountDownLatch deleted = runWith(notification("Success", """
                     "responsePayload":{"ok":true}"""));
 
-            assertThat(deleted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(deleted.await(5, TimeUnit.SECONDS)).isTrue();
             then(composeService).should(never()).completeJob(anyLong(), any(), any());
         }
 
@@ -253,21 +257,12 @@ class ComposeResultConsumerTest {
 
         // 이 분기가 개선 전 30% 유실의 재발 방지선이다.
         // 여기서 failJob 을 부르면 재시도 가능한 실패가 영구 손실이 된다
-        @Test
-        @DisplayName("EventAgeExceeded 는 아무것도 확정하지 않는다 — PENDING 으로 두고 재실행에 맡긴다")
-        void transientConditionLeavesJobPending() throws Exception {
-            CountDownLatch deleted = runWith(notification("EventAgeExceeded", """
-                    "responseContext": null"""));
-
-            assertThat(deleted.await(5, TimeUnit.SECONDS)).isTrue();
-            then(composeService).should().discardIfJobGone(JOB_ID, RESULT_KEY, THUMB_KEY);
-            then(composeService).shouldHaveNoMoreInteractions();
-        }
-
-        @Test
-        @DisplayName("AWS 가 나중에 추가할 모르는 condition 도 PENDING 으로 떨어진다")
-        void unknownConditionLeavesJobPending() throws Exception {
-            CountDownLatch deleted = runWith(notification("SomethingAwsAddsIn2027", """
+        // EventAgeExceeded 같은 일시적 condition 도, AWS 가 나중에 추가할 모르는 condition 도 같은 길이다
+        @ParameterizedTest
+        @ValueSource(strings = {"EventAgeExceeded", "SomethingAwsAddsIn2027"})
+        @DisplayName("Success·RetriesExhausted 가 아닌 condition 은 아무것도 확정하지 않는다 — PENDING 으로 두고 재실행에 맡긴다")
+        void otherConditionsLeaveJobPending(String condition) throws Exception {
+            CountDownLatch deleted = runWith(notification(condition, """
                     "responseContext": null"""));
 
             assertThat(deleted.await(5, TimeUnit.SECONDS)).isTrue();
@@ -354,9 +349,9 @@ class ComposeResultConsumerTest {
             start();
             assertThat(received.await(5, TimeUnit.SECONDS)).isTrue();
 
-            org.mockito.ArgumentCaptor<ReceiveMessageRequest> captor =
-                    org.mockito.ArgumentCaptor.captor();
-            then(sqsClient).should(org.mockito.Mockito.atLeastOnce())
+            ArgumentCaptor<ReceiveMessageRequest> captor =
+                    ArgumentCaptor.captor();
+            then(sqsClient).should(atLeastOnce())
                     .receiveMessage(captor.capture());
             ReceiveMessageRequest request = captor.getValue();
 
@@ -424,44 +419,8 @@ class ComposeResultConsumerTest {
                 new AwsProperties.Sqs(queueUrl));
     }
 
-    // 실제 Destination 통지 모양. 우리가 안 쓰는 필드를 일부러 남겨둔다
     private static String notification(String condition, String tail) {
-        return """
-                {
-                  "version": "1.0",
-                  "timestamp": "2026-08-21T07:11:02.082Z",
-                  "requestContext": {
-                    "requestId": "b57694bf-8ef0-42e4-aac7-c6997d00c6c2",
-                    "functionArn": "arn:aws:lambda:ap-northeast-2:123:function:harucut-compose",
-                    "condition": "%s",
-                    "approximateInvokeCount": 1
-                  },
-                  "requestPayload": {
-                    "bucket": "harucuts3",
-                    "jobId": 231,
-                    "spec": {
-                      "canvasWidth": 400,
-                      "canvasHeight": 1200,
-                      "background": { "type": "COLOR", "value": "#FFFFFF" },
-                      "slots": [
-                        { "x": 0, "y": 0,   "width": 400, "height": 300 },
-                        { "x": 0, "y": 300, "width": 400, "height": 300 },
-                        { "x": 0, "y": 600, "width": 400, "height": 300 },
-                        { "x": 0, "y": 900, "width": 400, "height": 300 }
-                      ],
-                      "cellCutouts": [false, false, false, false],
-                      "layers": []
-                    },
-                    "sourceKeys": [
-                      "uploads/users/abc/1.jpg", "uploads/users/abc/2.jpg",
-                      "uploads/users/abc/3.jpg", "uploads/users/abc/4.jpg"
-                    ],
-                    "resultKey": "%s",
-                    "thumbnailKey": "%s"
-                  },
-                  %s
-                }
-                """.formatted(condition, RESULT_KEY, THUMB_KEY, tail);
+        return ComposeNotifications.json(condition, 1, tail);
     }
 
     // 출력 계약 2 payload — 시도 번호·계약이 실린다

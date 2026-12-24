@@ -1,6 +1,7 @@
 package com.harucut.auth.dto;
 
 import com.harucut.common.utils.Emails;
+import com.harucut.user.entity.User;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -14,11 +15,11 @@ public record RegisterRequest(
                 example = "user@harucut.com", requiredMode = Schema.RequiredMode.REQUIRED)
         String email,
 
-        @NotBlank @Size(max = 20)
+        @NotBlank @Size(max = User.USERNAME_MAX_LENGTH)
         @Schema(description = "닉네임. 최대 20자", example = "하루컷", requiredMode = Schema.RequiredMode.REQUIRED)
         String username,
 
-        @NotBlank @Size(min = 8, max = 20)
+        @ValidPassword
         @Schema(description = "비밀번호. 8~20자", example = "password123", requiredMode = Schema.RequiredMode.REQUIRED)
         String password
 ) {

@@ -1,11 +1,9 @@
 package com.harucut.payment.webhook;
 
+import com.harucut.support.PaymentFixtures;
 import com.harucut.audit.service.AuditLogService;
 import com.harucut.entitlement.entity.Contract;
-import com.harucut.entitlement.enums.EntitlementScope;
-import com.harucut.entitlement.enums.EvidenceKind;
 import com.harucut.entitlement.repository.ContractRepository;
-import com.harucut.payment.config.PaymentProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,9 +15,6 @@ import org.mockito.quality.Strictness;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.time.Clock;
-import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -45,13 +40,10 @@ class ContractPaymentVerifierTest {
 
     @BeforeEach
     void setUp() {
-        PaymentProperties properties = new PaymentProperties(new PaymentProperties.Gateway("mock"), new PaymentProperties.Mock(false, false), 3,
-                new PaymentProperties.Webhook("portone", 300), new PaymentProperties.PortOne("whsec_x", "api", "store-1", "https://api.portone.io"));
-        verifier = new ContractPaymentVerifier(contractRepository, clientProvider, auditLogService, properties, Clock.systemUTC());
+        verifier = new ContractPaymentVerifier(contractRepository, clientProvider, auditLogService,
+                PaymentFixtures.portOneProperties("whsec_x", "api", "store-1"), Clock.systemUTC());
         given(clientProvider.getIfAvailable()).willReturn(client);
-        contract = new Contract(1L, "웨딩홀", EntitlementScope.WORKSPACE, List.of(), 1_000_000L, "KRW",
-                LocalDateTime.now(), LocalDateTime.now().plusDays(30), EvidenceKind.PORTONE, "pay-1",
-                new Contract.Terms(100, null, null, null, Set.of()), 1L);
+        contract = PaymentFixtures.portOneContract();
     }
 
     @Test

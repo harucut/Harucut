@@ -3,9 +3,7 @@ package com.harucut.media.batch;
 import com.harucut.support.ComposeFixtures;
 import com.harucut.media.compose.ComposeMetrics;
 import com.harucut.media.compose.ComposeRequestedEvent;
-import com.harucut.media.compose.ComposeSpec;
 import com.harucut.media.compose.ComposeWorker;
-import com.harucut.media.compose.ImageFormat;
 import com.harucut.media.service.ComposeService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +15,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Duration;
 import java.util.List;
+import com.harucut.media.compose.ComposeFailureCode;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -119,18 +118,7 @@ class ComposeRerunSchedulerTest {
     // ── fixtures ──────────────────────────────
 
     private static ComposeRequestedEvent event(Long jobId) {
-        return new ComposeRequestedEvent(jobId, spec(),
-                List.of("uploads/users/abc/fourcuts/sources/1.png",
-                        "uploads/users/abc/fourcuts/sources/2.png",
-                        "uploads/users/abc/fourcuts/sources/3.png",
-                        "uploads/users/abc/fourcuts/sources/4.png"),
-                "uploads/users/abc/fourcuts/job-" + jobId + ".png",
-                "uploads/users/abc/fourcuts/job-" + jobId + "-thumb.jpg",
-                ImageFormat.PNG, null, null, null);
-    }
-
-    private static ComposeSpec spec() {
-        return ComposeFixtures.spec("#FFE4E1");
+        return ComposeFixtures.requested(jobId);
     }
 
     @Test
@@ -138,15 +126,15 @@ class ComposeRerunSchedulerTest {
     void failsExpiredJobs() {
         given(composeService.findDispatchExpired(STALE_AFTER, BATCH_SIZE)).willReturn(List.of(
                 new ComposeService.ExpiredDispatch(1L, 4), new ComposeService.ExpiredDispatch(2L, 0)));
-        given(composeService.failJob(1L, "앱 재접수 상한 초과(횟수·총 기한)", com.harucut.media.compose.ComposeFailureCode.DISPATCH_EXHAUSTED, 4))
+        given(composeService.failJob(1L, "앱 재접수 상한 초과(횟수·총 기한)", ComposeFailureCode.DISPATCH_EXHAUSTED, 4))
                 .willThrow(new RuntimeException("DB"));
-        given(composeService.failJob(2L, "앱 재접수 상한 초과(횟수·총 기한)", com.harucut.media.compose.ComposeFailureCode.DISPATCH_EXHAUSTED, 0))
+        given(composeService.failJob(2L, "앱 재접수 상한 초과(횟수·총 기한)", ComposeFailureCode.DISPATCH_EXHAUSTED, 0))
                 .willReturn(true);
         given(composeService.findStalled(STALE_AFTER, BATCH_SIZE)).willReturn(List.of(event(3L)));
 
         scheduler.run();
 
-        then(composeService).should().failJob(2L, "앱 재접수 상한 초과(횟수·총 기한)", com.harucut.media.compose.ComposeFailureCode.DISPATCH_EXHAUSTED, 0);
+        then(composeService).should().failJob(2L, "앱 재접수 상한 초과(횟수·총 기한)", ComposeFailureCode.DISPATCH_EXHAUSTED, 0);
         then(composeWorker).should().rerun(event(3L));
     }
 }

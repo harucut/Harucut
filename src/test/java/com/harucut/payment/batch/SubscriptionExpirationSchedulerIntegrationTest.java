@@ -1,8 +1,8 @@
 package com.harucut.payment.batch;
 
-import com.harucut.payment.entity.BillingKey;
+import com.harucut.support.PaymentFixtures;
+import com.harucut.support.SubscriptionFixtures;
 import com.harucut.payment.enums.BillingKeyStatus;
-import com.harucut.payment.gateway.PgProvider;
 import com.harucut.payment.repository.BillingKeyRepository;
 import com.harucut.payment.repository.PaymentOrderRepository;
 import com.harucut.payment.repository.PaymentRepository;
@@ -160,12 +160,11 @@ class SubscriptionExpirationSchedulerIntegrationTest {
     }
 
     private void saveBillingKey(User user, String billingKeyValue) {
-        billingKeyRepository.save(BillingKey.issue(user.getId(), PgProvider.MOCK, billingKeyValue, "1234-****"));
+        billingKeyRepository.save(PaymentFixtures.billingKey(user.getId(), billingKeyValue));
     }
 
     private UserSubscription buildCanceled(User user, LocalDateTime periodEnd) {
-        UserSubscription subscription = UserSubscription.createBasic(user.getId());
-        subscription.activatePaid(PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd);
+        UserSubscription subscription = SubscriptionFixtures.paid(user.getId(), PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd);
         subscription.cancelAutoRenew();
         return subscription;
     }
@@ -175,22 +174,17 @@ class SubscriptionExpirationSchedulerIntegrationTest {
     }
 
     private void savePastDue(User user, LocalDateTime periodEnd) {
-        UserSubscription subscription = UserSubscription.createBasic(user.getId());
-        subscription.activatePaid(PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd);
+        UserSubscription subscription = SubscriptionFixtures.paid(user.getId(), PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd);
         subscription.markPastDue();
         userSubscriptionRepository.save(subscription);
     }
 
     private void saveStore(User user, SubscriptionStatus status, LocalDateTime periodEnd) {
-        UserSubscription subscription = UserSubscription.createBasic(user.getId());
-        subscription.activateStore(SubscriptionSource.PLAY_STORE, PlanTier.PLUS, status, periodEnd.minusMonths(1), periodEnd,
-                status != SubscriptionStatus.CANCELED);
-        userSubscriptionRepository.save(subscription);
+        userSubscriptionRepository.save(SubscriptionFixtures.store(user.getId(), SubscriptionSource.PLAY_STORE, PlanTier.PLUS,
+                status, periodEnd.minusMonths(1), periodEnd, status != SubscriptionStatus.CANCELED));
     }
 
     private void saveActive(User user, LocalDateTime periodEnd) {
-        UserSubscription subscription = UserSubscription.createBasic(user.getId());
-        subscription.activatePaid(PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd);
-        userSubscriptionRepository.save(subscription);
+        userSubscriptionRepository.save(SubscriptionFixtures.paid(user.getId(), PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd));
     }
 }

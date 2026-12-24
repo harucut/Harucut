@@ -44,7 +44,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ProjectService {
 
-
     private final ProjectRepository projectRepository;
     private final ProjectMembershipRepository membershipRepository;
     private final WorkspaceMembershipRepository workspaceMembershipRepository;

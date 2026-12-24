@@ -16,7 +16,6 @@ import software.amazon.awssdk.services.lambda.model.InvokeResponse;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -29,10 +28,6 @@ import static org.mockito.BDDMockito.then;
 class LambdaComposeExecutorTest {
 
     private static final ObjectMapper MAPPER = JsonMapper.builder().build();
-    private static final List<String> SOURCE_KEYS = List.of(
-            "uploads/u/1.jpg", "uploads/u/2.jpg", "uploads/u/3.jpg", "uploads/u/4.jpg");
-    private static final String RESULT_KEY = "uploads/u/fourcuts/job-5.png";
-    private static final String THUMB_KEY = "uploads/u/fourcuts/job-5-thumb.jpg";
     private static final Long JOB_ID = 5L;
 
     @Mock
@@ -45,7 +40,8 @@ class LambdaComposeExecutorTest {
         given(lambdaClient.invoke(any(InvokeRequest.class)))
                 .willReturn(InvokeResponse.builder().statusCode(202).build());
 
-        executor.execute(event());
+        ComposeRequestedEvent event = ComposeFixtures.requested(JOB_ID);
+        executor.execute(event);
 
         ArgumentCaptor<InvokeRequest> captor = ArgumentCaptor.captor();
         then(lambdaClient).should().invoke(captor.capture());
@@ -56,10 +52,10 @@ class LambdaComposeExecutorTest {
                 request.payload().asUtf8String(), ComposeLambdaPayload.class);
         assertThat(payload.bucket()).isEqualTo("harucut-test");
         assertThat(payload.jobId()).isEqualTo(JOB_ID);
-        assertThat(payload.sourceKeys()).containsExactlyElementsOf(SOURCE_KEYS);
-        assertThat(payload.resultKey()).isEqualTo(RESULT_KEY);
-        assertThat(payload.thumbnailKey()).isEqualTo(THUMB_KEY);
-        assertThat(payload.spec()).isEqualTo(spec());
+        assertThat(payload.sourceKeys()).containsExactlyElementsOf(ComposeFixtures.SOURCE_KEYS);
+        assertThat(payload.resultKey()).isEqualTo("uploads/users/abc/fourcuts/job-5.png");
+        assertThat(payload.thumbnailKey()).isEqualTo("uploads/users/abc/fourcuts/job-5-thumb.jpg");
+        assertThat(payload.spec()).isEqualTo(ComposeFixtures.spec());
     }
 
     @Test
@@ -74,7 +70,7 @@ class LambdaComposeExecutorTest {
                         .payload(SdkBytes.fromUtf8String("{\"Message\":\"Service Unavailable\"}"))
                         .build());
 
-        assertThatThrownBy(() -> executor.execute(event()))
+        assertThatThrownBy(() -> executor.execute(ComposeFixtures.requested(JOB_ID)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("500");
     }
@@ -95,14 +91,5 @@ class LambdaComposeExecutorTest {
         return new LambdaComposeExecutor(lambdaClient, MAPPER, new AwsProperties(
                 "ap-northeast-2", new AwsProperties.S3("harucut-test"),
                 new AwsProperties.Lambda("harucut-compose"), null));
-    }
-
-    private static ComposeRequestedEvent event() {
-        return new ComposeRequestedEvent(
-                JOB_ID, spec(), SOURCE_KEYS, RESULT_KEY, THUMB_KEY, ImageFormat.PNG, null, null, null);
-    }
-
-    private static ComposeSpec spec() {
-        return ComposeFixtures.spec("#FFE4E1");
     }
 }

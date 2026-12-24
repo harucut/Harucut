@@ -44,11 +44,13 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Optional;
+import com.harucut.storage.service.S3Deleter;
+import org.mockito.Mockito;
+import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
@@ -78,8 +80,8 @@ class AssetServiceTest {
         StorageProperties properties = new StorageProperties(
                 new StorageProperties.Upload(Duration.ofMinutes(10), true),
                 new StorageProperties.Download(Duration.ofMinutes(5)),
-                new StorageProperties.Asset(2, Duration.ofSeconds(1), 40_000_000L, Duration.ofDays(7), java.time.Duration.ofHours(2)));
-        service = new AssetService(assetRepository, userRepository, workspaceService, fileStorageService, org.mockito.Mockito.mock(com.harucut.storage.service.S3Deleter.class),
+                new StorageProperties.Asset(2, Duration.ofSeconds(1), 40_000_000L, Duration.ofDays(7), Duration.ofHours(2)));
+        service = new AssetService(assetRepository, userRepository, workspaceService, fileStorageService, Mockito.mock(S3Deleter.class),
                 properties, Clock.fixed(NOW, ZoneOffset.UTC), transactionManager);
 
         user = UserFixtures.withId(User.localUser("me@harucut.com", "encoded", "나"), 1L);
@@ -258,7 +260,7 @@ class AssetServiceTest {
         @DisplayName("이미 VERIFIED 자산이면 S3 를 다시 보지 않고 그대로 쓴다")
         void existingVerified() {
             Asset verified = Asset.pendingUpload("As1", 10L, AssetPurpose.FRAME_ASSET, KEY, "image/png", 1L, 1L);
-            verified.verify(1L, 1, 1, java.time.LocalDateTime.of(2026, 10, 26, 10, 0));
+            verified.verify(1L, 1, 1, LocalDateTime.of(2026, 10, 26, 10, 0));
             given(assetRepository.findByS3Key(KEY)).willReturn(Optional.of(verified));
 
             AssetService.AdoptResult result = service.adopt(KEY, AssetPurpose.FRAME_ASSET, 10L, 1L);

@@ -7,7 +7,6 @@ import com.harucut.notice.dto.NoticeResponse;
 import com.harucut.notice.entity.Notice;
 import com.harucut.notice.exception.NoticeErrorCode;
 import com.harucut.notice.repository.NoticeRepository;
-import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;

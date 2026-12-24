@@ -18,8 +18,6 @@ public interface EntitlementRepository extends JpaRepository<Entitlement, Long> 
 
     List<Entitlement> findAllByOrderByIdDesc(Pageable pageable);
 
-    List<Entitlement> findAllByContractId(Long contractId);
-
     // 행사에 적용될 후보 — 그 행사 범위이거나 그 공간 범위. 유효기간은 호출자가 본다
     @Query("select e from Entitlement e where e.status = :status and e.workspaceId = :workspaceId "
             + "and (e.eventId = :eventId or e.eventId is null)")

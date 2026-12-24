@@ -16,7 +16,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -74,12 +73,7 @@ public class AuthController {
     public ResponseEntity<Response<LoginResponse>> login(@Valid @RequestBody LoginRequest request,
                                                          HttpServletRequest servletRequest) {
         authRateLimits.checkLogin(servletRequest, request.email());
-        LoginResult result = loginService.login(request);
-
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, result.accessTokenCookie().toString())
-                .header(HttpHeaders.SET_COOKIE, result.refreshTokenCookie().toString())
-                .body(Response.ok(new LoginResponse(result.userStatus())));
+        return loggedIn(loginService.login(request));
     }
 
     @Operation(
@@ -102,11 +96,12 @@ public class AuthController {
     })
     @PostMapping("/oauth2/exchange")
     public ResponseEntity<Response<LoginResponse>> exchange(@Valid @RequestBody AppLoginExchangeRequest request) {
-        LoginResult result = appLoginService.exchange(request.code(), request.codeVerifier());
+        return loggedIn(appLoginService.exchange(request.code(), request.codeVerifier()));
+    }
 
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, result.accessTokenCookie().toString())
-                .header(HttpHeaders.SET_COOKIE, result.refreshTokenCookie().toString())
+    // 이메일 로그인과 앱 코드 교환이 같은 쿠키·같은 본문으로 답한다
+    private static ResponseEntity<Response<LoginResponse>> loggedIn(LoginResult result) {
+        return result.cookies().applyTo(ResponseEntity.ok())
                 .body(Response.ok(new LoginResponse(result.userStatus())));
     }
 }

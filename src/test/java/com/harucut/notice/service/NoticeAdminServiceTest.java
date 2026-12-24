@@ -7,20 +7,17 @@ import com.harucut.notice.dto.UpdateNoticeRequest;
 import com.harucut.notice.entity.Notice;
 import com.harucut.notice.exception.NoticeErrorCode;
 import com.harucut.notice.repository.NoticeRepository;
-import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.BDDMockito;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,7 +30,6 @@ import static org.mockito.Mockito.never;
 @ExtendWith(MockitoExtension.class)
 class NoticeAdminServiceTest {
 
-    private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 4, 15, 30);
     private static final Clock FIXED_CLOCK = FixedClockConfig.at(NOW);
 

@@ -1,5 +1,6 @@
 package com.harucut.auth.oauth2;
 
+import com.harucut.user.entity.User;
 import com.harucut.user.enums.Provider;
 
 import java.util.Map;
@@ -10,8 +11,6 @@ public record ProviderUser(
         String email,
         String username
 ) {
-    private static final int MAX_USERNAME_LENGTH = 20;
-
     public ProviderUser {
         username = resolveUsername(username, email);
     }
@@ -50,9 +49,9 @@ public record ProviderUser(
             return null;
         }
 
-        return resolved.length() <= MAX_USERNAME_LENGTH
+        return resolved.length() <= User.USERNAME_MAX_LENGTH
                 ? resolved
-                : resolved.substring(0, MAX_USERNAME_LENGTH);
+                : resolved.substring(0, User.USERNAME_MAX_LENGTH);
     }
 
     private static String localPart(String email) {

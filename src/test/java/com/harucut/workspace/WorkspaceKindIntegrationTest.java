@@ -45,7 +45,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.ObjectMapper;
 
 import java.util.Set;
 import java.util.UUID;
@@ -65,7 +64,6 @@ import static org.mockito.BDDMockito.given;
 class WorkspaceKindIntegrationTest {
 
     @Autowired private MockMvcTester mvc;
-    @Autowired private ObjectMapper objectMapper;
     @Autowired private EventService eventService;
     @Autowired private EventGrantService eventGrantService;
     @Autowired private InvitationService invitationService;

@@ -1,13 +1,13 @@
 package com.harucut.payment.batch;
 
+import com.harucut.support.PaymentFixtures;
+import com.harucut.support.SubscriptionFixtures;
 import com.harucut.payment.batch.RenewalChargeTransactionService.ChargeTarget;
-import com.harucut.payment.entity.BillingKey;
 import com.harucut.payment.entity.Payment;
 import com.harucut.payment.entity.PaymentOrder;
 import com.harucut.payment.enums.BillingKeyStatus;
 import com.harucut.payment.enums.OrderStatus;
 import com.harucut.payment.enums.PaymentStatus;
-import com.harucut.payment.gateway.PgProvider;
 import com.harucut.payment.gateway.dto.PaymentResult;
 import com.harucut.payment.repository.BillingKeyRepository;
 import com.harucut.payment.repository.PaymentOrderRepository;
@@ -86,7 +86,7 @@ class RenewalChargeTransactionServiceTest {
             given(paymentOrderRepository.findById(ORDER_ID)).willReturn(Optional.of(order));
             given(paymentOrderRepository.lockById(ORDER_ID)).willReturn(Optional.of(order));
             given(billingKeyRepository.findAllByUserIdAndStatus(USER_ID, BillingKeyStatus.ACTIVE))
-                    .willReturn(List.of(BillingKey.issue(USER_ID, PgProvider.MOCK, "bk-1", "1234-****")));
+                    .willReturn(List.of(PaymentFixtures.billingKey(USER_ID, "bk-1")));
             given(userRepository.findById(USER_ID)).willReturn(Optional.of(user));
 
             ChargeTarget target = service.markCharging(ORDER_ID);
@@ -152,7 +152,7 @@ class RenewalChargeTransactionServiceTest {
             given(paymentOrderRepository.findById(ORDER_ID)).willReturn(Optional.of(order));
             given(paymentOrderRepository.lockById(ORDER_ID)).willReturn(Optional.of(order));
             given(billingKeyRepository.findAllByUserIdAndStatus(USER_ID, BillingKeyStatus.ACTIVE))
-                    .willReturn(List.of(BillingKey.issue(USER_ID, PgProvider.MOCK, "bk-1", "1234-****")));
+                    .willReturn(List.of(PaymentFixtures.billingKey(USER_ID, "bk-1")));
             given(userRepository.findById(USER_ID)).willReturn(Optional.empty());
             given(userSubscriptionRepository.lockByUserId(USER_ID)).willReturn(Optional.of(subscription));
 
@@ -303,16 +303,12 @@ class RenewalChargeTransactionServiceTest {
     }
 
     private UserSubscription activeSubscription() {
-        UserSubscription subscription = UserSubscription.createBasic(USER_ID);
-        subscription.activatePaid(PlanTier.PLUS, BASE_TIME.minusMonths(1), BASE_TIME.minusDays(1));
-        return subscription;
+        return SubscriptionFixtures.paid(USER_ID, PlanTier.PLUS, BASE_TIME.minusMonths(1), BASE_TIME.minusDays(1));
     }
 
     private UserSubscription storeSubscription() {
-        UserSubscription subscription = UserSubscription.createBasic(USER_ID);
-        subscription.activateStore(SubscriptionSource.APP_STORE, PlanTier.PLUS, SubscriptionStatus.ACTIVE, BASE_TIME,
-                BASE_TIME.plusMonths(1), true);
-        return subscription;
+        return SubscriptionFixtures.store(USER_ID, SubscriptionSource.APP_STORE, PlanTier.PLUS, SubscriptionStatus.ACTIVE,
+                BASE_TIME, BASE_TIME.plusMonths(1), true);
     }
 
     private Payment savedPayment() {

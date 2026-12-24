@@ -49,13 +49,21 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import com.harucut.frame.exception.FrameErrorCode;
+import com.harucut.media.compose.ComposeRetryPolicy;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("ComposeService")
@@ -116,9 +124,9 @@ class ComposeServiceTest {
                 userMediaRepository, frameService, composeSpecAssembler, new FreeCellsGate(false, JsonMapper.builder().build()), s3Deleter,
                 eventPublisher, new ComposeMetrics(new SimpleMeterRegistry()), fixed, JsonMapper.builder().build(),
                 entitlementService, new ComposeOutputPolicy(1),
-                new com.harucut.media.compose.ComposeRetryPolicy(4, java.time.Duration.ofMinutes(90), java.time.Duration.ofMinutes(10), java.time.Duration.ofMinutes(30)),
+                new ComposeRetryPolicy(Duration.ofMinutes(10)),
                 composeRateLimit, mediaSubscriptionPolicy, fileStorageService);
-        org.mockito.Mockito.lenient().when(composeRateLimit.tryAcquire(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+        lenient().when(composeRateLimit.tryAcquire(anyString())).thenReturn(true);
         user = UserFixtures.withId(User.localUser("owner@harucut.com", "encoded", "소유자"), 1L);
         // 결과 key 는 작업이 생성 때 고정한 storage_root(= 사용자 폴더)에서 나온다
         ReflectionTestUtils.setField(user, "publicId", PUBLIC_ID);
@@ -141,8 +149,8 @@ class ComposeServiceTest {
             assertThatThrownBy(() -> composeService.requestCompose(PUBLIC_ID, request(SOURCE_KEYS)))
                     .isInstanceOf(BusinessException.class)
                     .extracting("errorCode")
-                    .isEqualTo(com.harucut.common.exception.GlobalErrorCode.TOO_MANY_REQUESTS);
-            then(composeJobRepository).should(org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
+                    .isEqualTo(GlobalErrorCode.TOO_MANY_REQUESTS);
+            then(composeJobRepository).should(never()).save(any());
         }
 
         // Codex 리뷰 #78 — 잘못된 요청(남의 원본·없는 프레임)이 한도를 써 버리면 뒤의 정상 접수가 429 를 받았다
@@ -226,7 +234,7 @@ class ComposeServiceTest {
             assertThat(response.status()).isEqualTo(ComposeStatus.DONE);
             assertThat(response.mediaId()).isEqualTo(42L);
             assertThat(response.viewUrl()).isEqualTo("https://storage/photo.jpg");
-            then(composeJobRepository).should(org.mockito.Mockito.never()).save(any());
+            then(composeJobRepository).should(never()).save(any());
             then(eventPublisher).shouldHaveNoInteractions();
             then(frameService).shouldHaveNoInteractions();
         }
@@ -244,7 +252,7 @@ class ComposeServiceTest {
                     .isInstanceOf(BusinessException.class)
                     .extracting("errorCode")
                     .isEqualTo(MediaErrorCode.IDEMPOTENCY_KEY_REUSED);
-            then(composeJobRepository).should(org.mockito.Mockito.never()).save(any());
+            then(composeJobRepository).should(never()).save(any());
         }
 
         @Test
@@ -321,7 +329,7 @@ class ComposeServiceTest {
                     .extracting("errorCode")
                     .isEqualTo(GlobalErrorCode.FORBIDDEN);
 
-            then(composeJobRepository).should(org.mockito.Mockito.never()).save(any());
+            then(composeJobRepository).should(never()).save(any());
             then(eventPublisher).shouldHaveNoInteractions();
         }
 
@@ -344,7 +352,7 @@ class ComposeServiceTest {
                     .extracting("errorCode")
                     .isEqualTo(GlobalErrorCode.FORBIDDEN);
 
-            then(composeJobRepository).should(org.mockito.Mockito.never()).save(any());
+            then(composeJobRepository).should(never()).save(any());
         }
 
         @Test
@@ -418,7 +426,7 @@ class ComposeServiceTest {
 
             then(userMediaRepository).shouldHaveNoInteractions();
             then(s3Deleter).shouldHaveNoInteractions();
-            then(composeJobRepository).should(org.mockito.Mockito.never())
+            then(composeJobRepository).should(never())
                     .markDone(any(), any(), any(), any(), any(), any());
         }
 
@@ -430,14 +438,14 @@ class ComposeServiceTest {
                     ComposeStatus.PENDING, ComposeStatus.FAILED)).willReturn(1);
             given(composeJobRepository.findById(999L)).willReturn(Optional.empty());
 
-            assertThat(composeService.failJob(JOB_ID, "원본을 읽을 수 없다")).isTrue();
+            assertThat(composeService.failJob(JOB_ID, "원본을 읽을 수 없다", ComposeFailureCode.UNKNOWN)).isTrue();
             then(s3Deleter).should().deleteAfterCommit(SOURCE_KEYS, ComposeService.INPUT_PUT_WINDOW);
             // 실패한 작업의 결과·썸네일 자리는 지금 한 번, 늦은 실행이 쓸 수 있는 기간 뒤 한 번 더 지운다(R5 D09)
             then(s3Deleter).should().deleteAfterCommit(List.of(RESULT_KEY, THUMB_KEY), ComposeService.LATE_WRITE_WINDOW);
             then(eventPublisher).should().publishEvent(
                     new PushRequestedEvent(1L, PushMessage.composeFailed(JOB_ID, "UNKNOWN")));
 
-            assertThat(composeService.failJob(999L, "이유")).isFalse();
+            assertThat(composeService.failJob(999L, "이유", ComposeFailureCode.UNKNOWN)).isFalse();
         }
 
         @Test
@@ -461,7 +469,7 @@ class ComposeServiceTest {
 
             assertThatThrownBy(() -> composeService.completeJob(JOB_ID, RESULT_KEY, THUMB_KEY))
                     .isInstanceOf(IllegalStateException.class);
-            then(composeJobRepository).should(org.mockito.Mockito.never()).markDone(any(), any(), any(), any(), any(), any());
+            then(composeJobRepository).should(never()).markDone(any(), any(), any(), any(), any(), any());
         }
 
         @Test
@@ -470,7 +478,7 @@ class ComposeServiceTest {
             given(composeJobRepository.findById(JOB_ID)).willReturn(Optional.of(job()));
             given(composeJobRepository.markFailed(any(), any(), any(), any(), any(), any())).willReturn(1);
 
-            composeService.failJob(JOB_ID, "x".repeat(300));
+            composeService.failJob(JOB_ID, "x".repeat(300), ComposeFailureCode.UNKNOWN);
 
             then(composeJobRepository).should().markFailed(JOB_ID, "x".repeat(255), ComposeFailureCode.UNKNOWN, null,
                     ComposeStatus.PENDING, ComposeStatus.FAILED);
@@ -482,7 +490,7 @@ class ComposeServiceTest {
             given(composeJobRepository.findById(JOB_ID)).willReturn(Optional.of(job()));
             given(composeJobRepository.markFailed(any(), any(), any(), any(), any(), any())).willReturn(0);
 
-            assertThat(composeService.failJob(JOB_ID, "뒤늦은 실패")).isFalse();
+            assertThat(composeService.failJob(JOB_ID, "뒤늦은 실패", ComposeFailureCode.UNKNOWN)).isFalse();
             then(s3Deleter).shouldHaveNoInteractions();
             then(eventPublisher).shouldHaveNoInteractions();
         }
@@ -507,7 +515,7 @@ class ComposeServiceTest {
         void expiredOrDeletedMediaKeepsDoneWithoutSigning() {
             givenUser();
             given(composeJobRepository.findByIdAndUser(JOB_ID, user)).willReturn(Optional.of(doneJob(RESULT_KEY, 42L)));
-            UserMedia expired = UserMedia.of(user, RESULT_KEY, "만료.jpg");
+            UserMedia expired = UserMedia.of(user, RESULT_KEY, null, "만료.jpg");
             given(userMediaRepository.findByIdAndUser(42L, user)).willReturn(Optional.of(expired)).willReturn(Optional.empty());
 
             ComposeJobResponse first = composeService.getJob(PUBLIC_ID, JOB_ID);
@@ -551,19 +559,17 @@ class ComposeServiceTest {
         given(composeJobRepository.findByIdempotencyScopeAndIdempotencyKey("U:1", IDEM_KEY)).willReturn(Optional.empty());
         Frame frame = frame();
         given(frameService.getComposableFrame(user, FRAME_ID)).willReturn(frame);
-        List<ComposeSpec.Layer> layers = java.util.stream.IntStream.range(0, 80)
+        List<ComposeSpec.Layer> layers = IntStream.range(0, 80)
                 .mapToObj(i -> new ComposeSpec.Layer("uploads/users/abc/components/layer-" + i + ".png",
                         1.0, 2.0, 3.0, 4.0, 1.0, 0.0, i, 1.0))
                 .toList();
-        given(composeSpecAssembler.assemble(frame, null)).willReturn(new ComposeSpec(2000, 6000,
-                new BackgroundAttributes.Color("#FFE4E1"), FrameType.CLASSIC.getLayout().slots(),
-                List.of(false, false, false, false), layers));
+        given(composeSpecAssembler.assemble(frame, null)).willReturn(ComposeFixtures.spec("#FFE4E1", layers));
 
         assertThatThrownBy(() -> composeService.requestCompose(PUBLIC_ID, request(SOURCE_KEYS)))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
-                .isEqualTo(com.harucut.frame.exception.FrameErrorCode.SPEC_TOO_LARGE);
-        then(composeJobRepository).should(org.mockito.Mockito.never()).save(any());
+                .isEqualTo(FrameErrorCode.SPEC_TOO_LARGE);
+        then(composeJobRepository).should(never()).save(any());
     }
 
     @Test
@@ -580,8 +586,8 @@ class ComposeServiceTest {
     // ── fixtures ──────────────────────────────
 
     private void givenVisibleResult() {
-        UserMedia media = UserMedia.of(user, RESULT_KEY, "변경된 이름.jpg");
-        var created = java.time.LocalDateTime.of(2026, 7, 20, 10, 0);
+        UserMedia media = UserMedia.of(user, RESULT_KEY, null, "변경된 이름.jpg");
+        var created = LocalDateTime.of(2026, 7, 20, 10, 0);
         ReflectionTestUtils.setField(media, "createdAt", created);
         given(userMediaRepository.findByIdAndUser(42L, user)).willReturn(Optional.of(media));
         given(mediaSubscriptionPolicy.isHistoryAccessible(user.getId(), created)).willReturn(true);
@@ -639,7 +645,7 @@ class ComposeServiceTest {
         then(s3Deleter).shouldHaveNoInteractions();
 
         assertThat(composeService.discardIfJobGone(99L, "uploads/r.jpg", "uploads/t.jpg")).isTrue();
-        then(s3Deleter).should().deleteAfterCommit(java.util.Arrays.asList("uploads/r.jpg", "uploads/t.jpg"), ComposeService.LATE_WRITE_WINDOW);
+        then(s3Deleter).should().deleteAfterCommit(Arrays.asList("uploads/r.jpg", "uploads/t.jpg"), ComposeService.LATE_WRITE_WINDOW);
     }
 
     @Test
@@ -647,9 +653,9 @@ class ComposeServiceTest {
     void sameInputCompares() {
         ComposeJob job = ComposeJob.create(user, FRAME_ID, IDEM_KEY, SOURCE_KEYS, spec());
         job.fixInputFingerprint("fp");
-        given(composeJobRepository.findById(1L)).willReturn(java.util.Optional.of(job));
-        given(composeJobRepository.findById(2L)).willReturn(java.util.Optional.of(ComposeJob.create(user, FRAME_ID, IDEM_KEY, SOURCE_KEYS, spec())));
-        given(composeJobRepository.findById(3L)).willReturn(java.util.Optional.empty());
+        given(composeJobRepository.findById(1L)).willReturn(Optional.of(job));
+        given(composeJobRepository.findById(2L)).willReturn(Optional.of(ComposeJob.create(user, FRAME_ID, IDEM_KEY, SOURCE_KEYS, spec())));
+        given(composeJobRepository.findById(3L)).willReturn(Optional.empty());
 
         assertThat(composeService.sameInput(1L, "fp")).isTrue();
         assertThat(composeService.sameInput(1L, "other")).isFalse();

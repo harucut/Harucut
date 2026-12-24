@@ -1,6 +1,7 @@
 package com.harucut.storage.service;
 
 import com.harucut.storage.config.AwsProperties;
+import com.harucut.storage.config.StorageProperties;
 import com.harucut.storage.dto.PresignedPut;
 import com.harucut.storage.dto.PresignedUploadResponse;
 import com.harucut.storage.dto.StoredObject;
@@ -50,12 +51,15 @@ public class FileStorageService {
     private final S3Client s3Client;
     private final String bucket;
     private final S3Deleter s3Deleter;
+    private final Duration shortTtl;
 
-    public FileStorageService(S3Presigner s3Presigner, S3Client s3Client, AwsProperties awsProperties, S3Deleter s3Deleter) {
+    public FileStorageService(S3Presigner s3Presigner, S3Client s3Client, AwsProperties awsProperties, S3Deleter s3Deleter,
+                              StorageProperties storageProperties) {
         this.s3Presigner = s3Presigner;
         this.s3Deleter = s3Deleter;
         this.s3Client = s3Client;
         this.bucket = awsProperties.s3().bucket();
+        this.shortTtl = storageProperties.download().getTtl();
     }
 
     public PresignedUploadResponse generatePresignedUploadUrl(UploadType type, String filename, ContentType contentType, long fileSize, String publicId) {
@@ -69,27 +73,14 @@ public class FileStorageService {
             s3Deleter.holdForUpload(key, SOURCE_RETENTION);
         }
 
-        PutObjectRequest putObjectRequest = PutObjectRequest.builder()
-                .bucket(bucket)
-                .key(key)
-                .contentType(contentType.getMimeType())
-                .contentLength(fileSize)
-                .build();
-
-        String url = s3Presigner.presignPutObject(PutObjectPresignRequest.builder()
-                        .signatureDuration(UPLOAD_EXPIRY)
-                        .putObjectRequest(putObjectRequest)
-                        .build())
-                .url().toString();
+        // 조건 없는 PUT — 새 자산 API(presignPut 의 조건부)와 서명 조립은 같고 「처음 쓸 때만」 헤더만 없다
+        String url = presignPut(key, contentType.getMimeType(), fileSize, UPLOAD_EXPIRY, false).url();
 
         return new PresignedUploadResponse(key, url, contentType.getMimeType(), UPLOAD_EXPIRY);
     }
 
     public String generatePresignedGetUrl(String key) {
-        return presignGet(GetObjectRequest.builder()
-                .bucket(bucket)
-                .key(key)
-                .build());
+        return generatePresignedGetUrl(key, EXPIRY);
     }
 
     public String generatePresignedDownloadUrl(String key, String downloadFileName) {
@@ -102,7 +93,7 @@ public class FileStorageService {
                 .key(key)
                 .responseContentDisposition(ContentDispositions.attachment(filename))
                 .responseContentType("application/octet-stream")
-                .build());
+                .build(), EXPIRY);
     }
 
     public InputStream openStream(String key) {
@@ -113,16 +104,13 @@ public class FileStorageService {
         return new S3MultipartOutputStream(s3Client, bucket, key, contentType, S3MultipartOutputStream.PART_SIZE);
     }
 
+    // 24시간 판(2인자)과 동작이 다르다 — 응답 Content-Type 을 강제하지 않고, 이름이 비었을 때 key 로 떨어지지도 않는다
     public String generatePresignedDownloadUrl(String key, String downloadFileName, Duration ttl) {
-        return s3Presigner.presignGetObject(GetObjectPresignRequest.builder()
-                        .signatureDuration(ttl)
-                        .getObjectRequest(GetObjectRequest.builder()
-                                .bucket(bucket)
-                                .key(key)
-                                .responseContentDisposition(ContentDispositions.attachment(downloadFileName))
-                                .build())
-                        .build())
-                .url().toString();
+        return presignGet(GetObjectRequest.builder()
+                .bucket(bucket)
+                .key(key)
+                .responseContentDisposition(ContentDispositions.attachment(downloadFileName))
+                .build(), ttl);
     }
 
     public void delete(String key) {
@@ -167,11 +155,22 @@ public class FileStorageService {
     }
 
     public String generatePresignedGetUrl(String key, Duration ttl) {
-        return s3Presigner.presignGetObject(GetObjectPresignRequest.builder()
-                        .signatureDuration(ttl)
-                        .getObjectRequest(GetObjectRequest.builder().bucket(bucket).key(key).build())
-                        .build())
-                .url().toString();
+        return presignGet(GetObjectRequest.builder().bucket(bucket).key(key).build(), ttl);
+    }
+
+    /** 짧은 조회·저장 주소의 수명(storage.download.get-ttl, 기본 5분) — 응답에 만료 시각을 실을 때 쓴다 */
+    public Duration shortTtl() {
+        return shortTtl;
+    }
+
+    /** 짧은 수명의 조회 주소 — 링크로 열리는 화면(결과·공유)처럼 주소를 오래 쥐고 있지 않는 곳 */
+    public String shortGetUrl(String key) {
+        return generatePresignedGetUrl(key, shortTtl);
+    }
+
+    /** 짧은 수명의 저장(attachment) 주소 */
+    public String shortDownloadUrl(String key, String downloadFileName) {
+        return generatePresignedDownloadUrl(key, downloadFileName, shortTtl);
     }
 
     public Optional<String> sha256Checksum(String key) {
@@ -199,9 +198,9 @@ public class FileStorageService {
         }
     }
 
-    private String presignGet(GetObjectRequest getObjectRequest) {
+    private String presignGet(GetObjectRequest getObjectRequest, Duration ttl) {
         return s3Presigner.presignGetObject(GetObjectPresignRequest.builder()
-                        .signatureDuration(EXPIRY)
+                        .signatureDuration(ttl)
                         .getObjectRequest(getObjectRequest)
                         .build())
                 .url().toString();

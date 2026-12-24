@@ -27,7 +27,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.timeout;
-import static org.mockito.Mockito.times;
 
 /*
  * 행사 피크의 합성 접수 — 커넥션 풀 크기만큼 접수가 동시에 커밋돼도 서로를 기다리며 멈추지 않는다.
@@ -61,8 +60,7 @@ class ComposeDispatchPoolTest {
             accepts.add(CompletableFuture.supplyAsync(() -> {
                 transactionTemplate.executeWithoutResult(status -> {
                     Long jobId = saveJob();
-                    eventPublisher.publishEvent(new ComposeRequestedEvent(jobId, spec(), keys(), "uploads/r.jpg", "uploads/t.jpg",
-                            ImageFormat.JPEG, null, null, null));
+                    eventPublisher.publishEvent(ComposeFixtures.requested(jobId));
                     await(allHoldConnections);   // 셋 다 커넥션을 쥔 채 함께 커밋한다
                 });
                 return System.nanoTime() - startedAt;
@@ -80,15 +78,7 @@ class ComposeDispatchPoolTest {
 
     private Long saveJob() {
         User user = userRepository.save(UserFixtures.localUser("pool-" + UUID.randomUUID() + "@harucut.com", "pw"));
-        return composeJobRepository.save(ComposeJob.create(user, 1L, "idem-" + UUID.randomUUID(), keys(), spec())).getId();
-    }
-
-    private static List<String> keys() {
-        return List.of("uploads/s1.jpg", "uploads/s2.jpg", "uploads/s3.jpg", "uploads/s4.jpg");
-    }
-
-    private static ComposeSpec spec() {
-        return ComposeFixtures.spec("#112233");
+        return composeJobRepository.save(ComposeJob.create(user, 1L, "idem-" + UUID.randomUUID(), ComposeFixtures.SOURCE_KEYS, ComposeFixtures.spec())).getId();
     }
 
     private static void await(CyclicBarrier barrier) {

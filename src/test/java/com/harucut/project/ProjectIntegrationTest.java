@@ -42,6 +42,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
 import java.util.Map;
+import com.harucut.event.dto.InheritableSettings;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -123,7 +124,7 @@ class ProjectIntegrationTest {
                 "theme", Map.of("colors", Map.of("bg", "#111111", "accent", "#222222"), "copy", Map.of("welcome", "공간 환영")))));
         ProjectDtos.Project project = projectService.create(owner.getPublicId(), org.workspaceId(), new ProjectDtos.CreateRequest("봄",
                 objectMapper.convertValue(Map.of("theme", Map.of("colors", Map.of("bg", "#333333"))),
-                        com.harucut.event.dto.InheritableSettings.class)));
+                        InheritableSettings.class)));
 
         EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(), EventFixtures.settings("행사", "inherit-1", project.projectId()));
         assertThat(created.settings().projectId()).isEqualTo(project.projectId());

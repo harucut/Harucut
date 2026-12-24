@@ -1,6 +1,7 @@
 package com.harucut.frame.workspace;
 
 import com.harucut.support.Images;
+import static com.harucut.support.ApiAssertions.assertCode;
 import static com.harucut.support.Images.png;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.frame.exception.FrameErrorCode;
@@ -37,8 +38,10 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.io.IOException;
 import java.util.List;
+import com.harucut.audit.repository.AuditLogRepository;
+import jakarta.persistence.EntityManager;
+import org.assertj.core.api.ThrowableAssert;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -65,8 +68,8 @@ class WorkspaceFrameIntegrationTest {
     @Autowired private WorkspaceMembershipRepository membershipRepository;
     @Autowired private UserRepository userRepository;
 
-    @Autowired private jakarta.persistence.EntityManager entityManager;
-    @Autowired private com.harucut.audit.repository.AuditLogRepository auditLogRepository;
+    @Autowired private EntityManager entityManager;
+    @Autowired private AuditLogRepository auditLogRepository;
     @MockitoBean private FileStorageService fileStorageService;
 
     private User owner;
@@ -76,9 +79,8 @@ class WorkspaceFrameIntegrationTest {
     private WorkspaceResponse org;
 
     @BeforeEach
-    void setUp() throws IOException {
-        byte[] png = png();
-        Images.stubStored(fileStorageService, png);
+    void setUp() {
+        Images.stubStored(fileStorageService, png());
         given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
 
         owner = userRepository.save(User.localUser("owner@harucut.com", "e", "owner"));
@@ -244,7 +246,7 @@ class WorkspaceFrameIntegrationTest {
                 .satisfies(version -> assertThat(version.revokedReason()).isEqualTo("라이선스 만료"));
         frameVersionService.restoreByAdmin(owner.getPublicId(), systemVersion);
         assertThatThrownBy(() -> frameVersionService.listSystem(frame.frameId()))
-                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(com.harucut.frame.exception.FrameErrorCode.SYSTEM_FRAME_NOT_FOUND);
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(FrameErrorCode.SYSTEM_FRAME_NOT_FOUND);
 
         // 해제하면 사유도 지워지고 고르기 목록으로 돌아온다
         assertThat(frameVersionService.restore(designer.getPublicId(), frame.frameId(), 2).revokedReason()).isNull();
@@ -279,13 +281,11 @@ class WorkspaceFrameIntegrationTest {
                 0.0, 0.0, 100.0, 100.0, 1.0, 0.0, 0, null);
     }
 
-    private static void assertForbidden(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
-        assertThatThrownBy(call).isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(GlobalErrorCode.FORBIDDEN);
+    private static void assertForbidden(ThrowableAssert.ThrowingCallable call) {
+        assertCode(call, GlobalErrorCode.FORBIDDEN);
     }
 
-    private static void assertNotFound(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
-        assertThatThrownBy(call).isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(GlobalErrorCode.NOT_FOUND);
+    private static void assertNotFound(ThrowableAssert.ThrowingCallable call) {
+        assertCode(call, GlobalErrorCode.NOT_FOUND);
     }
 }

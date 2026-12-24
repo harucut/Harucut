@@ -62,10 +62,6 @@ class NaverOAuth2UnlinkServiceTest {
         service = new NaverOAuth2UnlinkService(decryptor, userRepository, userExitService, clockAt(1755450000L + 60), redisTemplate);
     }
 
-    private static Clock clockAt(long epochSecond) {
-        return Clock.fixed(Instant.ofEpochSecond(epochSecond), ZoneOffset.UTC);
-    }
-
     // 2026-11-30 보안 점검 — 늦게 온 중복·재전송 통보가 다시 연결한 계정을 또 탈퇴로 돌리던 일
     // Codex 리뷰 #78 — 밀리초를 초로 읽으면 먼 미래가 되어 옛 통보도 새것으로 보였다
     @Test
@@ -156,5 +152,9 @@ class NaverOAuth2UnlinkServiceTest {
                 .extracting("errorCode").isEqualTo(GlobalErrorCode.NOT_FOUND);
 
         then(userExitService).shouldHaveNoInteractions();
+    }
+
+    private static Clock clockAt(long epochSecond) {
+        return Clock.fixed(Instant.ofEpochSecond(epochSecond), ZoneOffset.UTC);
     }
 }

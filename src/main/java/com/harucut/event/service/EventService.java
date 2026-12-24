@@ -4,6 +4,7 @@ import com.harucut.audit.service.AuditLogService;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.event.dto.EventExperienceDocument;
+import com.harucut.entitlement.entity.Entitlement;
 import com.harucut.entitlement.enums.Feature;
 import com.harucut.entitlement.service.EntitlementService;
 import com.harucut.event.dto.EffectiveSettingsResponse;
@@ -59,6 +60,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
+import com.harucut.media.repository.ComposeJobRepository;
+import java.util.function.Consumer;
 
 /**
  * 행사 만들기·설정·게시·운영 상태 (ADR-0007 §4). 행사는 조직 공간의 OWNER·ADMIN 이 다룬다.
@@ -72,7 +75,7 @@ public class EventService {
     private static final Pattern SLUG = Pattern.compile("^[a-z0-9-]{3,40}$");
 
     private final EventRepository eventRepository;
-    private final com.harucut.media.repository.ComposeJobRepository composeJobRepository;
+    private final ComposeJobRepository composeJobRepository;
     private final EventExperienceVersionRepository experienceVersionRepository;
     private final EventFrameRepository eventFrameRepository;
     private final FrameVersionRepository frameVersionRepository;
@@ -109,10 +112,7 @@ public class EventService {
             requireProjectOperation(projectId, user.getId());
         }
         requireText(settings.name(), "name");
-        String slug = requireSlug(settings.slug());
-        if (eventRepository.existsBySlug(slug)) {
-            throw new BusinessException(EventErrorCode.SLUG_TAKEN);
-        }
+        String slug = requireFreeSlug(settings.slug());
 
         Event event = Event.draft(workspace.getId(), slug, settings.name().strip(), user.getId(),
                 objectMapper.writeValueAsString(InheritableSettings.empty()));
@@ -141,10 +141,7 @@ public class EventService {
             // 복제본은 같은 프로젝트에 생긴다 — 프로젝트 권한이 있어야 새 행사도 운영할 수 있다
             requireProjectOperation(source.getProjectId(), operated.user().getId());
         }
-        String newSlug = requireSlug(slug);
-        if (eventRepository.existsBySlug(newSlug)) {
-            throw new BusinessException(EventErrorCode.SLUG_TAKEN);
-        }
+        String newSlug = requireFreeSlug(slug);
         Event copy = Event.draft(source.getWorkspaceId(), newSlug, requireText(name, "name"), operated.user().getId(),
                 source.getSettingsDraft());
         copy.configure(source.getTimezone(), source.isByodEnabled(), source.isBoothEnabled(), source.getResultRetentionDays());
@@ -290,10 +287,7 @@ public class EventService {
                     throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE,
                             "게시한 행사의 slug 는 바꿀 수 없습니다 — 배포한 링크·QR 이 깨집니다.");
                 }
-                if (eventRepository.existsBySlug(slug)) {
-                    throw new BusinessException(EventErrorCode.SLUG_TAKEN);
-                }
-                event.changeSlug(slug);
+                event.changeSlug(requireFreeSlug(slug));
             }
         }
 
@@ -343,7 +337,7 @@ public class EventService {
                 : event.getResultRetentionDays();
         if (all || touched.contains("resultRetentionDays")) {
             // 이용권의 보관 일수 상한 — 게시 뒤 PATCH 로도 넘지 못하게(보관·정리는 이 값을 바로 읽는다)
-            entitlementService.applicable(event).map(e -> e.getRetentionDays()).filter(Objects::nonNull)
+            entitlementService.applicable(event).map(Entitlement::getRetentionDays).filter(Objects::nonNull)
                     .filter(cap -> retention > cap)
                     .ifPresent(cap -> {
                         throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE,
@@ -497,7 +491,7 @@ public class EventService {
 
     // ── 공통 ──────────────────────
 
-    private EventResponse transition(String publicId, String eventId, java.util.function.Consumer<Event> action,
+    private EventResponse transition(String publicId, String eventId, Consumer<Event> action,
                                      String auditAction) {
         Operated operated = operate(publicId, eventId, OperationPermission.MANAGE_EVENT);
         try {
@@ -655,6 +649,14 @@ public class EventService {
         if (slug == null || !SLUG.matcher(slug).matches()) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE,
                     "slug 는 영문 소문자·숫자·하이픈 3~40자여야 합니다.");
+        }
+        return slug;
+    }
+
+    // 새 행사의 주소 — 형식이 맞고 아직 아무도 쓰지 않아야 한다(EVENT-001)
+    private String requireFreeSlug(String slug) {
+        if (eventRepository.existsBySlug(requireSlug(slug))) {
+            throw new BusinessException(EventErrorCode.SLUG_TAKEN);
         }
         return slug;
     }

@@ -1,5 +1,6 @@
 package com.harucut.booth.service;
 
+import com.harucut.asset.service.AssetService;
 import com.harucut.audit.service.AuditLogService;
 import com.harucut.booth.dto.BoothDtos;
 import com.harucut.booth.entity.BoothDevice;
@@ -58,6 +59,7 @@ public class BoothService {
     private final ComposeJobRepository composeJobRepository;
     private final ParticipantSessionRepository sessionRepository;
     private final ParticipantService participantService;
+    private final AssetService assetService;
     private final PublicEventService publicEventService;
     private final ResultService resultService;
     private final RateLimiter rateLimiter;
@@ -168,7 +170,7 @@ public class BoothService {
             run.close(LocalDateTime.now(clock));
         }
         sessionRepository.revokeAllByParticipantId(run.getParticipantId());
-        participantService.discardUnboundInputs(run.getId());
+        assetService.discardUnboundInputs(run.getId());   // 어느 합성에도 묶이지 않은 입력을 치운다
         return view(run, false);
     }
 

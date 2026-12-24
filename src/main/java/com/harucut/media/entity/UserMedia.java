@@ -40,10 +40,6 @@ public class UserMedia extends BaseEntity {
         this.displayName = displayName;
     }
 
-    public static UserMedia of(User user, String s3Key, String displayName) {
-        return of(user, s3Key, null, displayName);
-    }
-
     public static UserMedia of(User user, String s3Key, String thumbnailKey, String displayName) {
         if (user == null) {
             throw new IllegalArgumentException("미디어에는 소유자가 필요하다");

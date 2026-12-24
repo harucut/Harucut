@@ -1,5 +1,6 @@
 package com.harucut.subscription.service;
 
+import com.harucut.support.SubscriptionFixtures;
 import com.harucut.support.UserFixtures;
 import com.harucut.support.FixedClockConfig;
 import com.harucut.common.exception.BusinessException;
@@ -22,7 +23,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Optional;
 
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
@@ -34,7 +34,6 @@ class SubscriptionServiceTest {
 
     private static final String PUBLIC_ID = "AbCdEf12Gh";
     private static final Long USER_ID = 1L;
-    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 16, 12, 0);
 
     @Mock
@@ -203,8 +202,6 @@ class SubscriptionServiceTest {
     }
 
     private UserSubscription paid(PlanTier tier, LocalDateTime start, LocalDateTime end) {
-        UserSubscription subscription = UserSubscription.createBasic(USER_ID);
-        subscription.activatePaid(tier, start, end);
-        return subscription;
+        return SubscriptionFixtures.paid(USER_ID, tier, start, end);
     }
 }

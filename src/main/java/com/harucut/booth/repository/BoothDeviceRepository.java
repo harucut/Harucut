@@ -1,7 +1,6 @@
 package com.harucut.booth.repository;
 
 import com.harucut.booth.entity.BoothDevice;
-import com.harucut.booth.enums.BoothDeviceStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.repository.Query;

@@ -1,8 +1,9 @@
 package com.harucut.participant;
 
-import com.harucut.support.Images;
+import com.harucut.support.EventSetup;
+import com.harucut.support.UploadStubs;
+import com.harucut.support.ParticipantClient;
 import static com.harucut.support.Images.png;
-import com.harucut.support.FrameFixtures;
 import com.harucut.support.EventFixtures;
 import static com.harucut.support.ApiAssertions.body;
 import static com.harucut.support.ApiAssertions.data;
@@ -10,28 +11,18 @@ import com.harucut.config.RateLimiter;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.service.FrameService;
-import com.harucut.frame.service.FrameVersionService;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.media.service.ComposeService;
 import com.harucut.asset.repository.AssetRepository;
-import com.harucut.storage.dto.PresignedPut;
 import com.harucut.storage.service.FileStorageService;
-import com.harucut.storage.util.S3Keys;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
-import com.harucut.workspace.dto.WorkspaceResponse;
-import com.harucut.workspace.service.WorkspaceService;
-import com.harucut.entitlement.repository.EntitlementRepository;
-import com.harucut.support.TestEntitlements;
-import com.harucut.workspace.repository.WorkspaceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -44,21 +35,27 @@ import tools.jackson.databind.ObjectMapper;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
-import java.time.Instant;
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import com.harucut.asset.entity.Asset;
+import com.harucut.asset.enums.AssetPurpose;
+import com.harucut.common.exception.BusinessException;
+import java.io.ByteArrayInputStream;
+import java.time.LocalDateTime;
+import java.util.Base64;
+import java.util.Comparator;
+import org.springframework.data.domain.PageRequest;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 
 /*
@@ -72,20 +69,15 @@ import static org.mockito.BDDMockito.then;
 @DisplayName("참가자 자유 문구 — 통합")
 class FreeTextIntegrationTest {
 
-    private static final String TOKEN_HEADER = "X-Participant-Token";
     private static final Map<String, Object> FREE_TEXT = Map.of("enabled", true,
             "box", Map.of("x", 0.1, "y", 0.85, "width", 0.8, "height", 0.1),
             "styleIds", List.of("pretendard-bold-dark", "pretendard-bold-light"), "maxLength", 10);
 
+    @Autowired private EventSetup eventSetup;
     @Autowired private MockMvcTester mvc;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private EventService eventService;
-    @Autowired private WorkspaceService workspaceService;
-    @Autowired private FrameService frameService;
-    @Autowired private FrameVersionService frameVersionService;
     @Autowired private UserRepository userRepository;
-    @Autowired private EntitlementRepository entitlementRepository;
-    @Autowired private WorkspaceRepository workspaceRepository;
     @Autowired private ComposeService composeService;
     @Autowired private ComposeJobRepository composeJobRepository;
     @Autowired private AssetRepository assetRepository;
@@ -100,30 +92,23 @@ class FreeTextIntegrationTest {
     private String eventId;
     private Long frameVersionId;
     private byte[] png;
+    private ParticipantClient participant;
 
     @BeforeEach
     void event() throws IOException {
         given(rateLimiter.tryAcquire(anyString(), anyString(), anyInt(), any())).willReturn(true);
-        given(fileStorageService.presignPut(anyString(), anyString(), anyLong(), any(), anyBoolean()))
-                .willReturn(new PresignedPut("https://s3/put", Map.of(), Instant.now().plusSeconds(600)));
-        given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
-        given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/get-short");
         png = png();
-        Images.stubStored(fileStorageService, png);
+        UploadStubs.participantUploads(fileStorageService, png);
+        participant = new ParticipantClient(mvc, objectMapper, png.length);
 
         operator = userRepository.save(User.localUser("free@harucut.com", "encoded", "운영자"));
-        WorkspaceResponse org = workspaceService.createOrganization(operator.getPublicId(), "문구팀");
-        workspaceId = workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId();
-        TestEntitlements.grant(entitlementRepository, workspaceId);
-        Long frameId = frameService.createFrame(operator.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(operator.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
-        frameVersionId = frameVersionService.publish(operator.getPublicId(), frameId).frameVersionId();
+        EventSetup.Org org = eventSetup.organization(operator, "문구팀");
+        workspaceId = org.id();
+        frameVersionId = eventSetup.publishedFrame(operator, org.workspaceId()).frameVersionId();
 
         slug = "free-" + UUID.randomUUID().toString().substring(0, 8);
-        EventResponse created = eventService.create(operator.getPublicId(), org.workspaceId(),
-                EventFixtures.settings("문구 행사", slug));
-        eventId = created.eventId();
-        patch(EventFixtures.publishable(frameVersionId, "photo-collection", "사진 수집 동의", "주최자가 사진을 받습니다."));
-        eventService.publish(operator.getPublicId(), eventId);
+        eventId = eventSetup.publishedEvent(operator, org.workspaceId(), EventFixtures.settings("문구 행사", slug),
+                EventFixtures.publishable(frameVersionId, "photo-collection", "사진 수집 동의", "주최자가 사진을 받습니다.")).eventId();
     }
 
     @Test
@@ -167,8 +152,8 @@ class FreeTextIntegrationTest {
         assertThat(preview.path("height").asInt()).isEqualTo((int) Math.round(0.1 * canvasHeight));
         String image = preview.path("image").asString();
         assertThat(image).startsWith("data:image/png;base64,");
-        BufferedImage decoded = ImageIO.read(new java.io.ByteArrayInputStream(
-                java.util.Base64.getDecoder().decode(image.substring("data:image/png;base64,".length()))));
+        BufferedImage decoded = ImageIO.read(new ByteArrayInputStream(
+                Base64.getDecoder().decode(image.substring("data:image/png;base64,".length()))));
         assertThat(decoded.getWidth()).isEqualTo(preview.path("width").asInt());
 
         JsonNode tooLong = error(preview(token, run, "가".repeat(11), "pretendard-bold-dark"), 400, "PART-008");
@@ -183,7 +168,7 @@ class FreeTextIntegrationTest {
         long jobId = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, request), 202).path("jobId").asLong();
 
         var job = composeJobRepository.findById(jobId).orElseThrow();
-        var top = job.getSpec().layers().stream().max(java.util.Comparator.comparingInt(l -> l.zIndex())).orElseThrow();
+        var top = job.getSpec().layers().stream().max(Comparator.comparingInt(l -> l.zIndex())).orElseThrow();
         assertThat(top.source()).startsWith(job.getStorageRoot() + "text/").endsWith(".png");
         assertThat(top.width()).isEqualTo(preview.path("width").asInt());
         then(fileStorageService).should().uploadBytes(eq(top.source()), any(), eq("image/png"));
@@ -203,8 +188,8 @@ class FreeTextIntegrationTest {
         assertCode(post("/api/participant/events/" + eventId + "/compose-jobs", token, compose(run, "k-text", null)), 409, "MEDIA-001");
 
         // 미참조 자산 정리는 서버가 구운 문구를 고르지 않는다 — 진행 중인 작업의 레이어를 지우지 않게(작업 확정이 지운다)
-        assertThat(assetRepository.findOrphanCandidates(java.time.LocalDateTime.now().plusYears(1), 0L,
-                org.springframework.data.domain.PageRequest.of(0, 1000))).noneMatch(a -> a.getId().equals(asset.getId()));
+        assertThat(assetRepository.findOrphanCandidates(LocalDateTime.now().plusYears(1), 0L,
+                PageRequest.of(0, 1000))).noneMatch(a -> a.getId().equals(asset.getId()));
 
         // 확정되면 원본과 함께 문구 PNG 도 지울 예약이 남는다(작업 전용 폴더의 서버 생성 레이어)
         composeService.completeJob(jobId, ComposeService.resultKeyFor(job), ComposeService.thumbnailKeyFor(job));
@@ -253,15 +238,15 @@ class FreeTextIntegrationTest {
     @Test
     @DisplayName("출력 로고(ORGANIZER_LOGO): 주최자 로고를 오른쪽 아래 고정 자리에 맨 위로(문구보다 위) 얹는다, 로고 없이 켜면 게시 위반")
     void outputLogo() throws Exception {
-        com.harucut.asset.entity.Asset logo = com.harucut.asset.entity.Asset.pendingUpload(
-                com.harucut.asset.entity.Asset.newPublicId(), workspaceId, com.harucut.asset.enums.AssetPurpose.PAGE_THEME_ASSET,
+        Asset logo = Asset.pendingUpload(
+                Asset.newPublicId(), workspaceId, AssetPurpose.PAGE_THEME_ASSET,
                 "uploads/workspaces/w/theme/logo.png", "image/png", 100, operator.getId());
-        logo.verify(100, 200, 100, java.time.LocalDateTime.now());
+        logo.verify(100, 200, 100, LocalDateTime.now());
         assetRepository.save(logo);
 
         patch(Map.of("theme", Map.of("branding", Map.of("outputLogo", "ORGANIZER_LOGO"))));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> eventService.publish(operator.getPublicId(), eventId))
-                .isInstanceOf(com.harucut.common.exception.BusinessException.class);
+        assertThatThrownBy(() -> eventService.publish(operator.getPublicId(), eventId))
+                .isInstanceOf(BusinessException.class);
 
         patch(Map.of("freeText", FREE_TEXT,
                 "theme", Map.of("logoAssetId", logo.getPublicId(), "branding", Map.of("outputLogo", "ORGANIZER_LOGO"))));
@@ -273,7 +258,7 @@ class FreeTextIntegrationTest {
                 compose(run, "k-logo", Map.of("text", "안녕", "styleId", "pretendard-bold-dark"))), 202).path("jobId").asLong();
 
         var spec = composeJobRepository.findById(jobId).orElseThrow().getSpec();
-        var layers = spec.layers().stream().sorted(java.util.Comparator.comparingInt(l -> l.zIndex())).toList();
+        var layers = spec.layers().stream().sorted(Comparator.comparingInt(l -> l.zIndex())).toList();
         var top = layers.get(layers.size() - 1);
         assertThat(top.source()).isEqualTo(logo.getS3Key());
         assertThat(layers.get(layers.size() - 2).source()).contains("/text/");
@@ -297,17 +282,8 @@ class FreeTextIntegrationTest {
     }
 
     private Run run(String token) {
-        String runId = data(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId)
-                .header(TOKEN_HEADER, token).exchange(), 201).path("captureRunId").asString();
-        List<String> assetIds = new ArrayList<>();
-        for (int slot = 0; slot < 4; slot++) {
-            String assetId = data(post("/api/participant/events/" + eventId + "/upload-intents", token,
-                    Map.of("captureRunId", runId, "slotIndex", slot, "contentType", "PNG", "fileSize", png.length)), 201)
-                    .path("assetId").asString();
-            ok(mvc.post().uri("/api/participant/assets/{id}/complete", assetId).header(TOKEN_HEADER, token).exchange());
-            assetIds.add(assetId);
-        }
-        return new Run(runId, assetIds);
+        String runId = participant.startRun(token, eventId);
+        return new Run(runId, participant.uploadFour(token, eventId, runId));
     }
 
     private MvcTestResult preview(String token, Run run, String text, String styleId) {
@@ -316,8 +292,7 @@ class FreeTextIntegrationTest {
     }
 
     private Map<String, Object> compose(Run run, String key, Map<String, Object> freeText) {
-        Map<String, Object> body = new java.util.LinkedHashMap<>(Map.of("captureRunId", run.runId(),
-                "frameVersionId", frameVersionId, "sourceAssetIds", run.assetIds(), "idempotencyKey", key));
+        Map<String, Object> body = new LinkedHashMap<>(ParticipantClient.composeBody(run.runId(), frameVersionId, run.assetIds(), key));
         if (freeText != null) {
             body.put("freeText", freeText);
         }
@@ -325,17 +300,11 @@ class FreeTextIntegrationTest {
     }
 
     private String activeParticipant() {
-        String token = data(mvc.post().uri("/api/public/events/{slug}/sessions", slug)
-                .contentType(MediaType.APPLICATION_JSON).content("{\"channel\":\"BYOD\"}").exchange(), 201)
-                .path("participantToken").asString();
-        ok(post("/api/participant/events/" + eventId + "/consents", token,
-                Map.of("items", List.of(Map.of("code", "photo-collection", "version", 1, "decision", "AGREED")))));
-        return token;
+        return participant.activeByodSession(slug, eventId, "photo-collection");
     }
 
     private MvcTestResult post(String uri, String token, Object body) {
-        return mvc.post().uri(uri).header(TOKEN_HEADER, token)
-                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)).exchange();
+        return participant.post(uri, token, body);
     }
 
     private JsonNode ok(MvcTestResult result) {

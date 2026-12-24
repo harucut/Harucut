@@ -12,15 +12,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Duration;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.inOrder;
-import static org.mockito.BDDMockito.never;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
 
@@ -32,10 +29,6 @@ import static org.mockito.BDDMockito.willThrow;
 class ComposeWorkerTest {
 
     private static final Long JOB_ID = 5L;
-    private static final List<String> SOURCE_KEYS = List.of(
-            "uploads/u/1.jpg", "uploads/u/2.jpg", "uploads/u/3.jpg", "uploads/u/4.jpg");
-    private static final String RESULT_KEY = "uploads/u/fourcuts/job-5.png";
-    private static final String THUMB_KEY = "uploads/u/fourcuts/job-5-thumb.jpg";
     private static final Duration STALE_AFTER = Duration.ofMinutes(10);
 
     @Mock
@@ -70,8 +63,7 @@ class ComposeWorkerTest {
         order.verify(composeExecutor).execute(event().withAttempt(1));
         // 여기서 completeJob을 부르면 아직 그리지도 않은 Job이 DONE이 된다 —
         // 비동기 invoke는 "접수했다"는 뜻일 뿐이다
-        then(composeService).should(never()).completeJob(any(), any(), any());
-        then(composeService).should(never()).failJob(any(), anyString(), any());
+        then(composeService).shouldHaveNoMoreInteractions();   // 선점 말고는 부르지 않는다 — completeJob·failJob 의 어느 오버로드도
     }
 
     @Test
@@ -81,11 +73,10 @@ class ComposeWorkerTest {
         willThrow(new IllegalStateException("Lambda 접수 실패 (status=500)"))
                 .given(composeExecutor).execute(any());
 
-        // 예외가 밖으로 새면 @Async 스레드나 스케줄러 루프가 그걸 뒤집어쓴다
+        // 예외가 밖으로 새면 전용 스레드나 스케줄러 루프가 그걸 뒤집어쓴다
         assertThatCode(() -> worker.handle(event())).doesNotThrowAnyException();
 
-        then(composeService).should(never()).failJob(any(), anyString(), any());
-        then(composeService).should(never()).completeJob(any(), any(), any());
+        then(composeService).shouldHaveNoMoreInteractions();   // 선점 말고는 부르지 않는다 — completeJob·failJob 의 어느 오버로드도
     }
 
     @Test
@@ -96,8 +87,7 @@ class ComposeWorkerTest {
         worker.handle(event());
 
         then(composeExecutor).shouldHaveNoInteractions();
-        then(composeService).should(never()).completeJob(any(), any(), any());
-        then(composeService).should(never()).failJob(any(), anyString(), any());
+        then(composeService).shouldHaveNoMoreInteractions();   // 선점 말고는 부르지 않는다 — completeJob·failJob 의 어느 오버로드도
     }
 
     @Test
@@ -136,8 +126,6 @@ class ComposeWorkerTest {
     }
 
     private static ComposeRequestedEvent event() {
-        return new ComposeRequestedEvent(JOB_ID,
-                ComposeFixtures.spec(),
-                SOURCE_KEYS, RESULT_KEY, THUMB_KEY, ImageFormat.PNG, null, null, null);
+        return ComposeFixtures.requested(JOB_ID);
     }
 }

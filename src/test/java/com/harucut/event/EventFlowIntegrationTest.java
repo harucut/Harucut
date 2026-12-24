@@ -1,5 +1,6 @@
 package com.harucut.event;
 
+import com.harucut.support.EventSetup;
 import com.harucut.support.EventFixtures;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
@@ -23,11 +24,7 @@ import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
-import com.harucut.workspace.dto.WorkspaceResponse;
 import com.harucut.workspace.service.WorkspaceService;
-import com.harucut.entitlement.repository.EntitlementRepository;
-import com.harucut.support.TestEntitlements;
-import com.harucut.workspace.repository.WorkspaceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -41,7 +38,13 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.util.List;
 import java.util.Map;
+import com.harucut.workspace.enums.WorkspaceType;
+import jakarta.persistence.EntityManager;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import org.springframework.jdbc.core.JdbcTemplate;
 
+import static com.harucut.support.EventFixtures.settings;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -54,6 +57,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DisplayName("행사 운영 — 통합")
 class EventFlowIntegrationTest {
 
+    @Autowired private EventSetup eventSetup;
     @Autowired private EventService eventService;
     @Autowired private EventFrameRepository eventFrameRepository;
     @Autowired private WorkspaceService workspaceService;
@@ -61,24 +65,19 @@ class EventFlowIntegrationTest {
     @Autowired private FrameVersionService frameVersionService;
     @Autowired private UserRepository userRepository;
     @Autowired private ObjectMapper objectMapper;
-    @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
-    @Autowired private jakarta.persistence.EntityManager entityManager;
-
-    @Autowired private EntitlementRepository entitlementRepository;
-
-    @Autowired private WorkspaceRepository workspaceRepository;
+    @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private EntityManager entityManager;
 
     @MockitoBean
     private FileStorageService fileStorageService;
 
     private User operator;
-    private WorkspaceResponse org;
+    private EventSetup.Org org;
 
     @BeforeEach
     void setUp() {
         operator = userRepository.save(User.localUser("op@harucut.com", "encoded", "운영자"));
-        org = workspaceService.createOrganization(operator.getPublicId(), "웨딩팀");
-        TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId());
+        org = eventSetup.organization(operator, "웨딩팀");
     }
 
     @Test
@@ -153,7 +152,7 @@ class EventFlowIntegrationTest {
     @DisplayName("개인 공간에는 행사를 만들 수 없다")
     void personalWorkspaceRejected() {
         String personal = workspaceService.listMine(operator.getPublicId()).stream()
-                .filter(w -> w.type() == com.harucut.workspace.enums.WorkspaceType.PERSONAL)
+                .filter(w -> w.type() == WorkspaceType.PERSONAL)
                 .findFirst().orElseThrow().workspaceId();
 
         assertThatThrownBy(() -> eventService.create(operator.getPublicId(), personal, settings("x", "personal-event")))
@@ -201,7 +200,7 @@ class EventFlowIntegrationTest {
     void alwaysOnCampaign() {
         Long frameVersionId = publishedFrame(FrameType.CLASSIC);
         EventResponse created = eventService.create(operator.getPublicId(), org.workspaceId(), new EventSettings("상시", "always-1",
-                null, java.time.OffsetDateTime.now().plusDays(30), null, null, null, null, null, null, null, null, null, EventKind.ALWAYS_ON));
+                null, OffsetDateTime.now().plusDays(30), null, null, null, null, null, null, null, null, null, EventKind.ALWAYS_ON, null));
         assertThat(created.settings().kind()).isEqualTo(EventKind.ALWAYS_ON);
         eventService.patch(operator.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(), patch(EventFixtures.publishable(frameVersionId))));
 
@@ -223,14 +222,14 @@ class EventFlowIntegrationTest {
                 .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
         // 게시 뒤에는 종료 시각을 새로 둘 수 없다(지우기는 된다)
         assertThatThrownBy(() -> eventService.patch(operator.getPublicId(), created.eventId(),
-                new EventPatchRequest(live.settingsVersion(), patch(Map.of("captureEndsAt", java.time.OffsetDateTime.now().plusDays(1).toString())))))
+                new EventPatchRequest(live.settingsVersion(), patch(Map.of("captureEndsAt", OffsetDateTime.now().plusDays(1).toString())))))
                 .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
         assertThat(eventService.patch(operator.getPublicId(), created.eventId(),
                 new EventPatchRequest(live.settingsVersion(), objectMapper.createObjectNode().putNull("captureEndsAt"))).captureOpen()).isTrue();
         // 이미 저장된 종료 시각이 지나도 상시 캠페인은 열려 있다 — close-capture 로만 끝난다
         entityManager.flush();
         jdbcTemplate.update("update event set capture_ends_at = ? where public_id = ?",
-                java.time.LocalDateTime.now().minusHours(1), created.eventId());
+                LocalDateTime.now().minusHours(1), created.eventId());
         entityManager.clear();
         assertThat(eventService.get(operator.getPublicId(), created.eventId()).captureOpen()).isTrue();
         assertThat(eventService.cloneEvent(operator.getPublicId(), created.eventId(), "상시 복제", "always-2").settings().kind())
@@ -239,6 +238,40 @@ class EventFlowIntegrationTest {
         // 안 보내면 SCHEDULED
         assertThat(eventService.create(operator.getPublicId(), org.workspaceId(), settings("기본", "scheduled-1")).settings().kind())
                 .isEqualTo(EventKind.SCHEDULED);
+    }
+
+    @Test
+    @DisplayName("발행본에 촬영 입력 정책(CAMERA_ONLY)이 남는다(R5 L545, F46)")
+    void publishedDocumentRecordsInputPolicy() {
+        String eventId = published("input-policy");
+        entityManager.flush();
+        String json = jdbcTemplate.queryForObject("""
+                select v.settings_json from event_experience_version v
+                join event e on e.current_experience_version_id = v.event_experience_version_id
+                where e.public_id = ?""", String.class, eventId);
+        assertThat(json).contains("\"inputPolicy\":\"CAMERA_ONLY\"");
+    }
+
+    @Test
+    @DisplayName("설정 응답의 hasUnpublishedChanges — 게시 직후 false, 저장하면 true, 다시 게시하면 false")
+    void unpublishedChangesFlag() {
+        String operatorPublicId = operator.getPublicId();
+        String eventId = published("unpublished-flag");
+        assertThat(eventService.get(operatorPublicId, eventId).hasUnpublishedChanges()).isFalse();
+
+        int version = eventService.get(operatorPublicId, eventId).settingsVersion();
+        eventService.patch(operatorPublicId, eventId, new EventPatchRequest(version, objectMapper.valueToTree(Map.of(
+                "consentItems", List.of(Map.of("code", "photo-collection", "version", 2, "title", "사진 수집 동의", "required", true, "body", "문구를 고쳤습니다."))))));
+        assertThat(eventService.get(operatorPublicId, eventId).hasUnpublishedChanges()).isTrue();
+
+        eventService.publish(operatorPublicId, eventId);
+        assertThat(eventService.get(operatorPublicId, eventId).hasUnpublishedChanges()).isFalse();
+    }
+
+    // 게시까지 끝낸 행사 — CLASSIC 프레임 하나, 필수 동의 항목 "photo-collection" v1
+    private String published(String slug) {
+        return eventSetup.publishedEvent(operator, org.workspaceId(), settings("민지 ♥ 준호", slug),
+                EventFixtures.publishable(publishedFrame(FrameType.CLASSIC), "photo-collection", "사진 수집 동의", "신랑신부가 사진을 받습니다.")).eventId();
     }
 
     private Long publishedFrame(FrameType type) {
@@ -250,10 +283,6 @@ class EventFlowIntegrationTest {
         return frameService.createFrame(operator.getPublicId(), new FrameCreateRequest("프레임", null,
                 S3Keys.userRoot(operator.getPublicId()) + "frames/p.png", type, null, null,
                 new BackgroundAttributes.Color("#FFFFFF"), null, List.of(), null, org.workspaceId()));
-    }
-
-    private static EventSettings settings(String name, String slug) {
-        return EventFixtures.settings(name, slug);
     }
 
     private ObjectNode patch(Map<String, Object> fields) {

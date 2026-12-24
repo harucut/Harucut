@@ -88,11 +88,7 @@ public class ParticipantComposeService {
         CaptureRun run = participantService.activeRun(principal, request.captureRunId());
         // 보관 종료와 같은 행사 행 잠금으로 줄을 선다 — 검사를 통과한 접수가 커밋 전에 보관 종료되지 않게
         participantService.requireCaptureOpenLocked(event);
-        if (!participantService.offers(run.getExperienceVersionId(), request.frameVersionId())) {
-            throw new BusinessException(ParticipantErrorCode.FRAME_NOT_OFFERED);
-        }
-        FrameVersion version = frameVersionRepository.findById(request.frameVersionId())
-                .orElseThrow(() -> new BusinessException(ParticipantErrorCode.FRAME_NOT_OFFERED));
+        FrameVersion version = offeredVersion(run, request.frameVersionId());
         freeCellsGate.requireRenderable(version);   // 자유 사진 칸 — 렌더 스위치 전에는 409 FRAME-008
         List<Asset> inputs = inputs(principal, run, request.sourceAssetIds());
 
@@ -106,7 +102,8 @@ public class ParticipantComposeService {
             ParticipantFreeTextService.Prepared text = freeTextService.prepare(run.getExperienceVersionId(), version, request.freeText());
             Asset rendered = uploadTextRender(text, storageRoot, event, principal, run);
             bound.add(rendered.getId());
-            spec = withTopLayer(text, rendered.getS3Key());
+            spec = OutputLogoPlacer.withTopLayer(text.spec(), rendered.getS3Key(), text.x(), text.y(),
+                    text.rendered().width(), text.rendered().height());
         }
         // 출력 로고 — 경험 발행본이 ORGANIZER_LOGO 면 주최자 로고를 맨 위에(문구보다 위)
         spec = outputLogoPlacer.apply(run.getExperienceVersionId(), spec);
@@ -149,6 +146,15 @@ public class ParticipantComposeService {
         return accepted(job, resultService.issue(job, event));
     }
 
+    // 회차에 고정된 경험 발행본이 내놓는 프레임 발행본만 — 아니면 PART-004. 합성과 미리보기가 같은 판정을 쓴다
+    private FrameVersion offeredVersion(CaptureRun run, Long frameVersionId) {
+        if (!participantService.offers(run.getExperienceVersionId(), frameVersionId)) {
+            throw new BusinessException(ParticipantErrorCode.FRAME_NOT_OFFERED);
+        }
+        return frameVersionRepository.findById(frameVersionId)
+                .orElseThrow(() -> new BusinessException(ParticipantErrorCode.FRAME_NOT_OFFERED));
+    }
+
     // 칸 순서대로 4개 — 이 회차·이 참가자의 VERIFIED 촬영 입력이고 아직 어느 작업에도 묶이지 않았어야 한다
     private List<Asset> inputs(ParticipantPrincipal principal, CaptureRun run, List<String> assetIds) {
         if (assetIds.stream().distinct().count() != assetIds.size()) {
@@ -184,13 +190,8 @@ public class ParticipantComposeService {
         }
         // 회차에 고정된 경험 발행본으로 — 촬영 중 행사를 다시 게시해도 합성(submit)과 같은 정책·프레임으로 굽는다(#45 Codex)
         CaptureRun run = participantService.activeRun(principal, request.captureRunId());
-        Long experienceVersionId = run.getExperienceVersionId();
-        if (!participantService.offers(experienceVersionId, request.frameVersionId())) {
-            throw new BusinessException(ParticipantErrorCode.FRAME_NOT_OFFERED);
-        }
-        FrameVersion version = frameVersionRepository.findById(request.frameVersionId())
-                .orElseThrow(() -> new BusinessException(ParticipantErrorCode.FRAME_NOT_OFFERED));
-        ParticipantFreeTextService.Prepared text = freeTextService.prepare(experienceVersionId, version,
+        FrameVersion version = offeredVersion(run, request.frameVersionId());
+        ParticipantFreeTextService.Prepared text = freeTextService.prepare(run.getExperienceVersionId(), version,
                 new ParticipantDtos.FreeText(request.text(), request.styleId()));
         return new ParticipantDtos.TextPreviewResponse(request.text(), request.styleId(),
                 "data:image/png;base64," + Base64.getEncoder().encodeToString(text.rendered().png()),
@@ -223,17 +224,6 @@ public class ParticipantComposeService {
         return assetRepository.save(Asset.serverTextRender(publicId, event.getId(), principal.participantId(), run.getId(),
                 key, png.length, text.rendered().width(), text.rendered().height(), text.text().text(), text.style().id(),
                 LocalDateTime.now(clock)));
-    }
-
-    // 발행본 레이어 위에 문구 PNG 하나 — 칸 크기 그대로(scale 1, 회전 없음)
-    private static ComposeSpec withTopLayer(ParticipantFreeTextService.Prepared text, String key) {
-        ComposeSpec spec = text.spec();
-        int top = spec.layers().stream().mapToInt(ComposeSpec.Layer::zIndex).max().orElse(0) + 1;
-        List<ComposeSpec.Layer> layers = new ArrayList<>(spec.layers());
-        layers.add(new ComposeSpec.Layer(key, text.x(), text.y(), text.rendered().width(), text.rendered().height(),
-                1.0, 0, top, 1.0));
-        return new ComposeSpec(spec.canvasWidth(), spec.canvasHeight(), spec.background(), spec.slots(),
-                spec.cellCutouts(), layers, spec.cells());
     }
 
     private static ParticipantDtos.ComposeAccepted accepted(ComposeJob job, ResultTokenResponse token) {

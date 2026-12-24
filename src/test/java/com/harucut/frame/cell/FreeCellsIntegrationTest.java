@@ -45,6 +45,11 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import com.harucut.event.service.PublicEventService;
+import jakarta.persistence.EntityManager;
+import java.time.LocalDateTime;
+import org.mockito.ArgumentMatchers;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -74,9 +79,9 @@ class FreeCellsIntegrationTest {
     @Autowired private FrameSpecComposer frameSpecComposer;
     @Autowired private FrameVersionRepository frameVersionRepository;
 
-    @Autowired private com.harucut.event.service.PublicEventService publicEventService;
-    @Autowired private jakarta.persistence.EntityManager entityManager;
-    @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    @Autowired private PublicEventService publicEventService;
+    @Autowired private EntityManager entityManager;
+    @Autowired private JdbcTemplate jdbcTemplate;
     @MockitoBean private FileStorageService fileStorageService;
     @MockitoBean private RateLimiter rateLimiter;
 
@@ -86,7 +91,7 @@ class FreeCellsIntegrationTest {
     @BeforeEach
     void setUp() throws IOException {
         // 빈도 제한기는 가짜다 — 기본값(false)이면 개인 합성 상한(ComposeRateLimit)에 걸려 429 가 난다. 이 시험은 제한을 보지 않는다
-        given(rateLimiter.tryAcquire(anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt(), any())).willReturn(true);
+        given(rateLimiter.tryAcquire(anyString(), anyString(), ArgumentMatchers.anyInt(), any())).willReturn(true);
         byte[] png = Images.png();
         Images.stubStored(fileStorageService, png);
         given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
@@ -128,8 +133,8 @@ class FreeCellsIntegrationTest {
         assertThat(updated.has("cells")).isFalse();
         // 수정 시각(app-shell §6) — 저장할 때마다 나가고 뒤로 가지 않는다
         assertThat(created.path("updatedAt").isMissingNode()).isFalse();
-        assertThat(java.time.LocalDateTime.parse(updated.path("updatedAt").asString()))
-                .isAfterOrEqualTo(java.time.LocalDateTime.parse(created.path("updatedAt").asString()));
+        assertThat(LocalDateTime.parse(updated.path("updatedAt").asString()))
+                .isAfterOrEqualTo(LocalDateTime.parse(created.path("updatedAt").asString()));
         assertThat(updated.path("version").asLong()).isGreaterThan(created.path("version").asLong());
         FrameSpecV2 fixedSpec = frameVersionService.publish(designer.getPublicId(), frameId).spec();
         assertThat(fixedSpec.layout().cells()).isNull();
@@ -191,7 +196,7 @@ class FreeCellsIntegrationTest {
 
         var cells = publicEventService.getBySlug("offered-cells").frames().get(0).cells();
         assertThat(cells).hasSize(4);
-        assertThat(cells).extracting(com.harucut.frame.cell.PhotoCell::shotIndex).containsExactlyInAnyOrder(0, 1, 2, 3);
+        assertThat(cells).extracting(PhotoCell::shotIndex).containsExactlyInAnyOrder(0, 1, 2, 3);
     }
 
     private String event(String slug, Long frameVersionId) {

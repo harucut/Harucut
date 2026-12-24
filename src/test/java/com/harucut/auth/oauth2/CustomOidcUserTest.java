@@ -6,13 +6,8 @@ import com.harucut.user.enums.UserStatus;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.oidc.IdTokenClaimNames;
-import org.springframework.security.oauth2.core.oidc.OidcIdToken;
-import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
-
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -32,7 +27,7 @@ class CustomOidcUserTest {
     @Test
     @DisplayName("ID 토큰을 위임체에서 그대로 꺼내준다")
     void idTokenIsDelegated() {
-        assertThat(principal().getIdToken().getTokenValue()).isEqualTo("id-token-value");
+        assertThat(principal().getIdToken().getTokenValue()).isEqualTo(OAuthFixtures.ID_TOKEN_VALUE);
     }
 
     @Test
@@ -57,14 +52,6 @@ class CustomOidcUserTest {
     }
 
     private CustomOidcUser principal() {
-        OidcIdToken idToken = OidcIdToken.withTokenValue("id-token-value")
-                .claim(IdTokenClaimNames.SUB, "provider-sub-1")
-                .build();
-
-        OidcUser delegate = new DefaultOidcUser(
-                List.of(new SimpleGrantedAuthority("ROLE_DELEGATE_ONLY")), idToken);
-
-        return new CustomOidcUser(delegate,
-                new AuthenticatedUser("public-id-1", UserRole.ROLE_USER, UserStatus.ACTIVE));
+        return OAuthFixtures.oidcUser(new AuthenticatedUser("public-id-1", UserRole.ROLE_USER, UserStatus.ACTIVE));
     }
 }

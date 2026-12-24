@@ -1,27 +1,16 @@
 package com.harucut.isolation;
 
-import com.harucut.support.Images;
+import com.harucut.support.EventSetup;
+import com.harucut.support.ParticipantClient;
+import com.harucut.support.UploadStubs;
 import static com.harucut.support.Images.png;
-import com.harucut.support.FrameFixtures;
 import com.harucut.support.EventFixtures;
 import static com.harucut.support.ApiAssertions.data;
 import com.harucut.booth.service.BoothDeviceService;
 import com.harucut.config.RateLimiter;
-import com.harucut.entitlement.repository.EntitlementRepository;
-import com.harucut.event.dto.EventPatchRequest;
-import com.harucut.event.dto.EventResponse;
-import com.harucut.event.service.EventService;
-import com.harucut.frame.service.FrameService;
-import com.harucut.frame.service.FrameVersionService;
-import com.harucut.storage.dto.PresignedPut;
 import com.harucut.storage.service.FileStorageService;
-import com.harucut.storage.util.S3Keys;
-import com.harucut.support.TestEntitlements;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
-import com.harucut.workspace.dto.WorkspaceResponse;
-import com.harucut.workspace.repository.WorkspaceRepository;
-import com.harucut.workspace.service.WorkspaceService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -39,7 +28,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -48,9 +36,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 
@@ -67,27 +53,24 @@ import static org.mockito.BDDMockito.given;
 class CrossEventCredentialIsolationTest {
 
     private static final String BOOTH = "X-Booth-Token";
-    private static final String PARTICIPANT = "X-Participant-Token";
+    private static final String PARTICIPANT = ParticipantClient.TOKEN_HEADER;
 
+    @Autowired private EventSetup eventSetup;
     @Autowired private MockMvcTester mvc;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private UserRepository userRepository;
-    @Autowired private WorkspaceService workspaceService;
-    @Autowired private WorkspaceRepository workspaceRepository;
-    @Autowired private EntitlementRepository entitlementRepository;
-    @Autowired private EventService eventService;
-    @Autowired private FrameService frameService;
-    @Autowired private FrameVersionService frameVersionService;
     @Autowired private BoothDeviceService boothDeviceService;
 
     @MockitoBean private FileStorageService fileStorageService;
     @MockitoBean private RateLimiter rateLimiter;
 
     private byte[] png;
+    private ParticipantClient participant;
     private String participantA;
     private String boothA;
     private final Map<String, String> ids = new LinkedHashMap<>();
     private final Map<String, String> bodies = new LinkedHashMap<>();
+    private final Map<String, String> ownerOf = new LinkedHashMap<>();
 
     record Live(String eventId, String slug, Long frameVersionId) {
     }
@@ -96,11 +79,8 @@ class CrossEventCredentialIsolationTest {
     void twoLiveEvents() throws IOException {
         png = png();
         given(rateLimiter.tryAcquire(anyString(), anyString(), anyInt(), any())).willReturn(true);
-        given(fileStorageService.presignPut(anyString(), anyString(), anyLong(), any(), anyBoolean()))
-                .willReturn(new PresignedPut("https://s3/put", Map.of(), Instant.now().plusSeconds(600)));
-        given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
-        given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/get");
-        Images.stubStored(fileStorageService, png);
+        UploadStubs.participantUploads(fileStorageService, png);
+        participant = new ParticipantClient(mvc, objectMapper, png.length);
 
         Live a = live("a@a.com", "A사", "a-live");
         Live b = live("b@b.com", "B사", "b-live");
@@ -109,32 +89,23 @@ class CrossEventCredentialIsolationTest {
         String boothB = boothToken(b);
         String guestB = data(mvc.post().uri("/api/booth/participant-sessions").header(BOOTH, boothB).exchange(), 201)
                 .path("participantToken").asString();
-        consent(guestB, b);
-        String runB = data(mvc.post().uri("/api/participant/events/{id}/capture-runs", b.eventId())
-                .header(PARTICIPANT, guestB).exchange(), 201).path("captureRunId").asString();
-        List<String> assetsB = new ArrayList<>();
-        for (int slot = 0; slot < 4; slot++) {
-            String assetId = uploadIntent(guestB, b, runB, slot);
-            data(mvc.post().uri("/api/participant/assets/{id}/complete", assetId).header(PARTICIPANT, guestB).exchange(), 200);
-            assetsB.add(assetId);
-        }
-        String jobB = data(post("/api/participant/events/" + b.eventId() + "/compose-jobs", guestB, Map.of("captureRunId", runB,
-                "frameVersionId", b.frameVersionId(), "sourceAssetIds", assetsB, "idempotencyKey", "k-b")), 202).path("jobId").asString();
+        participant.agree(guestB, b.eventId(), "photo");
+        String runB = participant.startRun(guestB, b.eventId());
+        List<String> assetsB = participant.uploadFour(guestB, b.eventId(), runB);
+        String jobB = data(participant.post("/api/participant/events/" + b.eventId() + "/compose-jobs", guestB,
+                ParticipantClient.composeBody(runB, b.frameVersionId(), assetsB, "k-b")), 202).path("jobId").asString();
 
         // A — BYOD 참가자(동의 완료)와 연결된 부스 기기
-        participantA = data(mvc.post().uri("/api/public/events/{slug}/sessions", a.slug())
-                .contentType(MediaType.APPLICATION_JSON).content("{\"channel\":\"BYOD\"}").exchange(), 201)
-                .path("participantToken").asString();
-        consent(participantA, a);
+        participantA = participant.activeByodSession(a.slug(), a.eventId(), "photo");
         boothA = boothToken(a);
 
         ids.put("eventId", b.eventId());
         ids.put("captureRunId", runB);
         ids.put("jobId", jobB);
-        ids.put("assetId", uploadIntent(guestB, b, runB, 0));
+        ids.put("assetId", participant.uploadIntent(guestB, b.eventId(), runB, 0));
         ids.put("frameVersionId", b.frameVersionId().toString());
-        bodies.put("POST /api/participant/events/{eventId}/compose-jobs", json(Map.of("captureRunId", runB,
-                "frameVersionId", b.frameVersionId(), "sourceAssetIds", assetsB, "idempotencyKey", "k-intrude")));
+        bodies.put("POST /api/participant/events/{eventId}/compose-jobs", json(
+                ParticipantClient.composeBody(runB, b.frameVersionId(), assetsB, "k-intrude")));
         bodies.put("POST /api/participant/events/{eventId}/text-preview", json(Map.of("captureRunId", runB,
                 "frameVersionId", b.frameVersionId(), "text", "침입", "styleId", "pretendard-bold-dark")));
         bodies.put("POST /api/participant/events/{eventId}/consents",
@@ -189,44 +160,18 @@ class CrossEventCredentialIsolationTest {
 
     private Live live(String email, String workspaceName, String slug) {
         User owner = userRepository.save(User.localUser(email, "e", workspaceName + " 오너"));
-        WorkspaceResponse workspace = workspaceService.createOrganization(owner.getPublicId(), workspaceName);
-        TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(workspace.workspaceId()).orElseThrow().getId());
-        Long frameId = frameService.createFrame(owner.getPublicId(), FrameFixtures.classic(workspaceName + " 프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", workspace.workspaceId())).frameId();
-        Long frameVersionId = frameVersionService.publish(owner.getPublicId(), frameId).frameVersionId();
-        EventResponse created = eventService.create(owner.getPublicId(), workspace.workspaceId(),
-                EventFixtures.settings(workspaceName + " 행사", slug));
-        eventService.patch(owner.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
-                objectMapper.valueToTree(Map.of(
-                        "boothEnabled", true,
-                        "allowedLayouts", List.of("CLASSIC"),
-                        "frames", List.of(Map.of("frameVersionId", frameVersionId, "layoutType", "CLASSIC", "isDefault", true)),
-                        "consentItems", List.of(Map.of("code", "photo", "version", 1, "title", "사진 동의", "required", true, "body", "본문"))))));
-        eventService.publish(owner.getPublicId(), created.eventId());
-        ownerOf.put(created.eventId(), owner.getPublicId());
-        return new Live(created.eventId(), slug, frameVersionId);
+        String workspaceId = eventSetup.organization(owner, workspaceName).workspaceId();
+        Long frameVersionId = eventSetup.publishedFrame(owner, workspaceId, workspaceName + " 프레임").frameVersionId();
+        String eventId = eventSetup.publishedEvent(owner, workspaceId, EventFixtures.settings(workspaceName + " 행사", slug),
+                EventSetup.with(EventFixtures.publishable(frameVersionId, "photo", "사진 동의", "본문"), "boothEnabled", true)).eventId();
+        ownerOf.put(eventId, owner.getPublicId());
+        return new Live(eventId, slug, frameVersionId);
     }
-
-    private final Map<String, String> ownerOf = new LinkedHashMap<>();
 
     private String boothToken(Live event) {
         String code = boothDeviceService.create(ownerOf.get(event.eventId()), event.eventId(), "부스").pairingCode();
         return data(mvc.post().uri("/api/public/booth-pairings/redeem").contentType(MediaType.APPLICATION_JSON)
                 .content(json(Map.of("code", code))).exchange(), 200).path("boothToken").asString();
-    }
-
-    private void consent(String token, Live event) {
-        data(post("/api/participant/events/" + event.eventId() + "/consents", token,
-                Map.of("items", List.of(Map.of("code", "photo", "version", 1, "decision", "AGREED")))), 200);
-    }
-
-    private String uploadIntent(String token, Live event, String runId, int slot) {
-        return data(post("/api/participant/events/" + event.eventId() + "/upload-intents", token,
-                Map.of("captureRunId", runId, "slotIndex", slot, "contentType", "PNG", "fileSize", png.length)), 201)
-                .path("assetId").asString();
-    }
-
-    private MvcTestResult post(String uri, String token, Object body) {
-        return mvc.post().uri(uri).header(PARTICIPANT, token).contentType(MediaType.APPLICATION_JSON).content(json(body)).exchange();
     }
 
     private String json(Object value) {

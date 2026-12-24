@@ -8,6 +8,7 @@ import com.harucut.event.service.EffectiveSettingsResolver.Source;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
+import com.harucut.common.exception.GlobalErrorCode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -92,10 +93,10 @@ class EffectiveSettingsResolverTest {
     @DisplayName("검사: 글꼴 \"\"·모르는 시간대·보관 일수 범위 밖은 GEN-002")
     void validation() {
         assertThatThrownBy(() -> EffectiveSettingsResolver.validate(new InheritableSettings(null, null, null, null, null, null, null,
-                new PageTheme(null, null, "", null, null, null, null)))).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> EffectiveSettingsResolver.validate(new InheritableSettings("Mars/Base", null, null, null, null, null, null, null)))
+                new PageTheme(null, null, "", null, null, null, null), null))).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> EffectiveSettingsResolver.validate(new InheritableSettings("Mars/Base", null, null, null, null, null, null, null, null)))
                 .isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> EffectiveSettingsResolver.validate(new InheritableSettings(null, null, null, 0, null, null, null, null)))
+        assertThatThrownBy(() -> EffectiveSettingsResolver.validate(new InheritableSettings(null, null, null, 0, null, null, null, null, null)))
                 .isInstanceOf(BusinessException.class);
     }
 
@@ -126,9 +127,9 @@ class EffectiveSettingsResolverTest {
                 "{\"freeText\":{\"enabled\":true,\"box\":{\"x\":0,\"y\":0,\"width\":1,\"height\":0.1},\"styleIds\":[\"pretendard-bold-dark\"],\"maxLines\":4}}")) {
             assertThatThrownBy(() -> resolver.merge(null, JsonMapper.builder().build().readTree(bad), true))
                     .as(bad)
-                    .isInstanceOf(com.harucut.common.exception.BusinessException.class)
-                    .satisfies(e -> assertThat(((com.harucut.common.exception.BusinessException) e).getErrorCode())
-                            .isEqualTo(com.harucut.common.exception.GlobalErrorCode.INVALID_INPUT_VALUE));
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                            .isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE));
         }
         // 끈 정책은 다른 키를 보지 않는다
         resolver.merge(null, JsonMapper.builder().build().readTree("{\"freeText\":{\"enabled\":false}}"), true);

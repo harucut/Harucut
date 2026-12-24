@@ -349,8 +349,7 @@ public class ContractService {
         Optional<Workspace> workspace = workspaceRepository.findById(e.getWorkspaceId());
         return new EntitlementDtos.Entitlement(e.getPublicId(), e.getScope(), workspace.map(Workspace::getPublicId).orElse(null),
                 workspace.map(Workspace::getName).orElse(null), eventId,
-                e.getSource(), contractId, new EntitlementDtos.Terms(e.getComposeQuota(), e.getRetentionDays(),
-                e.getMaxBoothDevices(), e.getMaxLiveEvents(), e.getFeatures()), e.getUsed(), e.getReserved(),
+                e.getSource(), contractId, terms(e.terms()), e.getUsed(), e.getReserved(),
                 Times.offset(e.getValidFrom(), clock), Times.offset(e.getValidTo(), clock), e.getStatus(), e.getGrantorNote(), e.getRevokeReason(),
                 e.getParentEntitlementId() == null ? null
                         : entitlementRepository.findById(e.getParentEntitlementId()).map(Entitlement::getPublicId).orElse(null),

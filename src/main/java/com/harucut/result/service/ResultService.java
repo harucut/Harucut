@@ -20,7 +20,6 @@ import com.harucut.result.dto.ResultTokenResponse;
 import com.harucut.result.entity.ResultAccess;
 import com.harucut.result.exception.ResultErrorCode;
 import com.harucut.result.repository.ResultAccessRepository;
-import com.harucut.storage.config.StorageProperties;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import lombok.RequiredArgsConstructor;
@@ -50,7 +49,6 @@ public class ResultService {
     private final EventRepository eventRepository;
     private final EventExperienceVersionRepository experienceVersionRepository;
     private final FileStorageService fileStorageService;
-    private final StorageProperties storageProperties;
     private final ObjectMapper objectMapper;
     private final ThemeResolver themeResolver;
     private final Clock clock;
@@ -77,9 +75,9 @@ public class ResultService {
         boolean expired = !LocalDateTime.now(clock).isBefore(retainUntil) || job.isDeleted();
         String status = expired ? "EXPIRED" : job.getStatus().name();
         boolean ready = !expired && job.getStatus() == ComposeStatus.DONE;
-        String thumbnailUrl = ready ? shortGetUrl(ComposeService.thumbnailKeyFor(job)) : null;
+        String thumbnailUrl = ready ? fileStorageService.shortGetUrl(ComposeService.thumbnailKeyFor(job)) : null;
         // 썸네일은 긴 변 512px 라 세로 4컷이면 폭이 170px 이다 — 처음 보는 화면은 원본으로 그린다
-        String imageUrl = ready && job.getResultKey() != null ? shortGetUrl(job.getResultKey()) : null;
+        String imageUrl = ready && job.getResultKey() != null ? fileStorageService.shortGetUrl(job.getResultKey()) : null;
         return new ResultStatusResponse(status, event.getName(), thumbnailUrl, imageUrl, offset(retainUntil), theme(job));
     }
 
@@ -94,42 +92,33 @@ public class ResultService {
      */
     public String thumbnailUrl(ComposeJob job, Event event) {
         return job.getStatus() == ComposeStatus.DONE && LocalDateTime.now(clock).isBefore(retentionEnd(job, event))
-                ? shortGetUrl(ComposeService.thumbnailKeyFor(job)) : null;
-    }
-
-    private String shortGetUrl(String key) {
-        return fileStorageService.generatePresignedGetUrl(key, storageProperties.download().getTtl());
+                ? fileStorageService.shortGetUrl(ComposeService.thumbnailKeyFor(job)) : null;
     }
 
     @Transactional(readOnly = true)
     public DownloadUrlResponse download(ResultPrincipal principal) {
-        ComposeJob job = job(access(principal).getComposeJobId());
-        Event event = event(job);
-        if (!LocalDateTime.now(clock).isBefore(retentionEnd(job, event)) || job.isDeleted()) {
-            throw new BusinessException(ResultErrorCode.EXPIRED);
-        }
-        return downloadUrl(job, event);
+        return downloadUrl(job(access(principal).getComposeJobId()));
     }
 
     /** 참가자 재방문 다운로드(BYOD) — 결과 토큰 없이 세션으로. 같은 보관·준비 검사 */
     @Transactional(readOnly = true)
     public DownloadUrlResponse downloadForParticipant(ComposeJob job) {
+        return downloadUrl(job);
+    }
+
+    // 보관(삭제 포함) → 준비 순으로 본다. attachment 로 서명한다 — 그냥 GET URL 이면 브라우저가 결과 이미지로 페이지를 옮겨 행사 화면을 잃는다
+    private DownloadUrlResponse downloadUrl(ComposeJob job) {
         Event event = event(job);
         if (job.isDeleted() || !LocalDateTime.now(clock).isBefore(retentionEnd(job, event))) {
             throw new BusinessException(ResultErrorCode.EXPIRED);
         }
-        return downloadUrl(job, event);
-    }
-
-    // attachment 로 서명한다 — 그냥 GET URL 이면 브라우저가 결과 이미지로 페이지를 옮겨 행사 화면을 잃는다
-    private DownloadUrlResponse downloadUrl(ComposeJob job, Event event) {
         if (job.getStatus() != ComposeStatus.DONE || job.getResultKey() == null) {
             throw new BusinessException(ResultErrorCode.NOT_READY);
         }
         LocalDateTime takenAt = job.getCreatedAt() != null ? job.getCreatedAt() : LocalDateTime.now(clock);
-        String url = fileStorageService.generatePresignedDownloadUrl(job.getResultKey(),
-                downloadName(event.getName(), takenAt, job.getResultKey()), storageProperties.download().getTtl());
-        return new DownloadUrlResponse(url, offset(LocalDateTime.now(clock).plus(storageProperties.download().getTtl())));
+        String url = fileStorageService.shortDownloadUrl(job.getResultKey(),
+                downloadName(event.getName(), takenAt, job.getResultKey()));
+        return new DownloadUrlResponse(url, offset(LocalDateTime.now(clock).plus(fileStorageService.shortTtl())));
     }
 
     // 「행사 이름 일부-찍은 시각.jpg」. 결과 링크는 여러 사람에게 전달되므로 내부 작업 번호는 싣지 않는다.

@@ -26,7 +26,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Optional;
@@ -97,9 +96,8 @@ class TermsServiceTest {
         void notAgreedWhenNoAgreement() {
             stubUser();
             Terms tos = TermsFixtures.terms(1L, "tos", true);
-            given(currentTermsVersionRepository.findAllActive())
-                    .willReturn(List.of(TermsFixtures.currentVersion(tos, 1)));
-            given(termsAgreementRepository.findAllByUserId(USER_ID)).willReturn(List.of());
+            givenActive(tos, 1);
+            givenMyAgreements();
 
             TermsAgreementStatusResponse result = termsService.getMyAgreementStatus(PUBLIC_ID).getFirst();
 
@@ -113,10 +111,8 @@ class TermsServiceTest {
         void agreedWhenLatestVersion() {
             stubUser();
             Terms tos = TermsFixtures.terms(1L, "tos", true);
-            given(currentTermsVersionRepository.findAllActive())
-                    .willReturn(List.of(TermsFixtures.currentVersion(tos, 2)));
-            given(termsAgreementRepository.findAllByUserId(USER_ID))
-                    .willReturn(List.of(TermsFixtures.agreement(USER_ID, tos, 2, true)));
+            givenActive(tos, 2);
+            givenMyAgreements(TermsFixtures.agreement(USER_ID, tos, 2, true));
 
             TermsAgreementStatusResponse result = termsService.getMyAgreementStatus(PUBLIC_ID).getFirst();
 
@@ -129,10 +125,8 @@ class TermsServiceTest {
         void needsReconsentAfterRevision() {
             stubUser();
             Terms tos = TermsFixtures.terms(1L, "tos", true);
-            given(currentTermsVersionRepository.findAllActive())
-                    .willReturn(List.of(TermsFixtures.currentVersion(tos, 2)));
-            given(termsAgreementRepository.findAllByUserId(USER_ID))
-                    .willReturn(List.of(TermsFixtures.agreement(USER_ID, tos, 1, true)));
+            givenActive(tos, 2);
+            givenMyAgreements(TermsFixtures.agreement(USER_ID, tos, 1, true));
 
             TermsAgreementStatusResponse result = termsService.getMyAgreementStatus(PUBLIC_ID).getFirst();
 
@@ -146,10 +140,8 @@ class TermsServiceTest {
         void notAgreedWhenWithdrawn() {
             stubUser();
             Terms tos = TermsFixtures.terms(1L, "tos", true);
-            given(currentTermsVersionRepository.findAllActive())
-                    .willReturn(List.of(TermsFixtures.currentVersion(tos, 1)));
-            given(termsAgreementRepository.findAllByUserId(USER_ID))
-                    .willReturn(List.of(TermsFixtures.agreement(USER_ID, tos, 1, false)));
+            givenActive(tos, 1);
+            givenMyAgreements(TermsFixtures.agreement(USER_ID, tos, 1, false));
 
             TermsAgreementStatusResponse result = termsService.getMyAgreementStatus(PUBLIC_ID).getFirst();
 
@@ -165,8 +157,7 @@ class TermsServiceTest {
             Terms marketing = TermsFixtures.terms(2L, "marketing", false);
             given(currentTermsVersionRepository.findAllActive())
                     .willReturn(List.of(TermsFixtures.currentVersion(tos, 1), TermsFixtures.currentVersion(marketing, 1)));
-            given(termsAgreementRepository.findAllByUserId(USER_ID))
-                    .willReturn(List.of(TermsFixtures.agreement(USER_ID, tos, 1, true)));
+            givenMyAgreements(TermsFixtures.agreement(USER_ID, tos, 1, true));
 
             List<TermsAgreementStatusResponse> result = termsService.getMyAgreementStatus(PUBLIC_ID);
 
@@ -180,10 +171,8 @@ class TermsServiceTest {
             stubUser();
             Terms tos = TermsFixtures.terms(1L, "tos", true);
             Terms inactive = TermsFixtures.terms(3L, "marketing", false);
-            given(currentTermsVersionRepository.findAllActive())
-                    .willReturn(List.of(TermsFixtures.currentVersion(tos, 1)));
-            given(termsAgreementRepository.findAllByUserId(USER_ID))
-                    .willReturn(List.of(TermsFixtures.agreement(USER_ID, inactive, 1, true)));
+            givenActive(tos, 1);
+            givenMyAgreements(TermsFixtures.agreement(USER_ID, inactive, 1, true));
 
             List<TermsAgreementStatusResponse> result = termsService.getMyAgreementStatus(PUBLIC_ID);
 
@@ -330,8 +319,16 @@ class TermsServiceTest {
     }
 
     private void stubUser() {
-        User user = UserFixtures.localUser("terms@harucut.com", "encoded");
-        ReflectionTestUtils.setField(user, "id", USER_ID);
+        User user = UserFixtures.withId(UserFixtures.localUser("terms@harucut.com", "encoded"), USER_ID);
         given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+    }
+
+    private void givenActive(Terms terms, int version) {
+        given(currentTermsVersionRepository.findAllActive())
+                .willReturn(List.of(TermsFixtures.currentVersion(terms, version)));
+    }
+
+    private void givenMyAgreements(TermsAgreement... agreements) {
+        given(termsAgreementRepository.findAllByUserId(USER_ID)).willReturn(List.of(agreements));
     }
 }

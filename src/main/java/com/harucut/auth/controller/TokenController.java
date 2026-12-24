@@ -1,7 +1,6 @@
 package com.harucut.auth.controller;
 
 import com.harucut.auth.cookie.CookieManager;
-import com.harucut.auth.dto.AuthTokenCookies;
 import com.harucut.auth.jwt.JwtClaims;
 import com.harucut.auth.jwt.TokenType;
 import com.harucut.auth.security.AuthenticatedUser;
@@ -13,7 +12,6 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.util.StringUtils;
@@ -54,12 +52,7 @@ public class TokenController {
     public ResponseEntity<Response<Void>> reissue(
             @CookieValue(CookieManager.REFRESH_TOKEN) String refreshToken
     ) {
-        AuthTokenCookies cookies = refreshTokenService.reissue(refreshToken);
-
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, cookies.accessTokenCookie().toString())
-                .header(HttpHeaders.SET_COOKIE, cookies.refreshTokenCookie().toString())
-                .body(Response.ok());
+        return refreshTokenService.reissue(refreshToken).applyTo(ResponseEntity.ok()).body(Response.ok());
     }
 
     @Operation(
@@ -106,10 +99,7 @@ public class TokenController {
     }
 
     private ResponseEntity<Response<Void>> expiredCookies() {
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, expired(CookieManager.ACCESS_TOKEN))
-                .header(HttpHeaders.SET_COOKIE, expired(CookieManager.REFRESH_TOKEN))
-                .body(Response.ok());
+        return cookieManager.expiredTokenCookies().applyTo(ResponseEntity.ok()).body(Response.ok());
     }
 
     private boolean currentSession(JwtClaims claims, String refreshToken) {
@@ -139,9 +129,5 @@ public class TokenController {
         } catch (RuntimeException e) {
             return Optional.empty();
         }
-    }
-
-    private String expired(String name) {
-        return cookieManager.createExpiredCookie(name).toString();
     }
 }

@@ -1,5 +1,6 @@
 package com.harucut.payment.config;
 
+import com.harucut.support.PaymentFixtures;
 import com.harucut.payment.gateway.PaymentGateway;
 import com.harucut.payment.gateway.PgProvider;
 import org.junit.jupiter.api.DisplayName;
@@ -88,12 +89,6 @@ class MockGatewayGuardTest {
     }
 
     private PaymentProperties properties(boolean allowedOutsideLocal, String webhookProvider) {
-        return new PaymentProperties(
-                new PaymentProperties.Gateway("mock"),
-                new PaymentProperties.Mock(false, allowedOutsideLocal),
-                3,
-                new PaymentProperties.Webhook(webhookProvider, 300),
-                new PaymentProperties.PortOne(null, null, null, "https://api.portone.io")
-        );
+        return PaymentFixtures.mockProperties(false, allowedOutsideLocal, webhookProvider);
     }
 }

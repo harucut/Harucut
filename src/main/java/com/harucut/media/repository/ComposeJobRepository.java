@@ -151,11 +151,6 @@ public interface ComposeJobRepository extends JpaRepository<ComposeJob, Long> {
     int markDone(Long jobId, String resultKey, String resultSha256, String thumbnailSha256,
                  ComposeStatus pending, ComposeStatus done);
 
-    // 체크섬이 없는 예전 계약의 완료
-    default int markDone(Long jobId, String resultKey, ComposeStatus pending, ComposeStatus done) {
-        return markDone(jobId, resultKey, null, null, pending, done);
-    }
-
     @Modifying(flushAutomatically = true)
     @Query("UPDATE ComposeJob j SET j.mediaId = :mediaId WHERE j.id = :jobId")
     int attachMedia(Long jobId, Long mediaId);

@@ -1,11 +1,9 @@
 package com.harucut.auth.service;
 
-import com.harucut.auth.cookie.CookieManager;
 import com.harucut.auth.dto.LoginRequest;
 import com.harucut.auth.dto.LoginResult;
 import com.harucut.auth.exception.AuthErrorCode;
 import com.harucut.auth.exception.CustomAuthenticationException;
-import com.harucut.auth.jwt.IssuedToken;
 import com.harucut.auth.security.CustomUserPrincipal;
 import com.harucut.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
@@ -21,23 +19,14 @@ import org.springframework.stereotype.Service;
 public class LoginService {
 
     private final AuthenticationManager authenticationManager;
-    private final JwtTokenService jwtTokenService;
-    private final CookieManager cookieManager;
-    private final RefreshTokenService refreshTokenService;
+    private final AuthTokenIssuer authTokenIssuer;
 
     public LoginResult login(LoginRequest request) {
         CustomUserPrincipal principal = authenticate(request);
 
-        IssuedToken accessToken = jwtTokenService.createAccessToken(
-                principal.getPublicId(), principal.getUserRole(), principal.getUserStatus());
-        IssuedToken refreshToken = jwtTokenService.createRefreshToken(principal.getPublicId());
-        refreshTokenService.save(principal.getPublicId(), refreshToken);
-
         return new LoginResult(
-                cookieManager.createTokenCookie(CookieManager.ACCESS_TOKEN, accessToken),
-                cookieManager.createTokenCookie(CookieManager.REFRESH_TOKEN, refreshToken),
-                principal.getUserStatus()
-        );
+                authTokenIssuer.issue(principal.getPublicId(), principal.getUserRole(), principal.getUserStatus()),
+                principal.getUserStatus());
     }
 
     private CustomUserPrincipal authenticate(LoginRequest request) {

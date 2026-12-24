@@ -1,6 +1,5 @@
 package com.harucut.frame.service;
 
-import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.frame.attributes.BackgroundAttributes;
 import com.harucut.frame.config.FrameLimitsProperties;
@@ -11,6 +10,7 @@ import com.harucut.frame.enums.FrameType;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
 import com.harucut.storage.util.S3Keys;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.user.entity.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -24,9 +24,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 
+import static com.harucut.support.ApiAssertions.assertCode;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 // 프레임 저장 경로의 소유권 관문. 어셈블러와 자산 관리자를 실제 객체로 묶어
 // "남의 key 를 내 프레임에 심을 수 있는가"를 직접 확인한다.
@@ -97,9 +97,7 @@ class FrameAssetOwnershipTest {
         FrameCreateRequest request =
                 request(myRoot + "frames/p.png", color(), List.of(photo(othersKey)));
 
-        assertThatThrownBy(() -> assembler.assembleOwned(owner, request, null))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("errorCode", GlobalErrorCode.FORBIDDEN);
+        assertCode(() -> assembler.assembleOwned(owner, request, null), GlobalErrorCode.FORBIDDEN);
     }
 
     @Test
@@ -108,18 +106,16 @@ class FrameAssetOwnershipTest {
         FrameCreateRequest request =
                 request(myRoot + "frames/p.png", color(), List.of(text(othersKey)));
 
-        assertThatThrownBy(() -> assembler.assembleOwned(owner, request, null))
-                .isInstanceOf(BusinessException.class);
+        assertCode(() -> assembler.assembleOwned(owner, request, null), GlobalErrorCode.FORBIDDEN);
     }
 
     @Test
     @DisplayName("남의 key 를 배경 이미지로 넣으면 403 이다")
     void foreignBackgroundIsForbidden() {
         FrameCreateRequest request = request(myRoot + "frames/p.png",
-                new BackgroundAttributes.Image(othersKey, 0.8, null), List.of());
+                ComposeFixtures.imageBackground(othersKey, 0.8), List.of());
 
-        assertThatThrownBy(() -> assembler.assembleOwned(owner, request, null))
-                .isInstanceOf(BusinessException.class);
+        assertCode(() -> assembler.assembleOwned(owner, request, null), GlobalErrorCode.FORBIDDEN);
     }
 
     @Test
@@ -127,8 +123,7 @@ class FrameAssetOwnershipTest {
     void foreignPreviewKeyIsForbidden() {
         FrameCreateRequest request = request(othersKey, color(), List.of());
 
-        assertThatThrownBy(() -> assembler.assembleOwned(owner, request, null))
-                .isInstanceOf(BusinessException.class);
+        assertCode(() -> assembler.assembleOwned(owner, request, null), GlobalErrorCode.FORBIDDEN);
     }
 
     @Test
@@ -137,9 +132,7 @@ class FrameAssetOwnershipTest {
         FrameCreateRequest request =
                 request(myRoot + "frames/p.png", color(), List.of(sticker(othersKey)));
 
-        assertThatThrownBy(() -> assembler.assembleOwned(owner, request, null))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("errorCode", GlobalErrorCode.FORBIDDEN);
+        assertCode(() -> assembler.assembleOwned(owner, request, null), GlobalErrorCode.FORBIDDEN);
     }
 
     @Test
@@ -149,8 +142,7 @@ class FrameAssetOwnershipTest {
         FrameCreateRequest request =
                 request(myRoot + "frames/p.png", color(), List.of(sticker(wrapped)));
 
-        assertThatThrownBy(() -> assembler.assembleOwned(owner, request, null))
-                .isInstanceOf(BusinessException.class);
+        assertCode(() -> assembler.assembleOwned(owner, request, null), GlobalErrorCode.FORBIDDEN);
     }
 
     @Test
@@ -159,9 +151,8 @@ class FrameAssetOwnershipTest {
         Frame frame = assembler.assembleOwned(owner,
                 request(myRoot + "frames/p.png", color(), List.of()), null);
 
-        assertThatThrownBy(() -> assembler.replaceContent(frame,
-                request(myRoot + "frames/p.png", color(), List.of(sticker(othersKey))), owner))
-                .isInstanceOf(BusinessException.class);
+        assertCode(() -> assembler.replaceContent(frame,
+                request(myRoot + "frames/p.png", color(), List.of(sticker(othersKey))), owner), GlobalErrorCode.FORBIDDEN);
     }
 
     @Test
@@ -171,8 +162,7 @@ class FrameAssetOwnershipTest {
         FrameCreateRequest request =
                 request(myRoot + "frames/p.png", color(), List.of(photo(wrapped)));
 
-        assertThatThrownBy(() -> assembler.assembleOwned(owner, request, null))
-                .isInstanceOf(BusinessException.class);
+        assertCode(() -> assembler.assembleOwned(owner, request, null), GlobalErrorCode.FORBIDDEN);
     }
 
     @Test
@@ -181,9 +171,8 @@ class FrameAssetOwnershipTest {
         Frame frame = assembler.assembleOwned(owner,
                 request(myRoot + "frames/p.png", color(), List.of()), null);
 
-        assertThatThrownBy(() -> assembler.replaceContent(frame,
-                request(myRoot + "frames/p.png", color(), List.of(photo(othersKey))), owner))
-                .isInstanceOf(BusinessException.class);
+        assertCode(() -> assembler.replaceContent(frame,
+                request(myRoot + "frames/p.png", color(), List.of(photo(othersKey))), owner), GlobalErrorCode.FORBIDDEN);
     }
 
     // ── 통과해야 하는 것 ─────────────────────────
@@ -192,7 +181,7 @@ class FrameAssetOwnershipTest {
     @DisplayName("내 key 는 전부 통과한다")
     void ownKeysPass() {
         FrameCreateRequest request = request(myRoot + "frames/p.png",
-                new BackgroundAttributes.Image(myRoot + "components/bg.png", 0.8, null),
+                ComposeFixtures.imageBackground(myRoot + "components/bg.png", 0.8),
                 List.of(photo(myRoot + "components/photo.png"),
                         text(myRoot + "components/text.png")));
 

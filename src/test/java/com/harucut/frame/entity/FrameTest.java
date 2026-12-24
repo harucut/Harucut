@@ -3,6 +3,7 @@ package com.harucut.frame.entity;
 import com.harucut.frame.attributes.BackgroundAttributes;
 import com.harucut.frame.enums.ComponentType;
 import com.harucut.frame.enums.FrameType;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.user.entity.User;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -98,7 +99,7 @@ class FrameTest {
         void changesOnlyMetadata() {
             User user = user();
             Frame frame = Frame.owned(user, "옛 제목", "옛 설명", "uploads/old.png", FrameType.CLASSIC, COLOR);
-            BackgroundAttributes newBackground = new BackgroundAttributes.Image("uploads/bg.png", 0.8, null);
+            BackgroundAttributes newBackground = ComposeFixtures.imageBackground("uploads/bg.png", 0.8);
 
             frame.updateMetadata("새 제목", "새 설명", newBackground, "uploads/new.png",
                     List.of(true, true, false, false));

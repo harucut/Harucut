@@ -1,6 +1,5 @@
 package com.harucut.media.compose;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -23,37 +22,25 @@ public class ComposeRetryPolicy {
     private static final Duration TOTAL_DEADLINE = Duration.ofMinutes(90);
     private static final Duration MAX_BACKOFF = Duration.ofMinutes(30);
 
-    private final int maxAttempts;
-    private final Duration totalDeadline;
     private final Duration baseBackoff;
-    private final Duration maxBackoff;
 
-    @Autowired
     public ComposeRetryPolicy(@Value("${compose.stale-after:10m}") Duration baseBackoff) {
-        this(MAX_ATTEMPTS, TOTAL_DEADLINE, baseBackoff, MAX_BACKOFF);
-    }
-
-    // 시험이 값을 바꾼다
-    public ComposeRetryPolicy(int maxAttempts, Duration totalDeadline, Duration baseBackoff, Duration maxBackoff) {
-        this.maxAttempts = maxAttempts;
-        this.totalDeadline = totalDeadline;
         this.baseBackoff = baseBackoff;
-        this.maxBackoff = maxBackoff;
     }
 
     public int maxAttempts() {
-        return maxAttempts;
+        return MAX_ATTEMPTS;
     }
 
     public Duration totalDeadline() {
-        return totalDeadline;
+        return TOTAL_DEADLINE;
     }
 
     /** n 번째로 던진 뒤 다음 시도까지 — 두 배씩 늘고 상한이 있다. 지터는 여러 작업이 같은 때 몰리지 않게(0~10%) */
     public Duration backoffAfter(int attemptNo) {
         int doublings = Math.min(Math.max(attemptNo - 1, 0), 16);
         Duration backoff = baseBackoff.multipliedBy(1L << doublings);
-        Duration capped = backoff.compareTo(maxBackoff) > 0 ? maxBackoff : backoff;
+        Duration capped = backoff.compareTo(MAX_BACKOFF) > 0 ? MAX_BACKOFF : backoff;
         return capped.plusMillis((long) (capped.toMillis() * JITTER * ThreadLocalRandom.current().nextDouble()));
     }
 }

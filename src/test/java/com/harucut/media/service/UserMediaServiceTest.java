@@ -361,7 +361,7 @@ class UserMediaServiceTest {
     // ── fixtures ──────────────────────────────
 
     private UserMedia media() {
-        UserMedia media = UserMedia.of(user, KEY, "이름.png");
+        UserMedia media = UserMedia.of(user, KEY, null, "이름.png");
         ReflectionTestUtils.setField(media, "id", MEDIA_ID);
         ReflectionTestUtils.setField(media, "createdAt", CREATED);
         return media;

@@ -9,6 +9,7 @@ import com.harucut.media.entity.UserMedia;
 import com.harucut.media.handler.UserMediaDeletionHandler;
 import com.harucut.media.repository.MediaShareRepository;
 import com.harucut.media.repository.UserMediaRepository;
+import com.harucut.storage.config.StorageProperties;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.user.entity.User;
@@ -67,6 +68,7 @@ class MediaShareIntegrationTest {
     @Autowired private JwtTokenService jwtTokenService;
     @Autowired private EntityManager entityManager;
     @Autowired private Clock clock;
+    @Autowired private StorageProperties storageProperties;
 
     @MockitoBean private FileStorageService fileStorageService;
     @MockitoBean private RateLimiter rateLimiter;
@@ -79,11 +81,11 @@ class MediaShareIntegrationTest {
     @BeforeEach
     void setUp() {
         given(rateLimiter.tryAcquire(anyString(), anyString(), anyInt(), any())).willReturn(true);
-        given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/view-short");
-        given(fileStorageService.generatePresignedDownloadUrl(anyString(), anyString(), any())).willReturn("https://s3/save-short");
+        given(fileStorageService.shortGetUrl(anyString())).willReturn("https://s3/view-short");
+        given(fileStorageService.shortDownloadUrl(anyString(), anyString())).willReturn("https://s3/save-short");
         owner = userRepository.save(User.localUser("sharer@harucut.com", "e", "공유하는 사람"));
         key = S3Keys.userRoot(owner.getPublicId()) + "fourcuts/job-1.jpg";
-        mediaId = userMediaRepository.save(UserMedia.of(owner, key, "우리 넷.jpg")).getId();
+        mediaId = userMediaRepository.save(UserMedia.of(owner, key, null, "우리 넷.jpg")).getId();
         ownerCookie = AccessCookies.of(jwtTokenService, owner.getPublicId(), UserRole.ROLE_USER, UserStatus.ACTIVE);
     }
 
@@ -102,11 +104,13 @@ class MediaShareIntegrationTest {
         assertThat(photo.path("downloadUrl").asString()).isEqualTo("https://s3/save-short");
         assertThat(opened.getResponse().getHeader(HttpHeaders.CACHE_CONTROL)).contains("no-store");
         assertThat(opened.getResponse().getHeader("Referrer-Policy")).isEqualTo("no-referrer");
-        then(fileStorageService).should().generatePresignedGetUrl(key, Duration.ofMinutes(5));
-        then(fileStorageService).should().generatePresignedDownloadUrl(key, "우리 넷.jpg", Duration.ofMinutes(5));
+        // 짧은 주소로만 연다 — 그 수명은 설정(storage.download.get-ttl)의 5분이다
+        then(fileStorageService).should().shortGetUrl(key);
+        then(fileStorageService).should().shortDownloadUrl(key, "우리 넷.jpg");
+        assertThat(storageProperties.download().getTtl()).isEqualTo(Duration.ofMinutes(5));
 
         // 사진마다 따로다
-        Long other = userMediaRepository.save(UserMedia.of(owner, S3Keys.userRoot(owner.getPublicId()) + "fourcuts/job-2.jpg", "둘째.jpg")).getId();
+        Long other = userMediaRepository.save(UserMedia.of(owner, S3Keys.userRoot(owner.getPublicId()) + "fourcuts/job-2.jpg", null, "둘째.jpg")).getId();
         assertThat(link(other)).isNotEqualTo(token);
     }
 

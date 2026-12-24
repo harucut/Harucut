@@ -1,5 +1,6 @@
 package com.harucut.auth.service;
 
+import com.harucut.support.AuthTestObjects;
 import com.harucut.auth.email.EmailVerificationService;
 import com.harucut.auth.service.RegisterService;
 import com.harucut.common.exception.BusinessException;
@@ -11,7 +12,6 @@ import com.harucut.user.enums.UserStatus;
 import com.harucut.auth.exception.AuthErrorCode;
 import com.harucut.user.event.UserRegisterEvent;
 import com.harucut.user.repository.UserRepository;
-import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -20,7 +20,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -46,7 +45,7 @@ class RegisterServiceTest {
     @Mock
     private ApplicationEventPublisher eventPublisher;
 
-    private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder(4);
+    private final PasswordEncoder passwordEncoder = AuthTestObjects.passwordEncoder();
 
     private RegisterService registerService;
 
@@ -60,8 +59,8 @@ class RegisterServiceTest {
     class Register {
 
         @Test
-        @DisplayName("비밀번호를 평문이 아니라 인코딩해서 저장한다")
-        void encodePassword() {
+        @DisplayName("비밀번호를 평문이 아니라 인코딩해서 저장하고, 가입한 사용자는 HARUCUT / ROLE_USER / ACTIVE에 publicId가 채워진다")
+        void savesEncodedPasswordWithDefaults() {
             given(userRepository.existsByProviderAndEmail(Provider.HARUCUT, "user@harucut.com")).willReturn(false);
 
             registerService.register(request());
@@ -69,18 +68,7 @@ class RegisterServiceTest {
             User saved = captureSaved();
 
             assertThat(saved.getPassword()).isNotEqualTo(RAW_PASSWORD);
-            Assertions.assertThat(passwordEncoder.matches(RAW_PASSWORD, saved.getPassword())).isTrue();
-        }
-
-        @Test
-        @DisplayName("가입한 사용자는 HARUCUT / ROLE_USER / ACTIVE에 publicId가 채워진다")
-        void fillsDefault() {
-            given(userRepository.existsByProviderAndEmail(Provider.HARUCUT, "user@harucut.com")).willReturn(false);
-
-            registerService.register(request());
-
-            User saved = captureSaved();
-
+            assertThat(passwordEncoder.matches(RAW_PASSWORD, saved.getPassword())).isTrue();
             assertThat(saved.getProvider()).isEqualTo(Provider.HARUCUT);
             assertThat(saved.getUserRole()).isEqualTo(UserRole.ROLE_USER);
             assertThat(saved.getUserStatus()).isEqualTo(UserStatus.ACTIVE);
@@ -133,27 +121,19 @@ class RegisterServiceTest {
         }
 
         @Test
-        @DisplayName("저장에 성공한 뒤에 가입 이벤트를 발행한다")
-        void publishesEventAfterSave() {
+        @DisplayName("저장에 성공한 뒤에 가입 이벤트를 발행하고, 그 뒤에야 인증 플래그를 지운다")
+        void publishesEventAndClearsFlagAfterSave() {
             given(userRepository.existsByProviderAndEmail(Provider.HARUCUT, "user@harucut.com")).willReturn(false);
 
             registerService.register(request());
 
-            InOrder inOrder = inOrder(userRepository, eventPublisher);
-            inOrder.verify(userRepository).save(any(User.class));
-            inOrder.verify(eventPublisher).publishEvent(any(UserRegisterEvent.class));
-        }
+            InOrder event = inOrder(userRepository, eventPublisher);
+            event.verify(userRepository).save(any(User.class));
+            event.verify(eventPublisher).publishEvent(any(UserRegisterEvent.class));
 
-        @Test
-        @DisplayName("저장에 성공한 뒤에야 인증 플래그를 지운다")
-        void clearsFlagAfterSave() {
-            given(userRepository.existsByProviderAndEmail(Provider.HARUCUT, "user@harucut.com")).willReturn(false);
-
-            registerService.register(request());
-
-            InOrder inOrder = inOrder(userRepository, emailVerificationService);
-            inOrder.verify(userRepository).save(any(User.class));
-            inOrder.verify(emailVerificationService).clearVerified("user@harucut.com");
+            InOrder flag = inOrder(userRepository, emailVerificationService);
+            flag.verify(userRepository).save(any(User.class));
+            flag.verify(emailVerificationService).clearVerified("user@harucut.com");
         }
     }
 

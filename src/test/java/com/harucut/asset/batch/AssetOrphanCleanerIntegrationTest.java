@@ -3,7 +3,6 @@ package com.harucut.asset.batch;
 import com.harucut.asset.entity.Asset;
 import com.harucut.asset.enums.AssetPurpose;
 import com.harucut.asset.repository.AssetRepository;
-import com.harucut.frame.attributes.BackgroundAttributes;
 import com.harucut.frame.dto.FrameCreateRequest;
 import com.harucut.frame.enums.ComponentType;
 import com.harucut.frame.enums.FrameType;
@@ -15,6 +14,7 @@ import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
 import com.harucut.storage.util.S3Keys;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
 import com.harucut.workspace.service.WorkspaceService;
@@ -85,7 +85,7 @@ class AssetOrphanCleanerIntegrationTest {
         Asset previewKey = verified(AssetPurpose.FRAME_ASSET, "preview.png");
 
         frameService.createFrame(user.getPublicId(), new FrameCreateRequest("프레임", null, previewKey.getS3Key(),
-                FrameType.CLASSIC, null, null, new BackgroundAttributes.Image(bgKey.getS3Key(), 1.0, null), null,
+                FrameType.CLASSIC, null, null, ComposeFixtures.imageBackground(bgKey.getS3Key(), 1.0), null,
                 List.of(component(null, byId.getPublicId()), component(sourceKey.getS3Key(), null)), null, null));
         entityManager.flush();
         age(orphan, orphanText, abandoned, rejected, profile, byId, bgKey, sourceKey, previewKey);
@@ -151,8 +151,7 @@ class AssetOrphanCleanerIntegrationTest {
     // ── fixtures ──────────────────────────────
 
     private static ComposeSpec specWithLayer(String key) {
-        return new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#FFFFFF"), FrameType.CLASSIC.getLayout().slots(),
-                List.of(false, false, false, false), List.of(new ComposeSpec.Layer(key, 0, 0, 10, 10, 1, 0, 1, 1)));
+        return ComposeFixtures.spec("#FFFFFF", List.of(new ComposeSpec.Layer(key, 0, 0, 10, 10, 1, 0, 1, 1)));
     }
 
     private Asset verified(AssetPurpose purpose, String name) {

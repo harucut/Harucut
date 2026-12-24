@@ -1,13 +1,13 @@
 package com.harucut.auth.oauth2;
 
-import com.harucut.auth.cookie.CookieManager;
-import com.harucut.auth.cookie.CookieProperties;
 import com.harucut.auth.jwt.IssuedToken;
 import com.harucut.auth.oauth2.app.AppLoginFixtures;
 import com.harucut.auth.oauth2.app.AppLoginService;
 import com.harucut.auth.security.AuthenticatedUser;
+import com.harucut.auth.service.AuthTokenIssuer;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.auth.service.RefreshTokenService;
+import com.harucut.support.AuthTestObjects;
 import com.harucut.user.enums.UserRole;
 import com.harucut.user.enums.UserStatus;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,24 +20,17 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
-import org.springframework.security.oauth2.core.oidc.IdTokenClaimNames;
-import org.springframework.security.oauth2.core.oidc.OidcIdToken;
-import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
-import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
 
 import java.io.IOException;
 import java.time.Duration;
-import java.time.Instant;
-import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.BDDMockito.given;
-import static org.mockito.Mockito.never;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.Mockito.never;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("CustomOAuth2SuccessHandler")
@@ -66,98 +59,48 @@ class CustomOAuth2SuccessHandlerTest {
     @BeforeEach
     void setUp() {
         handler = new CustomOAuth2SuccessHandler(
-                jwtTokenService,
-                refreshTokenService,
-                new CookieManager(new CookieProperties("localhost", false, "Lax")),
+                new AuthTokenIssuer(jwtTokenService, refreshTokenService, AuthTestObjects.cookieManager()),
                 appLoginService,
-                FRONTEND_URL,
-                APP_CALLBACK);
+                new OAuth2CallbackUrls(FRONTEND_URL, APP_CALLBACK));
         request = new MockHttpServletRequest();
         response = new MockHttpServletResponse();
     }
 
-    @Nested
-    @DisplayName("토큰 발급")
-    class TokenIssuing {
+    /*
+     * JSON 이 아니라 302 다. 프론트가 콜백 페이지에서 GET /api/auth/status 로 로그인 완료를 확인한다.
+     */
+    @Test
+    @DisplayName("우리 DB의 publicId·role·status로 만든 토큰을 HttpOnly 쿠키 두 개로 내리고, 리프레시 토큰을 저장한 뒤 프론트 콜백으로 302 리다이렉트한다")
+    void issuesCookiesAndRedirects() throws IOException {
+        givenTokens();
 
-        @Test
-        @DisplayName("액세스 토큰을 우리 DB의 publicId·role·status로 만든다")
-        void accessTokenUsesOurClaims() throws IOException {
-            givenTokens();
+        handler.onAuthenticationSuccess(request, response, authentication(oAuth2User()));
 
-            handler.onAuthenticationSuccess(request, response, authentication(oAuth2User()));
-
-            then(jwtTokenService).should()
-                    .createAccessToken(PUBLIC_ID, UserRole.ROLE_USER, UserStatus.ACTIVE);
-        }
-
-        @Test
-        @DisplayName("리프레시 토큰을 저장소에 남긴다")
-        void savesRefreshToken() throws IOException {
-            givenTokens();
-
-            handler.onAuthenticationSuccess(request, response, authentication(oAuth2User()));
-
-            then(refreshTokenService).should().save(PUBLIC_ID, REFRESH);
-        }
+        then(jwtTokenService).should()
+                .createAccessToken(PUBLIC_ID, UserRole.ROLE_USER, UserStatus.ACTIVE);
+        then(refreshTokenService).should().save(PUBLIC_ID, REFRESH);
+        assertThat(response.getHeaders(HttpHeaders.SET_COOKIE))
+                .hasSize(2)
+                .anySatisfy(cookie -> assertThat(cookie).startsWith("accessToken=access-token-value"))
+                .anySatisfy(cookie -> assertThat(cookie).startsWith("refreshToken=refresh-token-value"))
+                .allSatisfy(cookie -> assertThat(cookie).contains("HttpOnly"));
+        assertThat(response.getStatus()).isEqualTo(302);
+        assertThat(response.getRedirectedUrl()).isEqualTo(FRONTEND_URL + "/oauth2/callback");
     }
 
-    @Nested
-    @DisplayName("응답")
-    class Response {
+    /*
+     * 리다이렉트 목적지는 설정에서만 온다. 요청 파라미터에서 읽으면 오픈 리다이렉트가 된다 —
+     * 쿠키를 붙인 채 공격자 사이트로 보내는 것과 같다.
+     */
+    @Test
+    @DisplayName("요청 파라미터로 리다이렉트 목적지를 바꿀 수 없다")
+    void ignoresRedirectParameter() throws IOException {
+        givenTokens();
+        request.setParameter("redirect_uri", "https://evil.example.com");
 
-        @Test
-        @DisplayName("쿠키 두 개를 내려보낸다")
-        void setsBothCookies() throws IOException {
-            givenTokens();
+        handler.onAuthenticationSuccess(request, response, authentication(oAuth2User()));
 
-            handler.onAuthenticationSuccess(request, response, authentication(oAuth2User()));
-
-            assertThat(response.getHeaders(HttpHeaders.SET_COOKIE))
-                    .hasSize(2)
-                    .anySatisfy(cookie -> assertThat(cookie).startsWith("accessToken=access-token-value"))
-                    .anySatisfy(cookie -> assertThat(cookie).startsWith("refreshToken=refresh-token-value"));
-        }
-
-        @Test
-        @DisplayName("쿠키는 HttpOnly로 나간다")
-        void cookiesAreHttpOnly() throws IOException {
-            givenTokens();
-
-            handler.onAuthenticationSuccess(request, response, authentication(oAuth2User()));
-
-            assertThat(response.getHeaders(HttpHeaders.SET_COOKIE))
-                    .allSatisfy(cookie -> assertThat(cookie).contains("HttpOnly"));
-        }
-
-        /*
-         * JSON 이 아니라 302 다. 프론트가 콜백 페이지에서 GET /api/auth/status 로 로그인 완료를 확인한다.
-         */
-        @Test
-        @DisplayName("프론트 콜백으로 302 리다이렉트한다")
-        void redirectsToFrontendCallback() throws IOException {
-            givenTokens();
-
-            handler.onAuthenticationSuccess(request, response, authentication(oAuth2User()));
-
-            assertThat(response.getStatus()).isEqualTo(302);
-            assertThat(response.getRedirectedUrl()).isEqualTo(FRONTEND_URL + "/oauth2/callback");
-        }
-
-        /*
-         * 리다이렉트 목적지는 설정에서만 온다. 요청 파라미터에서 읽으면 오픈 리다이렉트가 된다 —
-         * 쿠키를 붙인 채 공격자 사이트로 보내는 것과 같다.
-         */
-        @Test
-        @DisplayName("요청 파라미터로 리다이렉트 목적지를 바꿀 수 없다")
-        void ignoresRedirectParameter() throws IOException {
-            givenTokens();
-            request.setParameter("redirect_uri", "https://evil.example.com");
-
-            handler.onAuthenticationSuccess(request, response, authentication(oAuth2User()));
-
-            assertThat(response.getRedirectedUrl()).isEqualTo(FRONTEND_URL + "/oauth2/callback");
-        }
+        assertThat(response.getRedirectedUrl()).isEqualTo(FRONTEND_URL + "/oauth2/callback");
     }
 
     /*
@@ -180,8 +123,7 @@ class CustomOAuth2SuccessHandlerTest {
     void blockedAccount() throws IOException {
         given(jwtTokenService.createAccessToken(PUBLIC_ID, UserRole.ROLE_USER, UserStatus.BLOCKED)).willReturn(ACCESS);
         given(jwtTokenService.createRefreshToken(PUBLIC_ID)).willReturn(REFRESH);
-        CustomOAuth2User blocked = new CustomOAuth2User(
-                new DefaultOAuth2User(List.of(new SimpleGrantedAuthority("PROVIDER")), Map.of("sub", "google-sub-1"), "sub"),
+        CustomOAuth2User blocked = OAuthFixtures.oAuth2User(
                 new AuthenticatedUser(PUBLIC_ID, UserRole.ROLE_USER, UserStatus.BLOCKED));
 
         handler.onAuthenticationSuccess(request, response, authentication(blocked));
@@ -230,22 +172,11 @@ class CustomOAuth2SuccessHandlerTest {
     }
 
     private static CustomOAuth2User oAuth2User() {
-        DefaultOAuth2User delegate = new DefaultOAuth2User(
-                List.of(new SimpleGrantedAuthority("PROVIDER")),
-                Map.of("sub", "google-sub-1"),
-                "sub");
-        return new CustomOAuth2User(delegate, authenticatedUser());
+        return OAuthFixtures.oAuth2User(authenticatedUser());
     }
 
     private static CustomOAuth2User oidcUser() {
-        OidcIdToken idToken = new OidcIdToken(
-                "id-token-value",
-                Instant.now(),
-                Instant.now().plusSeconds(60),
-                Map.of(IdTokenClaimNames.SUB, "google-sub-1"));
-        DefaultOidcUser delegate = new DefaultOidcUser(
-                List.of(new SimpleGrantedAuthority("PROVIDER")), idToken);
-        return new CustomOidcUser(delegate, authenticatedUser());
+        return OAuthFixtures.oidcUser(authenticatedUser());
     }
 
     private static AuthenticatedUser authenticatedUser() {

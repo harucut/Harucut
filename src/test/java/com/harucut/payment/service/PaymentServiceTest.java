@@ -1,5 +1,6 @@
 package com.harucut.payment.service;
 
+import com.harucut.support.SubscriptionFixtures;
 import com.harucut.support.FixedClockConfig;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
@@ -32,10 +33,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Optional;
 
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
@@ -53,7 +52,6 @@ class PaymentServiceTest {
     private static final Long USER_ID = 1L;
     private static final String IDEM_KEY = "idem-1";
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 18, 10, 0);
-    private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
 
     @Mock
     private PaymentGateway paymentGateway;
@@ -129,8 +127,7 @@ class PaymentServiceTest {
         void expiredPaidDoesNotBlock() {
             givenUser();
             givenNoExistingOrder();
-            UserSubscription expired = UserSubscription.createBasic(USER_ID);
-            expired.activatePaid(PlanTier.PLUS, NOW.minusMonths(2), NOW.minusMonths(1));
+            UserSubscription expired = SubscriptionFixtures.paid(USER_ID, PlanTier.PLUS, NOW.minusMonths(2), NOW.minusMonths(1));
             given(userSubscriptionRepository.findByUserId(USER_ID)).willReturn(Optional.of(expired));
             givenIssueSucceeds();
             givenOrderCreated();
@@ -339,8 +336,7 @@ class PaymentServiceTest {
     }
 
     private void givenUser() {
-        User user = UserFixtures.localUser("payer@harucut.com", "encoded");
-        ReflectionTestUtils.setField(user, "id", USER_ID);
+        User user = UserFixtures.withId(UserFixtures.localUser("payer@harucut.com", "encoded"), USER_ID);
         given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
     }
 
@@ -381,9 +377,7 @@ class PaymentServiceTest {
     }
 
     private UserSubscription activePlusSubscription() {
-        UserSubscription subscription = UserSubscription.createBasic(USER_ID);
-        subscription.activatePaid(PlanTier.PLUS, NOW, NOW.plusMonths(1));
-        return subscription;
+        return SubscriptionFixtures.paid(USER_ID, PlanTier.PLUS, NOW, NOW.plusMonths(1));
     }
 
     private PaymentOrder order(Long userId, PlanTier tier) {

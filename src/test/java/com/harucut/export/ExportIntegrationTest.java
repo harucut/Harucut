@@ -1,10 +1,10 @@
 package com.harucut.export;
 
+import com.harucut.support.EventSetup;
 import com.harucut.support.ComposeFixtures;
 import com.harucut.support.EventFixtures;
 import static com.harucut.support.ApiAssertions.assertCode;
 import com.harucut.common.exception.GlobalErrorCode;
-import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventResponse;
 import com.harucut.event.entity.Event;
 import com.harucut.event.enums.PhotoPermission;
@@ -28,15 +28,11 @@ import com.harucut.participant.repository.ParticipantRepository;
 import com.harucut.result.dto.DownloadUrlResponse;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
-import com.harucut.storage.service.S3MultipartOutputStream;
-import com.harucut.support.TestEntitlements;
+import com.harucut.support.ZipUploads;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
 import com.harucut.workspace.dto.MemberDtos;
-import com.harucut.workspace.dto.WorkspaceResponse;
-import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.InvitationService;
-import com.harucut.workspace.service.WorkspaceService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -51,10 +47,7 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.AbortMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.CompleteMultipartUploadRequest;
-import software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest;
-import software.amazon.awssdk.services.s3.model.CreateMultipartUploadResponse;
 import software.amazon.awssdk.services.s3.model.UploadPartRequest;
-import software.amazon.awssdk.services.s3.model.UploadPartResponse;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -62,13 +55,11 @@ import java.io.IOException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
+import static com.harucut.support.ZipUploads.unzip;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -76,7 +67,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.atLeastOnce;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 
 /*
@@ -89,6 +79,7 @@ import static org.mockito.Mockito.never;
 @DisplayName("묶음 다운로드 — 통합")
 class ExportIntegrationTest {
 
+    @Autowired private EventSetup eventSetup;
     @Autowired private ExportService exportService;
     @Autowired private ExportWorker exportWorker;
     @Autowired private ExportJobRepository exportJobRepository;
@@ -96,14 +87,11 @@ class ExportIntegrationTest {
     @Autowired private EventService eventService;
     @Autowired private EventGrantService eventGrantService;
     @Autowired private InvitationService invitationService;
-    @Autowired private WorkspaceService workspaceService;
     @Autowired private EventRepository eventRepository;
     @Autowired private ParticipantRepository participantRepository;
     @Autowired private ComposeJobRepository composeJobRepository;
     @Autowired private UserRepository userRepository;
     @Autowired private EntityManager entityManager;
-    @Autowired private EntitlementRepository entitlementRepository;
-    @Autowired private WorkspaceRepository workspaceRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
 
     @MockitoBean private FileStorageService fileStorageService;
@@ -119,23 +107,14 @@ class ExportIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        s3Client = mock(S3Client.class);
-        given(s3Client.createMultipartUpload(any(CreateMultipartUploadRequest.class)))
-                .willReturn(CreateMultipartUploadResponse.builder().uploadId("up").build());
-        given(s3Client.uploadPart(any(UploadPartRequest.class), any(RequestBody.class))).willAnswer(invocation -> {
-            uploaded.write(((RequestBody) invocation.getArgument(1)).contentStreamProvider().newStream().readAllBytes());
-            return UploadPartResponse.builder().eTag("e").build();
-        });
-        given(fileStorageService.openMultipartUpload(anyString(), anyString()))
-                .willAnswer(invocation -> new S3MultipartOutputStream(s3Client, "bucket", invocation.getArgument(0), "application/zip", 1024));
+        s3Client = ZipUploads.collectParts(fileStorageService, uploaded);
         given(fileStorageService.openStream(anyString()))
                 .willAnswer(invocation -> new ByteArrayInputStream(("photo:" + invocation.getArgument(0)).getBytes()));
         given(fileStorageService.generatePresignedDownloadUrl(anyString(), anyString(), any())).willReturn("https://s3/zip");
 
         owner = userRepository.save(User.localUser("owner@harucut.com", "e", "오너"));
-        WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "웨딩홀");
-        // 묶음 다운로드는 계약 기능 BULK_DOWNLOAD 가 필요하다(P2B-5)
-        TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId());
+        // 묶음 다운로드는 계약 기능 BULK_DOWNLOAD 가 필요하다(P2B-5) — 이용권까지 준다
+        EventSetup.Org org = eventSetup.organization(owner, "웨딩홀");
         EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(),
                 EventFixtures.settings("민지 ♥ 준호", "export-event"));
         event = eventRepository.findByPublicId(created.eventId()).orElseThrow();
@@ -329,6 +308,27 @@ class ExportIntegrationTest {
     }
 
     @Test
+    @DisplayName("만료 정리: 기한이 지난 DONE 묶음만 EXPIRED 로 바꾸고 객체 삭제를 예약한다 — 기한이 남은 묶음은 그대로")
+    void sweepExpiresOnlyPastDeadline() {
+        ExportDtos.Export old = exportService.create(owner.getPublicId(), event.getPublicId(), new ExportDtos.ExportRequest(null, null));
+        ExportDtos.Export fresh = exportService.create(owner.getPublicId(), event.getPublicId(), new ExportDtos.ExportRequest(null, null));
+        exportWorker.run(id(old));
+        exportWorker.run(id(fresh));
+        String oldKey = exportJobRepository.findById(id(old)).orElseThrow().getS3Key();
+        String freshKey = exportJobRepository.findById(id(fresh)).orElseThrow().getS3Key();
+        entityManager.flush();
+        jdbcTemplate.update("update export_job set expires_at = ? where export_job_id = ?", LocalDateTime.now().minusMinutes(1), id(old));
+        entityManager.clear();
+
+        exportWorker.sweepExpired();
+
+        assertThat(exportService.get(owner.getPublicId(), event.getPublicId(), old.exportId()).status()).isEqualTo(ExportStatus.EXPIRED);
+        assertThat(exportService.get(owner.getPublicId(), event.getPublicId(), fresh.exportId()).status()).isEqualTo(ExportStatus.DONE);
+        then(s3Deleter).should().deleteAfterCommit(List.of(oldKey));
+        then(s3Deleter).should(never()).deleteAfterCommit(List.of(freshKey));
+    }
+
+    @Test
     @DisplayName("다른 사람의 묶음은 없는 것처럼 404, 묶음 권한이 없으면 403 PHOTO-001")
     void ownership() {
         ExportDtos.Export export = exportService.create(owner.getPublicId(), event.getPublicId(),
@@ -366,7 +366,7 @@ class ExportIntegrationTest {
 
     private ComposeJob done(Participant participant, String key, String resultKey) {
         ComposeJob job = job(participant, key);
-        composeJobRepository.markDone(job.getId(), resultKey, ComposeStatus.PENDING, ComposeStatus.DONE);
+        composeJobRepository.markDone(job.getId(), resultKey, null, null, ComposeStatus.PENDING, ComposeStatus.DONE);
         return job;
     }
 
@@ -374,16 +374,5 @@ class ExportIntegrationTest {
         return composeJobRepository.save(ComposeJob.forParticipant(participant.getId(), "uploads/events/e/", 1L, key,
                 List.of("a", "b", "c", "d"), ComposeFixtures.spec(),
                 event.getId(), null, null, 41L));
-    }
-
-    private static Map<String, String> unzip(byte[] zip) throws IOException {
-        Map<String, String> entries = new LinkedHashMap<>();
-        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(zip))) {
-            ZipEntry entry;
-            while ((entry = in.getNextEntry()) != null) {
-                entries.put(entry.getName(), new String(in.readAllBytes()));
-            }
-        }
-        return entries;
     }
 }

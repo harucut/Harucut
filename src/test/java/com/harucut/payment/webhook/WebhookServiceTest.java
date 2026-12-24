@@ -1,7 +1,7 @@
 package com.harucut.payment.webhook;
 
+import com.harucut.support.PaymentFixtures;
 import com.harucut.entitlement.entity.Contract;
-import com.harucut.entitlement.enums.EntitlementScope;
 import com.harucut.entitlement.enums.EvidenceKind;
 import com.harucut.entitlement.repository.ContractRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,10 +15,7 @@ import org.mockito.quality.Strictness;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Clock;
-import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -46,9 +43,7 @@ class WebhookServiceTest {
     void setUp() {
         service = new WebhookService(receiptRepository, contractRepository, paymentVerifier, JsonMapper.builder().build(), Clock.systemUTC());
         given(receiptRepository.recordOnce(any(), anyString(), anyString(), any())).willReturn(1);
-        contract = new Contract(1L, "웨딩홀", EntitlementScope.WORKSPACE, List.of(), 1_000_000L, "KRW",
-                LocalDateTime.now(), LocalDateTime.now().plusDays(30), EvidenceKind.PORTONE, "pay-1",
-                new Contract.Terms(100, null, null, null, Set.of()), 1L);
+        contract = PaymentFixtures.portOneContract();
     }
 
     @Test

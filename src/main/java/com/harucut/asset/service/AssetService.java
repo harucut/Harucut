@@ -195,14 +195,19 @@ public class AssetService {
             if (current.getStatus() != AssetStatus.PENDING_UPLOAD) {
                 return current;   // 동시에 온 다른 complete 가 먼저 판정했다
             }
-            if (verdict.rejection() != null) {
-                current.reject(verdict.rejection().getCode());
-            } else {
-                current.verify(stored.size(), verdict.width(), verdict.height(), LocalDateTime.now(clock));
-            }
+            record(current, verdict, stored);
             return current;
         });
         return result(judged);
+    }
+
+    // 판정을 자산에 적는다 — 거부면 사유, 통과면 실제 크기·치수
+    private void record(Asset asset, Verdict verdict, StoredObject stored) {
+        if (verdict.rejection() != null) {
+            asset.reject(verdict.rejection().getCode());
+        } else {
+            asset.verify(stored.size(), verdict.width(), verdict.height(), LocalDateTime.now(clock));
+        }
     }
 
     /**
@@ -225,12 +230,8 @@ public class AssetService {
                 workspaceId, purpose, key, mimeOf(key, stored.get()), stored.get().size(), userId)));
 
         Verdict verdict = judge(asset, stored.get());
-        if (verdict.rejection() != null) {
-            asset.reject(verdict.rejection().getCode());
-            return new AdoptResult(asset, verdict.rejection());
-        }
-        asset.verify(stored.get().size(), verdict.width(), verdict.height(), LocalDateTime.now(clock));
-        return new AdoptResult(asset, null);
+        record(asset, verdict, stored.get());
+        return new AdoptResult(asset, verdict.rejection());
     }
 
     // 예전 업로드는 S3 에 Content-Type 이 있지만, 없으면 확장자로 정한다(모르면 judge 가 형식 불일치로 거부)

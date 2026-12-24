@@ -21,13 +21,10 @@ import static org.mockito.Mockito.never;
 class PasswordResetRepositoryTest {
 
     private static final String EMAIL = "user@harucut.com";
-    private static final String CODE = "ABC234";
     private static final String TOKEN = "550e8400-e29b-41d4-a716-446655440000";
 
-    private static final String CODE_KEY = "email:reset:code:" + EMAIL;
     private static final String TOKEN_KEY = "reset:token:" + TOKEN;
 
-    private static final Duration CODE_TTL = Duration.ofMinutes(5);
     private static final Duration TOKEN_TTL = Duration.ofMinutes(10);
 
     @Mock
@@ -41,48 +38,6 @@ class PasswordResetRepositoryTest {
     @BeforeEach
     void setUp() {
         repository = new PasswordResetRepository(redisTemplate);
-    }
-
-    @Nested
-    @DisplayName("코드")
-    class Code {
-
-        @Test
-        @DisplayName("email:reset:code 키에 5분 TTL로 저장한다")
-        void savesWithTtl() {
-            givenValueOperations();
-
-            repository.saveCode(EMAIL, CODE);
-
-            then(valueOperations).should().set(CODE_KEY, CODE, CODE_TTL);
-        }
-
-        @Test
-        @DisplayName("대문자 이메일로 들어와도 키는 소문자로 만든다")
-        void lowercasesKey() {
-            givenValueOperations();
-
-            repository.saveCode("User@Harucut.com", CODE);
-
-            then(valueOperations).should().set(CODE_KEY, CODE, CODE_TTL);
-        }
-
-        @Test
-        @DisplayName("없으면 빈 Optional을 준다")
-        void missingCodeIsEmpty() {
-            givenValueOperations();
-            given(valueOperations.get(CODE_KEY)).willReturn(null);
-
-            assertThat(repository.findCode(EMAIL)).isEmpty();
-        }
-
-        @Test
-        @DisplayName("email:reset:code 키를 지운다")
-        void removes() {
-            repository.removeCode(EMAIL);
-
-            then(redisTemplate).should().delete(CODE_KEY);
-        }
     }
 
     @Nested
@@ -124,5 +79,4 @@ class PasswordResetRepositoryTest {
     private void givenValueOperations() {
         given(redisTemplate.opsForValue()).willReturn(valueOperations);
     }
-
 }

@@ -1,5 +1,6 @@
 package com.harucut.subscription.service;
 
+import com.harucut.support.SubscriptionFixtures;
 import com.harucut.support.UserFixtures;
 import com.harucut.support.FixedClockConfig;
 import com.harucut.common.exception.BusinessException;
@@ -20,7 +21,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -36,7 +36,6 @@ class SubscriptionUsageServiceTest {
 
     private static final String PUBLIC_ID = "AbCdEf12Gh";
     private static final Long USER_ID = 1L;
-    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 16, 12, 0);
 
     @Mock
@@ -77,9 +76,8 @@ class SubscriptionUsageServiceTest {
     @Test
     @DisplayName("공백기 — 주기가 끝난 PLUS는 planTier가 BASIC으로 응답된다")
     void gapPeriodShowsBasicTier() {
-        UserSubscription subscription = UserSubscription.createBasic(USER_ID);
-        subscription.activatePaid(PlanTier.PLUS,
-                LocalDateTime.of(2026, 7, 1, 0, 0), LocalDateTime.of(2026, 8, 1, 0, 0));
+        UserSubscription subscription = SubscriptionFixtures.paid(USER_ID, PlanTier.PLUS, LocalDateTime.of(2026, 7, 1, 0, 0),
+                LocalDateTime.of(2026, 8, 1, 0, 0));
         givenUser();
         given(userSubscriptionRepository.findByUserId(USER_ID)).willReturn(Optional.of(subscription));
         given(frameRepository.countPersonalByUserId(USER_ID)).willReturn(2L);

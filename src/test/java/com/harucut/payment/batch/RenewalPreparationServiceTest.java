@@ -1,11 +1,12 @@
 package com.harucut.payment.batch;
 
+import com.harucut.support.PaymentFixtures;
+import com.harucut.support.SubscriptionFixtures;
 import com.harucut.payment.entity.BillingKey;
 import com.harucut.payment.entity.PaymentOrder;
 import com.harucut.payment.enums.BillingKeyStatus;
 import com.harucut.payment.enums.OrderStatus;
 import com.harucut.payment.enums.OrderType;
-import com.harucut.payment.gateway.PgProvider;
 import com.harucut.payment.repository.BillingKeyRepository;
 import com.harucut.payment.repository.PaymentOrderRepository;
 import com.harucut.subscription.config.PlanPricingProperties;
@@ -139,9 +140,8 @@ class RenewalPreparationServiceTest {
     @Test
     @DisplayName("리더가 고른 뒤 스토어 등록이 커밋됐으면(출처 APP_STORE) 잠그고 다시 봐서 건너뛴다 — 주문을 만들지 않는다")
     void skipsWhenSwitchedToStore() {
-        UserSubscription store = UserSubscription.createBasic(USER_ID);
-        store.activateStore(SubscriptionSource.APP_STORE, PlanTier.PLUS, SubscriptionStatus.ACTIVE,
-                BASE_TIME.minusDays(1), BASE_TIME.plusMonths(1), true);
+        UserSubscription store = SubscriptionFixtures.store(USER_ID, SubscriptionSource.APP_STORE, PlanTier.PLUS,
+                SubscriptionStatus.ACTIVE, BASE_TIME.minusDays(1), BASE_TIME.plusMonths(1), true);
         ReflectionTestUtils.setField(store, "id", SUB_ID);
         givenSubscription(store);
 
@@ -155,8 +155,7 @@ class RenewalPreparationServiceTest {
     @DisplayName("재확인 조건은 리더와 같다 — 웹(또는 출처 없음) ACTIVE·PAST_DUE 이고 기한이 기준 시각 이전")
     void renewableMatchesReader() {
         assertThat(RenewalPreparationService.isRenewable(activePlus(), BASE_TIME)).isTrue();
-        UserSubscription future = UserSubscription.createBasic(USER_ID);
-        future.activatePaid(PlanTier.PLUS, BASE_TIME, BASE_TIME.plusDays(1));
+        UserSubscription future = SubscriptionFixtures.paid(USER_ID, PlanTier.PLUS, BASE_TIME, BASE_TIME.plusDays(1));
         assertThat(RenewalPreparationService.isRenewable(future, BASE_TIME)).isFalse();
         UserSubscription canceled = activePlus();
         canceled.cancelAutoRenew();
@@ -166,8 +165,7 @@ class RenewalPreparationServiceTest {
     // ── fixtures ──────────────────────────────
 
     private UserSubscription activePlus() {
-        UserSubscription subscription = UserSubscription.createBasic(USER_ID);
-        subscription.activatePaid(PlanTier.PLUS, BASE_TIME.minusMonths(1), BASE_TIME.minusDays(1));
+        UserSubscription subscription = SubscriptionFixtures.paid(USER_ID, PlanTier.PLUS, BASE_TIME.minusMonths(1), BASE_TIME.minusDays(1));
         // 멱등키가 구독 id로 만들어진다 — 영속 전 엔티티라 직접 채운다
         ReflectionTestUtils.setField(subscription, "id", SUB_ID);
         return subscription;
@@ -178,6 +176,6 @@ class RenewalPreparationServiceTest {
     }
 
     private BillingKey billingKey() {
-        return BillingKey.issue(USER_ID, PgProvider.MOCK, "bk-1", "1234-****");
+        return PaymentFixtures.billingKey(USER_ID, "bk-1");
     }
 }

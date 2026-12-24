@@ -33,7 +33,6 @@ import java.util.stream.Stream;
 @RequiredArgsConstructor
 public class FrameService {
 
-
     private final FrameRepository frameRepository;
     private final WorkspaceRepository workspaceRepository;
     private final UserRepository userRepository;
@@ -132,7 +131,7 @@ public class FrameService {
         // 수정에도 조회와 같은 관문 — 안 보이는 프레임은 덮어쓸 수도 없다(조직 공간이면 편집 역할)
         assertEditable(frame, user);
 
-        // 교체와 잃은 참조 수집은 관리자와 같은 규칙이라 어셈블러가 소유한다
+        // 교체와 잃은 참조 수집은 어셈블러가 소유한다
         FrameVersions.assertExpected(frame, request.version());
         frameComponentAssembler.replaceContent(frame, request, user);
 

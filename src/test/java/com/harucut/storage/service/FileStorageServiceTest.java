@@ -3,6 +3,7 @@ package com.harucut.storage.service;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.storage.config.AwsProperties;
+import com.harucut.storage.config.StorageProperties;
 import com.harucut.storage.dto.PresignedPut;
 import com.harucut.storage.dto.PresignedUploadResponse;
 import com.harucut.storage.dto.StoredObject;
@@ -22,6 +23,7 @@ import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.ChecksumMode;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
@@ -39,6 +41,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.Mockito.times;
 
 // 서명은 네트워크 호출이 아니라 로컬 계산이다 - 더미 자격증명으로 진짜 Presigner를 돌려
 // 실제 URL 구조(서명 헤더, 만료, disposition)를 검증한다. 목으로는 이 검증이 불가능하다
@@ -49,6 +52,7 @@ class FileStorageServiceTest {
     private static final String BUCKET = "harucut-test";
     private static final String PUBLIC_ID = "AbCdEf12Gh";
     private static final String KEY = "uploads/users/" + PUBLIC_ID + "/profile/a1b2c3.png";
+    private static final Duration SHORT_TTL = Duration.ofMinutes(3);
 
     @Mock
     private S3Client s3Client;
@@ -66,7 +70,8 @@ class FileStorageServiceTest {
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create("test-access-key", "test-secret-key")))
                 .build();
-        service = new FileStorageService(s3Presigner, s3Client, properties(), s3Deleter);
+        service = new FileStorageService(s3Presigner, s3Client, properties(), s3Deleter,
+                new StorageProperties(null, new StorageProperties.Download(SHORT_TTL), null));
     }
 
     @AfterEach
@@ -179,6 +184,15 @@ class FileStorageServiceTest {
             assertThat(response.uploadUrl()).contains(BUCKET).contains(response.key());
         }
 
+        @Test
+        @DisplayName("업로드 주소는 15분짜리 조건 없는 PUT 이다 — 크기·MIME 이 서명에 들어가고 If-None-Match 는 없다")
+        void uploadUrlSignature() {
+            String url = URLDecoder.decode(upload(UploadType.PROFILE, "profile.png", ContentType.PNG).uploadUrl(),
+                    StandardCharsets.UTF_8);
+
+            assertThat(url).contains("X-Amz-Expires=900").contains("X-Amz-SignedHeaders=content-length;content-type;host");
+        }
+
         // Codex 리뷰 #78 — 업로드 수명을 줄이며 조회 주소까지 15분이 되던 일. 조회는 그대로 24시간이다
         @Test
         @DisplayName("조회 서명 주소는 업로드와 달리 24시간이다")
@@ -228,10 +242,38 @@ class FileStorageServiceTest {
             assertThat(dispositionOf(url)).isEqualTo(ContentDispositions.attachment("a1b2c3.png"));
         }
 
-        private String dispositionOf(String url) {
-            String raw = url.split("response-content-disposition=")[1].split("&")[0];
-            return URLDecoder.decode(raw, StandardCharsets.UTF_8);
+        // 수명을 받는 판은 24시간 판과 동작이 다르다 — 응답 Content-Type 을 강제하지 않고 이름 폴백도 없다
+        @Test
+        @DisplayName("수명을 받는 판: 요청한 TTL·attachment 이름으로 서명하고 응답 Content-Type 은 강제하지 않는다")
+        void ttlVariantSignsDispositionOnly() {
+            String url = service.generatePresignedDownloadUrl(KEY, "한글.png", Duration.ofMinutes(7));
+
+            assertThat(url).contains(BUCKET).contains(KEY).contains("X-Amz-Expires=420")
+                    .doesNotContain("response-content-type");
+            assertThat(dispositionOf(url)).isEqualTo(ContentDispositions.attachment("한글.png"));
         }
+    }
+
+    @Nested
+    @DisplayName("짧은 주소 — storage.download.get-ttl")
+    class ShortUrls {
+
+        @Test
+        @DisplayName("조회·저장 주소 모두 설정한 수명으로 서명하고, 그 수명을 shortTtl 로 내준다")
+        void signsWithConfiguredTtl() {
+            assertThat(service.shortTtl()).isEqualTo(SHORT_TTL);
+            assertThat(service.shortGetUrl(KEY)).contains(KEY).contains("X-Amz-Expires=180")
+                    .doesNotContain("response-content-disposition");
+
+            String download = service.shortDownloadUrl(KEY, "한글.png");
+            assertThat(download).contains("X-Amz-Expires=180").doesNotContain("response-content-type");
+            assertThat(dispositionOf(download)).isEqualTo(ContentDispositions.attachment("한글.png"));
+        }
+    }
+
+    private static String dispositionOf(String url) {
+        String raw = url.split("response-content-disposition=")[1].split("&")[0];
+        return URLDecoder.decode(raw, StandardCharsets.UTF_8);
     }
 
     @Nested
@@ -348,6 +390,22 @@ class FileStorageServiceTest {
                     .willReturn(HeadObjectResponse.builder().contentLength(1234L).contentType("image/png").build());
 
             assertThat(service.head(KEY)).contains(new StoredObject(1234L, "image/png"));
+        }
+
+        @Test
+        @DisplayName("sha256Checksum 은 체크섬을 켠 HEAD 로 값을 읽고, 없는 객체면 empty 다")
+        void sha256Checksum() {
+            given(s3Client.headObject(any(HeadObjectRequest.class)))
+                    .willReturn(HeadObjectResponse.builder().checksumSHA256("c2hhMjU2").build())
+                    .willThrow(S3Exception.builder().statusCode(404).build());
+
+            assertThat(service.sha256Checksum(KEY)).contains("c2hhMjU2");
+            assertThat(service.sha256Checksum(KEY)).isEmpty();
+
+            ArgumentCaptor<HeadObjectRequest> captor = ArgumentCaptor.captor();
+            then(s3Client).should(times(2)).headObject(captor.capture());
+            assertThat(captor.getValue().checksumMode()).isEqualTo(ChecksumMode.ENABLED);
+            assertThat(captor.getValue().key()).isEqualTo(KEY);
         }
     }
 }

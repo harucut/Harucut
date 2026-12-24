@@ -12,6 +12,7 @@ import com.harucut.config.RateLimiter;
 import com.harucut.entitlement.dto.EntitlementDtos;
 import com.harucut.entitlement.entity.Contract;
 import com.harucut.entitlement.entity.Entitlement;
+import com.harucut.entitlement.entity.UsageLedger;
 import com.harucut.entitlement.enums.ContractStatus;
 import com.harucut.entitlement.enums.EntitlementScope;
 import com.harucut.entitlement.enums.EntitlementStatus;
@@ -35,6 +36,7 @@ import com.harucut.export.dto.ExportDtos;
 import com.harucut.export.service.ExportService;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
+import com.harucut.media.compose.ComposeFailureCode;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.media.service.ComposeService;
@@ -55,6 +57,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.Sort;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
@@ -148,7 +151,7 @@ class EntitlementIntegrationTest {
         assertThat(usage(event)).containsExactly(2, 0, 2, 0);
 
         assertThat(composeService.completeJob(first.getId(), "uploads/r/1.jpg", "uploads/r/1_thumb.jpg")).isTrue();
-        assertThat(composeService.failJob(second.getId(), "boom")).isTrue();
+        assertThat(composeService.failJob(second.getId(), "boom", ComposeFailureCode.UNKNOWN)).isTrue();
         assertThat(usage(event)).containsExactly(2, 1, 0, 1);
 
         // 늦게 온 통지 — 전이에서 지고, 직접 불러도 종결된 예약은 바뀌지 않는다
@@ -159,9 +162,9 @@ class EntitlementIntegrationTest {
 
         entitlementService.reserve(third.getId(), event);   // 반환된 자리를 쓴다
         assertThat(usage(event)).containsExactly(2, 1, 1, 0);
-        assertThat(ledgerRepository.findAllByComposeJobIdOrderByIdAsc(first.getId())).extracting(l -> l.getKind())
+        assertThat(ledger(first.getId())).extracting(l -> l.getKind())
                 .containsExactly(LedgerKind.RESERVE, LedgerKind.COMMIT);
-        assertThat(ledgerRepository.findAllByComposeJobIdOrderByIdAsc(second.getId())).extracting(l -> l.getKind())
+        assertThat(ledger(second.getId())).extracting(l -> l.getKind())
                 .containsExactly(LedgerKind.RESERVE, LedgerKind.RELEASE);
     }
 
@@ -194,9 +197,7 @@ class EntitlementIntegrationTest {
     void eventScopeWins() {
         grant(100, EnumSet.noneOf(Feature.class));
         Event event = eventRepository.findByPublicId(ready("scoped").eventId()).orElseThrow();
-        EntitlementDtos.Entitlement eventGrant = contractService.grantManually(admin.getPublicId(), new EntitlementDtos.ManualGrantRequest(
-                org.workspaceId(), event.getPublicId(), OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(10),
-                new EntitlementDtos.Terms(7, null, null, null, Set.of()), "파트너 체험"));
+        EntitlementDtos.Entitlement eventGrant = manualGrant(event.getPublicId(), 7, "파트너 체험");
         assertThat(eventGrant.workspaceName()).as("화면에 공간 id 대신 이름을 보여 준다").isEqualTo("웨딩홀");
         assertThat(entitlementService.applicable(event).orElseThrow().getPublicId()).isEqualTo(eventGrant.entitlementId());
 
@@ -210,9 +211,7 @@ class EntitlementIntegrationTest {
     @Test
     @DisplayName("수동 부여 → 영향 미리보기(운영 중 행사·예약) → 회수하면 적용 끝, 다시 회수는 ENT-003")
     void manualGrantImpactRevoke() {
-        EntitlementDtos.Entitlement granted = contractService.grantManually(admin.getPublicId(), new EntitlementDtos.ManualGrantRequest(
-                org.workspaceId(), null, OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(10),
-                new EntitlementDtos.Terms(10, null, null, null, Set.of()), "체험"));
+        EntitlementDtos.Entitlement granted = manualGrant(null, 10, "체험");
         Event event = published("impact");
         Participant participant = participantRepository.save(Participant.byod(event.getId()));
         entitlementService.reserve(job(event, participant, "k").getId(), event);
@@ -276,7 +275,7 @@ class EntitlementIntegrationTest {
     void contractEvidenceUniqueAndTransitionView() {
         EntitlementDtos.ContractRequest request = new EntitlementDtos.ContractRequest(org.workspaceId(), "웨딩홀",
                 EntitlementScope.WORKSPACE, null, 1000L, "KRW", OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(10),
-                new EntitlementDtos.Evidence(EvidenceKind.PORTONE, "pay-dup"), new EntitlementDtos.Terms(10, null, null, null, Set.of()));
+                new EntitlementDtos.Evidence(EvidenceKind.PORTONE, "pay-dup"), terms(10));
         EntitlementDtos.Contract contract = contractService.create(admin.getPublicId(), request);
         assertCode(() -> contractService.create(admin.getPublicId(), request), GlobalErrorCode.INVALID_INPUT_VALUE);
 
@@ -310,7 +309,7 @@ class EntitlementIntegrationTest {
         EntitlementDtos.Contract contract = contractService.create(admin.getPublicId(), new EntitlementDtos.ContractRequest(
                 org.workspaceId(), "웨딩홀", EntitlementScope.WORKSPACE, null, 1000L, "KRW",
                 OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusMonths(1), null,
-                new EntitlementDtos.Terms(10, null, null, null, Set.of())));
+                terms(10)));
         contractService.changeStatus(admin.getPublicId(), contract.contractId(), ContractStatus.ACTIVE);
         Event event = published("validity");
         Long entitlementId = entitlementService.applicable(event).orElseThrow().getId();
@@ -335,14 +334,10 @@ class EntitlementIntegrationTest {
     @Test
     @DisplayName("회수 영향: 행사 범위 이용권에 덮인 행사·이미 회수된 이용권은 운영 중 행사로 세지 않는다")
     void impactCountsOnlyEventsUsingThisEntitlement() {
-        EntitlementDtos.Entitlement workspaceGrant = contractService.grantManually(admin.getPublicId(), new EntitlementDtos.ManualGrantRequest(
-                org.workspaceId(), null, OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(10),
-                new EntitlementDtos.Terms(10, null, null, null, Set.of()), "공간"));
+        EntitlementDtos.Entitlement workspaceGrant = manualGrant(null, 10, "공간");
         Event covered = published("covered");
         Event plain = published("plain");
-        EntitlementDtos.Entitlement eventGrant = contractService.grantManually(admin.getPublicId(), new EntitlementDtos.ManualGrantRequest(
-                org.workspaceId(), covered.getPublicId(), OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(10),
-                new EntitlementDtos.Terms(5, null, null, null, Set.of()), "행사"));
+        EntitlementDtos.Entitlement eventGrant = manualGrant(covered.getPublicId(), 5, "행사");
 
         assertThat(contractService.impact(workspaceGrant.entitlementId()).liveEvents()).containsExactly(plain.getPublicId());
         assertThat(contractService.impact(eventGrant.entitlementId()).liveEvents()).containsExactly(covered.getPublicId());
@@ -447,7 +442,7 @@ class EntitlementIntegrationTest {
         assertThat(composeService.completeJob(first.getId(), "uploads/r/two.jpg", "uploads/r/two_thumb.jpg")).isTrue();
         entityManager.flush();
         entityManager.clear();
-        assertThat(ledgerRepository.findAllByComposeJobIdOrderByIdAsc(first.getId())).extracting(l -> l.getKind())
+        assertThat(ledger(first.getId())).extracting(l -> l.getKind())
                 .containsExactly(LedgerKind.RESERVE, LedgerKind.RESERVE, LedgerKind.COMMIT, LedgerKind.COMMIT);
         EntitlementDtos.EventUsage asAdmin = entitlementService.usage(event, true);
         assertThat(List.of(asAdmin.composeQuota(), asAdmin.used(), asAdmin.reserved(), asAdmin.remaining())).containsExactly(3, 1, 0, 2);
@@ -489,8 +484,7 @@ class EntitlementIntegrationTest {
         String child = contractService.allocate(admin.getPublicId(), parentId, new EntitlementDtos.AllocationRequest(viaChild.getPublicId(), 4))
                 .entitlementId();
         // 무관한 행사 범위 이용권에 덮인 행사는 부모 회수의 영향이 아니다
-        contractService.grantManually(admin.getPublicId(), new EntitlementDtos.ManualGrantRequest(org.workspaceId(), covered.getPublicId(),
-                OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(10), new EntitlementDtos.Terms(5, null, null, null, Set.of()), "따로"));
+        manualGrant(covered.getPublicId(), 5, "따로");
         assertThat(contractService.impact(parentId).liveEvents())
                 .containsExactlyInAnyOrder(viaChild.getPublicId(), viaParent.getPublicId());
 
@@ -520,7 +514,7 @@ class EntitlementIntegrationTest {
         Event other = eventRepository.findByPublicId(ready("contract-alloc-2").eventId()).orElseThrow();
         EntitlementDtos.Contract contract = contractService.create(admin.getPublicId(), new EntitlementDtos.ContractRequest(
                 org.workspaceId(), "기업", EntitlementScope.WORKSPACE, null, 1000L, "KRW",
-                OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(30), null, new EntitlementDtos.Terms(10, null, null, null, Set.of())));
+                OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(30), null, terms(10)));
         contractService.changeStatus(admin.getPublicId(), contract.contractId(), ContractStatus.ACTIVE);
         String parentId = contractService.entitlements().stream().filter(e -> contract.contractId().equals(e.contractId()))
                 .findFirst().orElseThrow().entitlementId();
@@ -537,10 +531,20 @@ class EntitlementIntegrationTest {
                 GlobalErrorCode.INVALID_INPUT_VALUE);
     }
 
+    // 어제부터 열흘짜리 수동 이용권 — eventId 가 null 이면 공간 범위
+    private EntitlementDtos.Entitlement manualGrant(String eventId, int quota, String note) {
+        return contractService.grantManually(admin.getPublicId(), new EntitlementDtos.ManualGrantRequest(org.workspaceId(), eventId,
+                OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(10), terms(quota), note));
+    }
+
+    private static EntitlementDtos.Terms terms(int quota) {
+        return new EntitlementDtos.Terms(quota, null, null, null, Set.of());
+    }
+
     private String manualParent(int quota) {
         return contractService.grantManually(admin.getPublicId(), new EntitlementDtos.ManualGrantRequest(org.workspaceId(), null,
                 OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(30),
-                new EntitlementDtos.Terms(quota, null, null, null, Set.of()), "기업 총량")).entitlementId();
+                terms(quota), "기업 총량")).entitlementId();
     }
 
     // ── helpers ──────────────────────────────
@@ -569,6 +573,11 @@ class EntitlementIntegrationTest {
     }
 
     // [quota, used, reserved, remaining]
+    // 그 작업의 원장 — 남긴 순서대로
+    private List<UsageLedger> ledger(Long composeJobId) {
+        return ledgerRepository.findAll(Sort.by("id")).stream().filter(l -> composeJobId.equals(l.getComposeJobId())).toList();
+    }
+
     private List<Integer> usage(Event event) {
         entityManager.flush();
         entityManager.clear();

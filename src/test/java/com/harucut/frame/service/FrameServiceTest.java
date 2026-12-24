@@ -1,5 +1,6 @@
 package com.harucut.frame.service;
 
+import com.harucut.support.FrameFixtures;
 import com.harucut.support.UserFixtures;
 import com.harucut.workspace.entity.Workspace;
 import com.harucut.workspace.repository.WorkspaceRepository;
@@ -124,8 +125,7 @@ class FrameServiceTest {
         @Test
         @DisplayName("조직 공간 프레임은 개인 요금제 한도를 보지 않고 공간 상한만 본다")
         void organizationFrameSkipsPersonalPlan() {
-            FrameCreateRequest request = new FrameCreateRequest("제목", null, "uploads/p.png", FrameType.CLASSIC,
-                    null, null, COLOR, null, null, null, "WsOrg");
+            FrameCreateRequest request = FrameFixtures.classic("제목", "uploads/p.png", "WsOrg");
             Frame frame = ownedFrame(CREATED);
             Workspace org = Workspace.organization("웨딩팀");
             ReflectionTestUtils.setField(org, "id", 88L);
@@ -454,8 +454,7 @@ class FrameServiceTest {
     }
 
     private static FrameCreateRequest request() {
-        return new FrameCreateRequest("제목", null, "uploads/p.png", FrameType.CLASSIC, null, null,
-                COLOR, null, null);
+        return FrameFixtures.classic("제목", "uploads/p.png");
     }
 
     private static FrameResponse response(Long frameId) {

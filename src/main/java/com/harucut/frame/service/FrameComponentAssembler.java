@@ -44,13 +44,8 @@ public class FrameComponentAssembler {
     /**
      * 요청 → 엔티티. 저장 직전에 순수 key로 정규화된다 — PHOTO·STICKER 의 source, TEXT의 renderedKey.
      * assetId·renderedAssetId 가 있으면 그 자산의 key 를 쓴다(FRAME-005 검사 포함).
-     * ownerPublicId·ownerUserId 가 null 이면 시스템 프레임이다 — 소유권 검사를 건너뛴다.
+     * 시스템 프레임이면 keys 가 NONE, ownerUserId 가 null 이다 — 소유권 검사를 건너뛴다.
      */
-    public List<FrameComponent> createComponents(List<FrameCreateRequest.ComponentRequest> requests,
-                                                 String ownerPublicId, Long ownerUserId) {
-        return createComponents(requests, KeyCheck.owner(ownerPublicId), ownerUserId);
-    }
-
     private List<FrameComponent> createComponents(List<FrameCreateRequest.ComponentRequest> requests,
                                                   KeyCheck keys, Long ownerUserId) {
         if (requests == null) {
@@ -142,10 +137,6 @@ public class FrameComponentAssembler {
     private record KeyCheck(String ownerPublicId, Set<String> carried, Long workspaceId) {
         static final KeyCheck NONE = new KeyCheck(null, Set.of(), null);
 
-        static KeyCheck owner(String ownerPublicId) {
-            return ownerPublicId == null ? NONE : new KeyCheck(ownerPublicId, Set.of(), null);
-        }
-
         // 검사 없이 받아도 되는 key 인가 — 시스템 프레임은 소유자 검사 자체가 없어(null) 여기서 따질 필요가 없다
         boolean vouches(String key, FrameAssetResolver resolver) {
             return ownerPublicId != null && key != null && S3Keys.isManagedKey(key)
@@ -159,7 +150,7 @@ public class FrameComponentAssembler {
      * TEXT 의 renderedKey. 자산(assetId)으로 들어온 것은 초안·발행본도 참조할 수 있어 여기서 지우지 않는다 —
      * 미참조 자산 정리 배치의 몫이다(ADR-0006 §2).
      */
-    public List<String> extractAssetKeys(List<FrameComponent> components) {
+    private static List<String> extractAssetKeys(List<FrameComponent> components) {
         List<String> keys = new ArrayList<>();
         for (FrameComponent component : components) {
             if (component.getType() != ComponentType.TEXT && component.getAssetId() == null) {
@@ -174,11 +165,6 @@ public class FrameComponentAssembler {
 
     // 저장 직전 배경 정규화 — IMAGE key의 URL 흔적을 지우고, 응답 전용 url은 확실히 비운다.
     // assetId 가 있으면 그 자산(FRAME_ASSET)의 key 로 바꾼다
-    public BackgroundAttributes normalizeBackground(BackgroundAttributes background,
-                                                    String ownerPublicId, Long ownerUserId) {
-        return normalizeBackground(background, KeyCheck.owner(ownerPublicId), ownerUserId);
-    }
-
     private BackgroundAttributes normalizeBackground(BackgroundAttributes background, KeyCheck keys, Long ownerUserId) {
         return switch (background) {
             case BackgroundAttributes.Image image when image.assetId() != null -> {
@@ -193,7 +179,7 @@ public class FrameComponentAssembler {
     }
 
     // 수정/삭제 시 즉시 지울 배경 key — COLOR 와 자산으로 받은 배경은 없다(자산은 정리 배치 몫)
-    public String extractBackgroundKey(BackgroundAttributes background) {
+    private static String extractBackgroundKey(BackgroundAttributes background) {
         return switch (background) {
             case BackgroundAttributes.Image image -> image.assetId() == null ? image.key() : null;
             case BackgroundAttributes.Color color -> null;
@@ -233,28 +219,27 @@ public class FrameComponentAssembler {
 
     // workspaceId: 프레임이 들어갈 공간 — 그 공간의 검증된 자산 key 를 문자열로도 받는다
     public Frame assembleOwned(User user, FrameCreateRequest request, Long workspaceId) {
-        KeyCheck keys = new KeyCheck(user.getPublicId(), Set.of(), workspaceId);
-        BackgroundAttributes background = normalizeBackground(request.background(), keys, user.getId());
-        List<FrameComponent> components = createComponents(request.components(), keys, user.getId());
-        assertComposable(background, components);
-        PhotoCells.validate(request.cells(), request.frameType().getLayout());
-        Frame frame = Frame.owned(user, request.title(), request.descriptionOrEmpty(),
-                image(request.previewKey(), keys),
-                request.frameType(), background, request.cellCutouts());
-        frame.assignPhotoCells(request.cells());
-        components.forEach(frame::addComponent);
-        return frame;
+        return assemble(user, request, new KeyCheck(user.getPublicId(), Set.of(), workspaceId));
     }
 
     // 시스템 프레임은 소유자가 없다 — 소유권 검사를 건너뛴다(ROLE_ADMIN이 신뢰 경계다)
     public Frame assembleSystem(FrameCreateRequest request) {
-        BackgroundAttributes background = normalizeBackground(request.background(), KeyCheck.NONE, null);
-        List<FrameComponent> components = createComponents(request.components(), KeyCheck.NONE, null);
+        return assemble(null, request, KeyCheck.NONE);
+    }
+
+    // owner 가 null 이면 시스템 프레임
+    private Frame assemble(User owner, FrameCreateRequest request, KeyCheck keys) {
+        Long ownerUserId = owner == null ? null : owner.getId();
+        BackgroundAttributes background = normalizeBackground(request.background(), keys, ownerUserId);
+        List<FrameComponent> components = createComponents(request.components(), keys, ownerUserId);
         assertComposable(background, components);
         PhotoCells.validate(request.cells(), request.frameType().getLayout());
-        Frame frame = Frame.system(request.title(), request.descriptionOrEmpty(),
-                frameAssetManager.normalizeImageKey(request.previewKey(), null),
-                request.frameType(), background, request.cellCutouts());
+        String previewKey = image(request.previewKey(), keys);
+        Frame frame = owner == null
+                ? Frame.system(request.title(), request.descriptionOrEmpty(), previewKey,
+                        request.frameType(), background, request.cellCutouts())
+                : Frame.owned(owner, request.title(), request.descriptionOrEmpty(), previewKey,
+                        request.frameType(), background, request.cellCutouts());
         frame.assignPhotoCells(request.cells());
         components.forEach(frame::addComponent);
         return frame;
@@ -264,20 +249,16 @@ public class FrameComponentAssembler {
      * 전체 교체 수정: 메타데이터 갱신 + 컴포넌트 재조립 + 참조 잃은 key 삭제 예약. FrameService.updateFrame 이 관문 뒤에서 부른다.
      * editor: 지금 고치는 사람. 개인 프레임이면 소유자 자신이고, 조직 공간 프레임이면 편집 역할의 아무 멤버다 —
      * 새로 넣는 key 는 그 사람 폴더(또는 공간 자산)여야 하고, 프레임이 이미 쓰던 key 는 그대로 받는다.
-     * 시스템 프레임이거나 editor 가 null 이면 검사 없음 — 관리자 수정 API 가 없어져(2026-11-03) 운영에서는 오지 않고, 테스트만 이 길을 쓴다
+     * 시스템 프레임은 오지 않는다 — 수정 API 가 사용자 경로뿐이고 그 관문에서 이미 404 다.
      */
     public void replaceContent(Frame frame, FrameCreateRequest request, User editor) {
         String oldBackgroundKey = extractBackgroundKey(frame.getBackground());
         String oldPreviewKey = frame.getPreviewKey();
         List<String> oldAssetKeys = extractAssetKeys(frame.getComponents());
 
-        // 시스템 프레임(user=null)은 검사가 없다 — 사용자 경로에서 시스템 프레임은 관문에서 이미 404 라 운영에서는 여기 오지 않는다
-        KeyCheck keys = frame.getUser() == null || editor == null
-                ? KeyCheck.NONE
-                : new KeyCheck(editor.getPublicId(), carriedKeys(frame), frame.getWorkspaceId());
-        Long editorUserId = keys == KeyCheck.NONE ? null : editor.getId();
-        BackgroundAttributes newBackground = normalizeBackground(request.background(), keys, editorUserId);
-        List<FrameComponent> newComponents = createComponents(request.components(), keys, editorUserId);
+        KeyCheck keys = new KeyCheck(editor.getPublicId(), carriedKeys(frame), frame.getWorkspaceId());
+        BackgroundAttributes newBackground = normalizeBackground(request.background(), keys, editor.getId());
+        List<FrameComponent> newComponents = createComponents(request.components(), keys, editor.getId());
         assertComposable(newBackground, newComponents);
         String newPreviewKey = image(request.previewKey(), keys);
         // 전체 교체 — cells 를 빼면 고정 레이아웃으로 돌아간다

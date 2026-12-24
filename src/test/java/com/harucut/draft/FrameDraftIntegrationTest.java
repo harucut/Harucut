@@ -138,8 +138,8 @@ class FrameDraftIntegrationTest {
         assertThat(frameDraftService.list(user.getPublicId(), null, null)).extracting(DraftResponse::draftId).containsExactly(personalDraft);
 
         User stranger = userRepository.save(User.localUser("stranger-draft@harucut.com", "e", "남"));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> frameDraftService.list(stranger.getPublicId(), "new", team))
-                .isInstanceOf(com.harucut.common.exception.BusinessException.class);
+        assertThatThrownBy(() -> frameDraftService.list(stranger.getPublicId(), "new", team))
+                .isInstanceOf(BusinessException.class);
     }
 
     @Test

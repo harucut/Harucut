@@ -42,6 +42,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -49,6 +50,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("ComposeHandler")
@@ -71,8 +73,8 @@ class ComposeHandlerTest {
     @DisplayName("서버 잭슨이 만든 payload(다형성 IMAGE 배경 포함)를 읽어 그리고 결과를 올린다")
     void roundTripWithPolymorphicBackground() throws IOException {
         ComposeSpec spec = new ComposeSpec(40, 40,
-                new BackgroundAttributes.Image("uploads/u/bg.png", 0.8, null),
-                fourSlots(), List.of(false, false, false, false), List.of());
+                new BackgroundAttributes.Image("uploads/u/bg.png", 0.8, null, null, null, null, null, null),
+                fourSlots(), List.of(false, false, false, false), List.of(), null);
         given(s3Client.getObjectAsBytes(any(GetObjectRequest.class)))
                 .willReturn(ResponseBytes.fromByteArray(
                         GetObjectResponse.builder().build(), solidPng(10, 10, Color.RED)));
@@ -127,8 +129,7 @@ class ComposeHandlerTest {
     @Test
     @DisplayName("원본이 저장소에 없으면 [SOURCE_MISSING] 머리말을 단 실패로 끝난다 — 실패 통지의 errorMessage 로 종류가 서버에 간다")
     void missingSourceIsCoded() {
-        ComposeSpec spec = new ComposeSpec(40, 40, new BackgroundAttributes.Color("#FFFFFF"), fourSlots(),
-                List.of(false, false, false, false), List.of());
+        ComposeSpec spec = whiteSpec();
         given(s3Client.getObjectAsBytes(any(GetObjectRequest.class)))
                 .willThrow(NoSuchKeyException.builder().message("The specified key does not exist.").build());
 
@@ -143,9 +144,7 @@ class ComposeHandlerTest {
     @Test
     @DisplayName("JPEG 를 지시하면 바이트도 contentType 도 JPEG 다 — 셋이 어긋나면 안 된다")
     void honoursJpegOutputFormat() throws IOException {
-        ComposeSpec spec = new ComposeSpec(40, 40,
-                new BackgroundAttributes.Color("#FFFFFF"),
-                fourSlots(), List.of(false, false, false, false), List.of());
+        ComposeSpec spec = whiteSpec();
         given(s3Client.getObjectAsBytes(any(GetObjectRequest.class)))
                 .willReturn(ResponseBytes.fromByteArray(
                         GetObjectResponse.builder().build(), solidPng(10, 10, Color.RED)));
@@ -165,9 +164,7 @@ class ComposeHandlerTest {
     @Test
     @DisplayName("outputFormat·jobId 없는 옛 payload는 PNG 로 떨어지고 그대로 그린다 — Lambda 선배포 안전장치")
     void legacyPayloadWithoutOutputFormat() throws IOException {
-        ComposeSpec spec = new ComposeSpec(40, 40,
-                new BackgroundAttributes.Color("#FFFFFF"),
-                fourSlots(), List.of(false, false, false, false), List.of());
+        ComposeSpec spec = whiteSpec();
         given(s3Client.getObjectAsBytes(any(GetObjectRequest.class)))
                 .willReturn(ResponseBytes.fromByteArray(
                         GetObjectResponse.builder().build(), solidPng(10, 10, Color.RED)));
@@ -193,9 +190,7 @@ class ComposeHandlerTest {
     @Test
     @DisplayName("thumbnailKey 없는 옛 payload는 원본만 올린다 — 서버보다 먼저 배포해도 안전")
     void legacyPayloadWithoutThumbnailKey() throws IOException {
-        ComposeSpec spec = new ComposeSpec(40, 40,
-                new BackgroundAttributes.Color("#FFFFFF"),
-                fourSlots(), List.of(false, false, false, false), List.of());
+        ComposeSpec spec = whiteSpec();
         given(s3Client.getObjectAsBytes(any(GetObjectRequest.class)))
                 .willReturn(ResponseBytes.fromByteArray(
                         GetObjectResponse.builder().build(), solidPng(10, 10, Color.RED)));
@@ -216,10 +211,10 @@ class ComposeHandlerTest {
     @DisplayName("원본 4장과 스펙이 참조하는 자산(배경·레이어)을 전부 내려받는다")
     void downloadsSourcesAndAssets() throws IOException {
         ComposeSpec spec = new ComposeSpec(40, 40,
-                new BackgroundAttributes.Image("uploads/u/bg.png", 1.0, null),
+                new BackgroundAttributes.Image("uploads/u/bg.png", 1.0, null, null, null, null, null, null),
                 fourSlots(), List.of(false, false, false, false),
                 List.of(new ComposeSpec.Layer("uploads/u/sticker.png",
-                        0, 0, 10, 10, 1.0, 0, 1, 1.0)));
+                        0, 0, 10, 10, 1.0, 0, 1, 1.0)), null);
         given(s3Client.getObjectAsBytes(any(GetObjectRequest.class)))
                 .willReturn(ResponseBytes.fromByteArray(
                         GetObjectResponse.builder().build(), solidPng(10, 10, Color.RED)));
@@ -265,7 +260,7 @@ class ComposeHandlerTest {
     @DisplayName("출력 계약 2: 412 면 저장된 체크섬을 다시 읽어 같은 바이트면 성공, 다르거나 없으면 OUTPUT_CONFLICT(덮어쓰지 않는다)")
     void verifiedPairOn412() throws IOException {
         givenSourcesExist();
-        java.util.concurrent.atomic.AtomicReference<String> expected = new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicReference<String> expected = new AtomicReference<>();
         given(s3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class))).willAnswer(invocation -> {
             PutObjectRequest request = invocation.getArgument(0);
             if (request.key().equals(RESULT_KEY)) {
@@ -290,7 +285,7 @@ class ComposeHandlerTest {
                 .isInstanceOfSatisfying(ComposeFailureException.class,
                         e -> assertThat(e.code()).isEqualTo(ComposeFailureCode.OUTPUT_CONFLICT));
         // 412 를 성공으로 바꾸거나 지우고 다시 쓰지 않는다
-        then(s3Client).should(org.mockito.Mockito.never()).deleteObject(any(software.amazon.awssdk.services.s3.model.DeleteObjectRequest.class));
+        then(s3Client).should(never()).deleteObject(any(software.amazon.awssdk.services.s3.model.DeleteObjectRequest.class));
     }
 
     @Test
@@ -298,8 +293,7 @@ class ComposeHandlerTest {
     void legacyUnchanged() throws IOException {
         givenSourcesExist();
         ByteArrayOutputStream output = new ByteArrayOutputStream();
-        ComposeSpec spec = new ComposeSpec(40, 40, new BackgroundAttributes.Color("#FFFFFF"), fourSlots(),
-                List.of(false, false, false, false), List.of());
+        ComposeSpec spec = whiteSpec();
 
         new ComposeHandler(s3Client).handleRequest(payloadStream(spec, ImageFormat.PNG), output, null);
 
@@ -320,8 +314,7 @@ class ComposeHandlerTest {
     }
 
     private static ByteArrayInputStream verifiedPayload(int attemptNo) {
-        ComposeSpec spec = new ComposeSpec(40, 40, new BackgroundAttributes.Color("#FFFFFF"), fourSlots(),
-                List.of(false, false, false, false), List.of());
+        ComposeSpec spec = whiteSpec();
         String json = MAPPER.writeValueAsString(new ComposeLambdaPayload(BUCKET, JOB_ID, spec, SOURCE_KEYS, RESULT_KEY,
                 THUMB_KEY, ImageFormat.JPEG, attemptNo, ComposeOutputContract.VERIFIED_PAIR, "fingerprint-1"));
         return new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8));
@@ -352,6 +345,12 @@ class ComposeHandlerTest {
 
     private static final byte[] PNG_MAGIC = {(byte) 0x89, 'P', 'N', 'G'};
     private static final byte[] JPEG_MAGIC = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0};
+
+    // 흰 배경에 네 칸 — 그림의 내용을 보지 않는 시험용
+    private static ComposeSpec whiteSpec() {
+        return new ComposeSpec(40, 40, new BackgroundAttributes.Color("#FFFFFF"), fourSlots(),
+                List.of(false, false, false, false), List.of(), null);
+    }
 
     private static List<Slot> fourSlots() {
         return List.of(new Slot(0, 0, 10, 10), new Slot(10, 0, 10, 10),

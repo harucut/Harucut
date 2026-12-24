@@ -47,7 +47,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
@@ -228,8 +227,7 @@ public class FrameVersionService {
         BackgroundAttributes background = frame.getBackground();
         if (background instanceof BackgroundAttributes.Image image) {
             Asset asset = image.assetId() != null
-                    ? requireStored(assetRepository.findAllByPublicIdIn(List.of(image.assetId())).stream()
-                            .findFirst().orElse(null), AssetPurpose.FRAME_ASSET)
+                    ? requireStored(assetRepository.findByPublicId(image.assetId()).orElse(null), AssetPurpose.FRAME_ASSET)
                     : adopt(image.key(), AssetPurpose.FRAME_ASSET, publisher);
             referenced.put(asset.getId(), asset);
             background = image.withKey(asset.getS3Key(), asset.getPublicId()).withUrl(null);
@@ -261,23 +259,27 @@ public class FrameVersionService {
         // 자유 칸이면 slots 는 각 칸의 회전 전 사각형, 입력 순서는 칸마다의 shotIndex(ADR-0012). 아니면 고정 레이아웃 그대로
         List<PhotoCell> photoCells = frame.getPhotoCells();
         List<FrameLayout.Slot> rects = photoCells != null ? PhotoCells.slots(photoCells) : layout.slots();
-        List<FrameSpecV2.Slot> slots = IntStream.range(0, rects.size()).mapToObj(i -> {
+        List<FrameSpecV2.Slot> slots = new ArrayList<>();
+        List<FrameSpecV2.Cell> cells = photoCells == null ? null : new ArrayList<>();
+        List<FrameSpecV2.SlotBinding> bindings = new ArrayList<>();
+        for (int i = 0; i < rects.size(); i++) {
+            String slotId = "s" + (i + 1);
             FrameLayout.Slot slot = rects.get(i);
-            return new FrameSpecV2.Slot("s" + (i + 1), slot.x(), slot.y(), slot.width(), slot.height());
-        }).toList();
-        List<FrameSpecV2.Cell> cells = photoCells == null ? null : IntStream.range(0, photoCells.size()).mapToObj(i -> {
-            PhotoCell cell = photoCells.get(i);
-            return new FrameSpecV2.Cell("s" + (i + 1), cell.x(), cell.y(), cell.width(), cell.height(), cell.rotation(),
-                    cell.shape(), cell.shotIndex());
-        }).toList();
+            slots.add(new FrameSpecV2.Slot(slotId, slot.x(), slot.y(), slot.width(), slot.height()));
+            if (photoCells != null) {
+                PhotoCell cell = photoCells.get(i);
+                cells.add(new FrameSpecV2.Cell(slotId, cell.x(), cell.y(), cell.width(), cell.height(), cell.rotation(),
+                        cell.shape(), cell.shotIndex()));
+            }
+            bindings.add(new FrameSpecV2.SlotBinding(slotId, photoCells == null ? i : photoCells.get(i).shotIndex()));
+        }
         FrameSpecV2 spec = new FrameSpecV2(
                 FrameSpecV2.SCHEMA_VERSION,
                 new FrameSpecV2.Canvas(layout.canvasWidth(), layout.canvasHeight()),
                 background,
                 new FrameSpecV2.Layout(frame.getFrameType(), slots, cells),
                 frame.getCellCutouts(),
-                IntStream.range(0, slots.size()).mapToObj(i -> new FrameSpecV2.SlotBinding(slots.get(i).slotId(),
-                        photoCells == null ? i : photoCells.get(i).shotIndex())).toList(),
+                bindings,
                 layers,
                 FrameSpecV2.EditPolicy.FIXED);
 

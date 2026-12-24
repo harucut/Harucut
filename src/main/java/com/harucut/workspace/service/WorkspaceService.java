@@ -97,18 +97,29 @@ public class WorkspaceService {
      */
     @Transactional(readOnly = true)
     public Workspace requireRole(String workspacePublicId, Long userId, Collection<WorkspaceRole> allowed) {
-        Workspace workspace = workspaceRepository.findByPublicId(workspacePublicId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-        requireMember(workspace.getId(), userId, allowed);
-        return workspace;
+        return requireAccess(workspacePublicId, userId, allowed).workspace();
     }
 
-    /** {@link #requireRole(String, Long, Collection)} 과 같은 판정 — 통과한 역할을 함께 돌려줘 호출자가 멤버십을 다시 읽지 않는다 */
+    /** {@link #requireRole(String, Long, Collection)} 의 판정 — 통과한 역할을 함께 돌려줘 호출자가 멤버십을 다시 읽지 않는다 */
     @Transactional(readOnly = true)
     public Access requireAccess(String workspacePublicId, Long userId, Collection<WorkspaceRole> allowed) {
         Workspace workspace = workspaceRepository.findByPublicId(workspacePublicId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         return new Access(workspace, requireMember(workspace.getId(), userId, allowed));
+    }
+
+    /**
+     * 조직 공간 전용 관문 — {@link #requireAccess} 를 통과한 뒤 개인 공간이면 400 GEN-002(personalMessage).
+     * 멤버·행사·프로젝트처럼 조직 공간에만 있는 것의 입구가 쓴다
+     */
+    @Transactional(readOnly = true)
+    public Access requireOrganizationAccess(String workspacePublicId, Long userId, Collection<WorkspaceRole> allowed,
+                                            String personalMessage) {
+        Access access = requireAccess(workspacePublicId, userId, allowed);
+        if (access.workspace().isPersonal()) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, personalMessage);
+        }
+        return access;
     }
 
     /** 공간과 그 공간에서의 내 활성 역할 */

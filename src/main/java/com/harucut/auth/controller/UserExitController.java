@@ -8,7 +8,6 @@ import com.harucut.config.openapi.ApiErrors;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -45,10 +44,7 @@ public class UserExitController {
     public ResponseEntity<Response<Void>> exit(@AuthenticationPrincipal AuthenticatedUser principal) {
         userExitService.requestExit(principal.publicId());
 
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, expired(CookieManager.ACCESS_TOKEN))
-                .header(HttpHeaders.SET_COOKIE, expired(CookieManager.REFRESH_TOKEN))
-                .body(Response.ok());
+        return cookieManager.expiredTokenCookies().applyTo(ResponseEntity.ok()).body(Response.ok());
     }
 
     @Operation(
@@ -70,9 +66,5 @@ public class UserExitController {
     public Response<Void> reactivate(@AuthenticationPrincipal AuthenticatedUser principal) {
         userExitService.reActivate(principal.publicId());
         return Response.ok();
-    }
-
-    private String expired(String name) {
-        return cookieManager.createExpiredCookie(name).toString();
     }
 }

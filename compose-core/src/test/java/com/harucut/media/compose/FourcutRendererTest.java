@@ -62,7 +62,7 @@ class FourcutRendererTest {
         @Test
         @DisplayName("IMAGE 배경은 기본색 #23262D 위에 불투명도를 적용해 깔린다")
         void imageBackgroundBlendsOverBase() {
-            ComposeSpec spec = spec(new BackgroundAttributes.Image("bg-key", 0.5, null),
+            ComposeSpec spec = spec(new BackgroundAttributes.Image("bg-key", 0.5, null, null, null, null, null, null),
                     List.of(), List.of(), List.of());
 
             BufferedImage result = decode(render(
@@ -87,7 +87,7 @@ class FourcutRendererTest {
         @DisplayName("배치 필드가 없으면 COVER·중앙을 명시한 것과 픽셀이 같다")
         void defaultsEqualExplicitCoverCenter() {
             Map<String, byte[]> assets = Map.of("bg", twoTonePng(40, 10, RED, BLUE));
-            BufferedImage implicit = decode(render(spec(new BackgroundAttributes.Image("bg", 1.0, null),
+            BufferedImage implicit = decode(render(spec(new BackgroundAttributes.Image("bg", 1.0, null, null, null, null, null, null),
                     List.of(), List.of(), List.of()), List.of(), assets));
             BufferedImage explicit = decode(render(spec(new BackgroundAttributes.Image("bg", 1.0, null, null,
                             BackgroundAttributes.Fit.COVER, 0.5, 0.5, null),
@@ -350,7 +350,7 @@ class FourcutRendererTest {
         @DisplayName("cellCutouts가 켜져 있어도 사진이 그대로다 — 비네트도 링도 없다")
         void cutoutFlagDrawsNothing() {
             ComposeSpec spec = new ComposeSpec(200, 200, whiteBackground(),
-                    List.of(new Slot(20, 20, 160, 160)), List.of(true), List.of());
+                    List.of(new Slot(20, 20, 160, 160)), List.of(true), List.of(), null);
 
             BufferedImage result = decode(render(spec,
                     List.of(solidPng(10, 10, RED)), Map.of()));
@@ -370,7 +370,7 @@ class FourcutRendererTest {
         void portraitScaledToLongEdge() {
             RenderResult result = render(
                     new ComposeSpec(600, 1800, new BackgroundAttributes.Color("#FF0000"),
-                            List.of(), List.of(), List.of()),
+                            List.of(), List.of(), List.of(), null),
                     List.of(), Map.of());
 
             BufferedImage thumb = decode(result.thumbnailJpeg());
@@ -383,7 +383,7 @@ class FourcutRendererTest {
         void landscapeScaledThroughHalving() {
             RenderResult result = render(
                     new ComposeSpec(1200, 400, new BackgroundAttributes.Color("#FF0000"),
-                            List.of(), List.of(), List.of()),
+                            List.of(), List.of(), List.of(), null),
                     List.of(), Map.of());
 
             BufferedImage thumb = decode(result.thumbnailJpeg());
@@ -419,7 +419,7 @@ class FourcutRendererTest {
         void contentSurvivesScaling() {
             // 1024 캔버스 왼쪽 절반이 파랑 슬롯 → 512 썸네일에서도 왼쪽 절반이 파랑
             ComposeSpec spec = new ComposeSpec(1024, 1024, whiteBackground(),
-                    List.of(new Slot(0, 0, 512, 1024)), List.of(), List.of());
+                    List.of(new Slot(0, 0, 512, 1024)), List.of(), List.of(), null);
 
             RenderResult result = render(spec, List.of(solidPng(10, 10, BLUE)), Map.of());
 
@@ -479,7 +479,7 @@ class FourcutRendererTest {
 
     private static ComposeSpec spec(BackgroundAttributes background, List<Slot> slots,
                                     List<Boolean> cutouts, List<ComposeSpec.Layer> layers) {
-        return new ComposeSpec(100, 100, background, slots, cutouts, layers);
+        return new ComposeSpec(100, 100, background, slots, cutouts, layers, null);
     }
 
     private static BackgroundAttributes whiteBackground() {

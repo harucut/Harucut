@@ -3,7 +3,6 @@ package com.harucut.workspace.service;
 import com.harucut.audit.service.AuditLogService;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
-import com.harucut.common.utils.OpaqueTokens;
 import com.harucut.event.repository.EventGrantRepository;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.project.repository.ProjectMembershipRepository;
@@ -20,13 +19,11 @@ import com.harucut.workspace.exception.MemberErrorCode;
 import com.harucut.workspace.repository.WorkspaceInvitationRepository;
 import com.harucut.workspace.repository.WorkspaceMembershipRepository;
 import com.harucut.common.utils.Times;
-import org.springframework.beans.factory.annotation.Value;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
-import java.time.Duration;
-import java.time.LocalDateTime;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +38,7 @@ import java.util.stream.Collectors;
  */
 @Service
 @Transactional
+@RequiredArgsConstructor
 public class MembershipService {
 
     // 멤버 목록 — 공간 멤버라면 누구나 보되, 배정받은 행사만 운영하는 OPERATOR 에게는 공간 명단을 보이지 않는다(ADR-0009 §3-2)
@@ -49,31 +47,13 @@ public class MembershipService {
     private final WorkspaceService workspaceService;
     private final WorkspaceMembershipRepository membershipRepository;
     private final WorkspaceInvitationRepository invitationRepository;
+    private final InvitationIssuer invitationIssuer;
     private final EventGrantRepository grantRepository;
     private final ProjectMembershipRepository projectMembershipRepository;
     private final EventRepository eventRepository;
     private final UserRepository userRepository;
     private final AuditLogService auditLogService;
     private final Clock clock;
-    private final Duration invitationTtl;
-
-    public MembershipService(WorkspaceService workspaceService, WorkspaceMembershipRepository membershipRepository,
-                             WorkspaceInvitationRepository invitationRepository, EventGrantRepository grantRepository,
-                             ProjectMembershipRepository projectMembershipRepository,
-                             EventRepository eventRepository, UserRepository userRepository,
-                             AuditLogService auditLogService, Clock clock,
-                             @Value("${workspace.invitation-ttl:7d}") Duration invitationTtl) {
-        this.workspaceService = workspaceService;
-        this.membershipRepository = membershipRepository;
-        this.invitationRepository = invitationRepository;
-        this.grantRepository = grantRepository;
-        this.projectMembershipRepository = projectMembershipRepository;
-        this.eventRepository = eventRepository;
-        this.userRepository = userRepository;
-        this.auditLogService = auditLogService;
-        this.clock = clock;
-        this.invitationTtl = invitationTtl;
-    }
 
     public MemberDtos.InvitationIssued invite(String actorPublicId, String workspacePublicId,
                                               MemberDtos.MemberInvitationRequest request) {
@@ -83,13 +63,11 @@ public class MembershipService {
         if (request.role() == WorkspaceRole.OWNER) {
             requireOwner(access);
         }
-        String token = OpaqueTokens.generate();
-        LocalDateTime expiresAt = LocalDateTime.now(clock).plus(invitationTtl);
-        WorkspaceInvitation invitation = invitationRepository.save(WorkspaceInvitation.member(workspace.getId(),
-                request.role(), blankToNull(request.email()), OpaqueTokens.hash(token), expiresAt, actor.getId()));
+        MemberDtos.InvitationIssued issued = invitationIssuer.issue((tokenHash, expiresAt) -> WorkspaceInvitation.member(
+                workspace.getId(), request.role(), blankToNull(request.email()), tokenHash, expiresAt, actor.getId()));
         auditLogService.record(actor.getId(), workspace.getId(), null, "MEMBER_INVITED", "INVITATION",
-                invitation.getPublicId(), Map.of("role", request.role().name()));
-        return new MemberDtos.InvitationIssued(invitation.getPublicId(), token, Times.offset(expiresAt, clock));
+                issued.invitationId(), Map.of("role", request.role().name()));
+        return issued;
     }
 
     @Transactional(readOnly = true)
@@ -179,11 +157,7 @@ public class MembershipService {
     // ── 관문 ──────────────────────
 
     private WorkspaceService.Access organization(String workspacePublicId, User actor, Set<WorkspaceRole> roles) {
-        WorkspaceService.Access access = workspaceService.requireAccess(workspacePublicId, actor.getId(), roles);
-        if (access.workspace().isPersonal()) {
-            throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "개인 공간에는 멤버를 들일 수 없습니다.");
-        }
-        return access;
+        return workspaceService.requireOrganizationAccess(workspacePublicId, actor.getId(), roles, "개인 공간에는 멤버를 들일 수 없습니다.");
     }
 
     // 관문(organization)이 읽은 행위자의 역할로 본다 — 멤버십을 다시 읽지 않는다

@@ -11,7 +11,6 @@ import com.harucut.participant.entity.ParticipantSession;
 import com.harucut.participant.repository.ParticipantRepository;
 import com.harucut.participant.repository.ParticipantSessionRepository;
 import com.harucut.participant.security.ParticipantPrincipal;
-import com.harucut.result.entity.ResultAccess;
 import com.harucut.result.repository.ResultAccessRepository;
 import com.harucut.result.service.ResultPrincipal;
 import jakarta.servlet.FilterChain;

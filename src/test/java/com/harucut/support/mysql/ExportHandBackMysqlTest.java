@@ -10,6 +10,7 @@ import com.harucut.export.entity.ExportJob;
 import com.harucut.export.enums.ExportStatus;
 import com.harucut.export.repository.ExportJobItemRepository;
 import com.harucut.export.repository.ExportJobRepository;
+import com.harucut.export.service.ExportService;
 import com.harucut.export.service.ExportWorker;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.storage.batch.S3DeletionRetrier;
@@ -80,6 +81,7 @@ class ExportHandBackMysqlTest {
     @Autowired private ExportJobItemRepository itemRepository;
     @Autowired private ComposeJobRepository composeJobRepository;
     @Autowired private EventRepository eventRepository;
+    @Autowired private ExportService exportService;
     @Autowired private EventService eventService;
     @Autowired private WorkspaceService workspaceService;
     @Autowired private UserRepository userRepository;
@@ -151,6 +153,6 @@ class ExportHandBackMysqlTest {
 
     private ExportWorker worker(FileStorageService storage) {
         return new ExportWorker(exportJobRepository, itemRepository, composeJobRepository, eventRepository, storage, s3Deleter,
-                transactionManager, Clock.systemDefaultZone(), Duration.ofHours(24), Duration.ofHours(6), Duration.ofMinutes(5));
+                exportService, transactionManager, Clock.systemDefaultZone(), Duration.ofHours(24), Duration.ofHours(6), Duration.ofMinutes(5));
     }
 }

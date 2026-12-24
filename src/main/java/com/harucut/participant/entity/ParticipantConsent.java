@@ -28,9 +28,6 @@ public class ParticipantConsent {
     @Column(name = "event_id", nullable = false)
     private Long eventId;
 
-    @Column(name = "capture_run_id")
-    private Long captureRunId;
-
     @Column(name = "item_code", nullable = false, length = 64)
     private String itemCode;
 

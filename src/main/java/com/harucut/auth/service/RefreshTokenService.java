@@ -56,11 +56,7 @@ public class RefreshTokenService {
         IssuedToken newAccess = jwtTokenService.createAccessToken(
                 user.getPublicId(), user.getUserRole(), user.getUserStatus());
 
-        return new AuthTokenCookies(
-                cookieManager.createTokenCookie(CookieManager.ACCESS_TOKEN, newAccess),
-                cookieManager.createTokenCookie(CookieManager.REFRESH_TOKEN,
-                        new IssuedToken(rotated, candidate.ttl()))
-        );
+        return cookieManager.tokenCookies(newAccess, new IssuedToken(rotated, candidate.ttl()));
     }
 
     /** 이 refresh 토큰의 기기 세션만 끊는다 — 그 기기의 로그아웃 */

@@ -139,9 +139,7 @@ public class ParticipantService {
         ParticipantSession session = currentSession(principal);
         Event event = event(principal.eventId());
         EventExperienceDocument experience = currentExperience(event);
-        Map<String, ParticipantConsent> latest = latestDecisions(principal.participantId());
-        List<ParticipantDtos.SessionView.PendingConsent> pending = requiredItems(experience).stream()
-                .filter(item -> !agreed(latest.get(item.code()), item.version()))
+        List<ParticipantDtos.SessionView.PendingConsent> pending = pendingConsents(principal.participantId(), experience).stream()
                 .map(item -> new ParticipantDtos.SessionView.PendingConsent(item.code(), item.version()))
                 .toList();
         // 재게시로 새 필수 동의가 생겼으면 세션이 ACTIVE 여도 제한 상태다 — 동의 화면으로 돌아가야 한다(requireActive 와 같은 판정)
@@ -177,8 +175,7 @@ public class ParticipantService {
                     item.version(), item.decision(), principal.channel(), event.getCurrentExperienceVersionId(), now));
         }
 
-        Map<String, ParticipantConsent> latest = latestDecisions(principal.participantId());
-        boolean satisfied = requiredItems(experience).stream().allMatch(item -> agreed(latest.get(item.code()), item.version()));
+        boolean satisfied = pendingConsents(principal.participantId(), experience).isEmpty();
         SessionStatus next = satisfied ? SessionStatus.ACTIVE : SessionStatus.RESTRICTED;
         // 조건부 UPDATE — 동의하는 사이 부스 회차 닫기·기기 회수로 회수됐으면 되살리지 않는다
         if (sessionRepository.changeStatusUnlessRevoked(session.getId(), next) != 1) {
@@ -317,9 +314,7 @@ public class ParticipantService {
         if (currentSession(principal).getStatus() != SessionStatus.ACTIVE) {
             throw new BusinessException(ParticipantErrorCode.CONSENT_REQUIRED);
         }
-        EventExperienceDocument experience = currentExperience(event(principal.eventId()));
-        Map<String, ParticipantConsent> latest = latestDecisions(principal.participantId());
-        if (!requiredItems(experience).stream().allMatch(item -> agreed(latest.get(item.code()), item.version()))) {
+        if (!pendingConsents(principal.participantId(), currentExperience(event(principal.eventId()))).isEmpty()) {
             throw new BusinessException(ParticipantErrorCode.CONSENT_REQUIRED);
         }
     }
@@ -337,11 +332,6 @@ public class ParticipantService {
         if (!rateLimiter.tryAcquire(bucket, String.valueOf(principal.participantId()), perMinute, RATE_WINDOW)) {
             throw new BusinessException(GlobalErrorCode.TOO_MANY_REQUESTS);
         }
-    }
-
-    /** 부스 회차가 끝났다 — 어느 합성에도 묶이지 않은 입력을 치운다 */
-    public void discardUnboundInputs(Long captureRunId) {
-        assetService.discardUnboundInputs(captureRunId);
     }
 
     void requireCaptureOpen(Event event) {
@@ -420,15 +410,14 @@ public class ParticipantService {
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
     }
 
-    private Map<String, ParticipantConsent> latestDecisions(Long participantId) {
+    // 이 발행본의 필수 동의 항목 중 아직 지금 버전에 동의하지 않은 것 — 항목마다 마지막 결정으로 본다. 비어 있어야 접수할 수 있다
+    private List<EventSettings.ConsentItem> pendingConsents(Long participantId, EventExperienceDocument experience) {
         Map<String, ParticipantConsent> latest = new HashMap<>();
         consentRepository.findAllByParticipantIdOrderByIdAsc(participantId)
                 .forEach(consent -> latest.put(consent.getItemCode(), consent));
-        return latest;
-    }
-
-    private static List<EventSettings.ConsentItem> requiredItems(EventExperienceDocument experience) {
-        return experience.consentItems().stream().filter(item -> Boolean.TRUE.equals(item.required())).toList();
+        return experience.consentItems().stream()
+                .filter(item -> Boolean.TRUE.equals(item.required()) && !agreed(latest.get(item.code()), item.version()))
+                .toList();
     }
 
     private static boolean agreed(ParticipantConsent consent, int version) {

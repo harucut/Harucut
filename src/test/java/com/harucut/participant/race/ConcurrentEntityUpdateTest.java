@@ -1,17 +1,13 @@
 package com.harucut.participant.race;
 
-import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventSetup;
 import com.harucut.support.EventFixtures;
 import com.harucut.booth.entity.BoothDevice;
 import com.harucut.booth.repository.BoothDeviceRepository;
 import com.harucut.common.exception.BusinessException;
-import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
 import com.harucut.event.entity.Event;
 import com.harucut.event.repository.EventRepository;
-import com.harucut.event.service.EventService;
-import com.harucut.frame.service.FrameService;
-import com.harucut.frame.service.FrameVersionService;
 import com.harucut.participant.dto.ParticipantDtos;
 import com.harucut.participant.entity.Participant;
 import com.harucut.participant.entity.ParticipantSession;
@@ -23,14 +19,8 @@ import com.harucut.participant.repository.ParticipantSessionRepository;
 import com.harucut.participant.security.ParticipantPrincipal;
 import com.harucut.participant.service.ParticipantService;
 import com.harucut.storage.service.FileStorageService;
-import com.harucut.storage.util.S3Keys;
-import com.harucut.entitlement.repository.EntitlementRepository;
-import com.harucut.support.TestEntitlements;
-import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
-import com.harucut.workspace.dto.WorkspaceResponse;
-import com.harucut.workspace.service.WorkspaceService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -40,7 +30,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -57,21 +46,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DisplayName("엔티티 저장과 동시 회수의 경합")
 class ConcurrentEntityUpdateTest {
 
+    @Autowired private EventSetup eventSetup;
     @Autowired private BoothDeviceRepository boothDeviceRepository;
     @Autowired private ParticipantService participantService;
     @Autowired private ParticipantRepository participantRepository;
     @Autowired private ParticipantSessionRepository sessionRepository;
-    @Autowired private EventService eventService;
     @Autowired private EventRepository eventRepository;
-    @Autowired private WorkspaceService workspaceService;
-    @Autowired private FrameService frameService;
-    @Autowired private FrameVersionService frameVersionService;
     @Autowired private UserRepository userRepository;
-    @Autowired private ObjectMapper objectMapper;
     @Autowired private EntityManager entityManager;
     @Autowired private JdbcTemplate jdbcTemplate;
-    @Autowired private EntitlementRepository entitlementRepository;
-    @Autowired private WorkspaceRepository workspaceRepository;
 
     @MockitoBean private FileStorageService fileStorageService;
 
@@ -115,16 +98,10 @@ class ConcurrentEntityUpdateTest {
 
     private Event publishedEvent(String slug) {
         User owner = userRepository.save(User.localUser(slug + "@harucut.com", "e", "오너"));
-        WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "공간");
-        // 게시에는 적용 이용권이 필요하다(ADR-0008 §6-2)
-        TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId());
-        Long frameId = frameService.createFrame(owner.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
-        Long frameVersionId = frameVersionService.publish(owner.getPublicId(), frameId).frameVersionId();
-        EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(),
-                EventFixtures.settings("행사", slug));
-        eventService.patch(owner.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
-                objectMapper.valueToTree(EventFixtures.publishable(frameVersionId))));
-        eventService.publish(owner.getPublicId(), created.eventId());
-        return eventRepository.findByPublicId(created.eventId()).orElseThrow();
+        String workspaceId = eventSetup.organization(owner, "공간").workspaceId();
+        Long frameVersionId = eventSetup.publishedFrame(owner, workspaceId).frameVersionId();
+        EventResponse published = eventSetup.publishedEvent(owner, workspaceId, EventFixtures.settings("행사", slug),
+                EventFixtures.publishable(frameVersionId));
+        return eventRepository.findByPublicId(published.eventId()).orElseThrow();
     }
 }

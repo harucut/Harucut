@@ -51,6 +51,7 @@ import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import com.harucut.audit.repository.AuditLogRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -59,7 +60,6 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
-import static org.mockito.Mockito.never;
 
 /*
  * P2B-2 — 행사 사진함(목록·커서·필터·다운로드·삭제)과 행사 복제를 실제 JPA 로 본다(ADR-0008 §3).
@@ -81,7 +81,7 @@ class PhotoBoxIntegrationTest {
     @Autowired private ComposeJobRepository composeJobRepository;
     @Autowired private ResultService resultService;
     @Autowired private ResultAccessRepository resultAccessRepository;
-    @Autowired private com.harucut.audit.repository.AuditLogRepository auditLogRepository;
+    @Autowired private AuditLogRepository auditLogRepository;
     @Autowired private UserRepository userRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private EntityManager entityManager;
@@ -116,8 +116,8 @@ class PhotoBoxIntegrationTest {
         byodDone = job(byod, "k1", 41L);
         boothDone = job(booth, "k2", 42L);
         failed = job(byod, "k3", 41L);
-        composeJobRepository.markDone(byodDone.getId(), "uploads/events/e/results/1.jpg", ComposeStatus.PENDING, ComposeStatus.DONE);
-        composeJobRepository.markDone(boothDone.getId(), "uploads/events/e/results/2.jpg", ComposeStatus.PENDING, ComposeStatus.DONE);
+        composeJobRepository.markDone(byodDone.getId(), "uploads/events/e/results/1.jpg", null, null, ComposeStatus.PENDING, ComposeStatus.DONE);
+        composeJobRepository.markDone(boothDone.getId(), "uploads/events/e/results/2.jpg", null, null, ComposeStatus.PENDING, ComposeStatus.DONE);
         composeJobRepository.markFailed(failed.getId(), "S3 NoSuchKey: input missing", null, null, ComposeStatus.PENDING, ComposeStatus.FAILED);
         // 생성 순서를 시각으로 고정한다(같은 마이크로초에 만들어져도 커서 정렬이 흔들리지 않게)
         entityManager.flush();
@@ -265,7 +265,7 @@ class PhotoBoxIntegrationTest {
         entityManager.flush();
         long before = completedPhotoCount();
         assertThat(before).isPositive();
-        jdbcTemplate.update("update compose_job set retain_until = ? where compose_job_id = ?", java.time.LocalDateTime.now().minusMinutes(1), byodDone.getId());
+        jdbcTemplate.update("update compose_job set retain_until = ? where compose_job_id = ?", LocalDateTime.now().minusMinutes(1), byodDone.getId());
         entityManager.clear();
 
         assertThat(page(owner, null, null, null, null, null).items()).extracting(PhotoDtos.Photo::photoId).doesNotContain(byodDone.getId());

@@ -99,9 +99,9 @@ public class FrameVersionService {
 
     // 예전 key 의 편입은 S3 에서 내려받아 디코드한다 — 프레임 행을 잠그기 전에 끝내, 그동안 다른 저장·발행과 DB 커넥션이 기다리지 않게 한다.
     // 잠근 뒤에는 이미 편입된 자산을 DB 에서 찾기만 한다(그사이 프레임이 바뀌어 새 key 가 생겼을 때만 그 자리에서 편입한다)
-    private FrameVersionResponse publish(Supplier<User> actor, Long frameId, BiFunction<User, Frame, Publisher> publisherOf) {
+    private FrameVersionResponse publish(Supplier<User> authorizedActor, Long frameId, BiFunction<User, Frame, Publisher> publisherOf) {
         List<Runnable> adoptions = transactions.execute(status -> {
-            User user = actor.get();
+            User user = authorizedActor.get();
             Frame frame = frameRepository.findById(frameId).orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
             Publisher publisher = publisherOf.apply(user, frame);
             frameComponentAssembler.assertComposable(frame);
@@ -109,7 +109,8 @@ public class FrameVersionService {
         });
         adoptions.forEach(Runnable::run);
         return transactions.execute(status -> {
-            User user = actor.get();
+            // 편입하는 동안 공간에서 빠졌거나 역할이 내려갔을 수 있다 — 편집 권한부터 다시 본다
+            User user = authorizedActor.get();
             Frame frame = lock(frameId);
             return doPublish(frame, publisherOf.apply(user, frame));
         });

@@ -1,11 +1,13 @@
 package com.harucut.participant;
 
 import com.harucut.asset.repository.AssetRepository;
+import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.config.RateLimiter;
 import com.harucut.frame.attributes.BackgroundAttributes;
 import com.harucut.frame.dto.FrameCreateRequest;
 import com.harucut.frame.dto.FrameVersionResponse;
 import com.harucut.frame.enums.FrameType;
+import com.harucut.frame.repository.FrameVersionRepository;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.storage.dto.StoredObject;
@@ -18,6 +20,10 @@ import com.harucut.support.ParticipantClient;
 import com.harucut.support.UploadStubs;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
+import com.harucut.workspace.dto.MemberDtos;
+import com.harucut.workspace.enums.WorkspaceRole;
+import com.harucut.workspace.service.InvitationService;
+import com.harucut.workspace.service.MembershipService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +38,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.harucut.support.ApiAssertions.assertCode;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,6 +64,9 @@ class S3OutsideTransactionTest {
     @Autowired private FrameVersionService frameVersionService;
     @Autowired private UserRepository userRepository;
     @Autowired private AssetRepository assetRepository;
+    @Autowired private FrameVersionRepository frameVersionRepository;
+    @Autowired private MembershipService membershipService;
+    @Autowired private InvitationService invitationService;
     @MockitoBean private FileStorageService fileStorageService;
     @MockitoBean private RateLimiter rateLimiter;
 
@@ -109,5 +119,33 @@ class S3OutsideTransactionTest {
         inTransaction.clear();
         assertCode(client.post(uri, token, ParticipantClient.composeBody(runId, frame.frameVersionId(), again, "k2")), 409, "PART-009");
         assertThat(inTransaction).isEmpty();
+    }
+
+    @Test
+    @DisplayName("발행이 예전 key 를 편입하는 동안 공간에서 내보낸 멤버는 발행하지 못한다 — 편집 권한을 편입 뒤에 다시 본다")
+    void publishRechecksAccessAfterAdoption() {
+        byte[] png = Images.png();
+        User owner = userRepository.save(User.localUser("owner@s3-recheck.test", "e", "오너"));
+        User designer = userRepository.save(User.localUser("designer@s3-recheck.test", "e", "디자이너"));
+        String workspaceId = eventSetup.organization(owner, "팀").workspaceId();
+        invitationService.accept(designer.getPublicId(), membershipService.invite(owner.getPublicId(), workspaceId,
+                new MemberDtos.MemberInvitationRequest(WorkspaceRole.DESIGNER, null)).inviteToken());
+        String root = S3Keys.userRoot(designer.getPublicId());
+        Long frameId = frameService.createFrame(designer.getPublicId(), new FrameCreateRequest("프레임", null, root + "frames/p.png",
+                FrameType.CLASSIC, null, null, new BackgroundAttributes.Image(root + "backgrounds/r.png", 1.0, null, null, null, null, null, null),
+                null, List.of(), null, workspaceId)).frameId();
+        AtomicBoolean removed = new AtomicBoolean();
+        given(fileStorageService.head(anyString())).willReturn(Optional.of(new StoredObject(png.length, "image/png")));
+        given(fileStorageService.downloadBytes(anyString())).willAnswer(invocation -> {
+            if (removed.compareAndSet(false, true)) {
+                membershipService.remove(owner.getPublicId(), workspaceId, designer.getPublicId());
+            }
+            return png;
+        });
+
+        assertCode(() -> frameVersionService.publish(designer.getPublicId(), frameId), GlobalErrorCode.NOT_FOUND);
+
+        assertThat(removed).as("편입 도중에 내보냈다").isTrue();
+        assertThat(frameVersionRepository.findAllByFrameIdOrderByVersionNoDesc(frameId)).isEmpty();
     }
 }

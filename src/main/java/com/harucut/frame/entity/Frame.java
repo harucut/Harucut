@@ -20,7 +20,7 @@ import java.util.Collections;
 import java.util.List;
 
 @Entity
-@Table(name = "frame")
+@Table(name = "frame", indexes = @Index(name = "idx_frame_system_created", columnList = "is_system, created_at"))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Frame extends BaseEntity {

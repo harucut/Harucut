@@ -111,6 +111,7 @@ class EventRetentionIntegrationTest {
 
         EventRetentionService.Result result = retentionService.run();
 
+        entityManager.clear();   // 정리는 엔티티를 거치지 않는 UPDATE 다
         assertThat(result.purgedResults()).isEqualTo(1);
         // 정리 때 한 번 예약한다 — 실패하면 삭제 예약 큐(s3_deletion)가 다시 지운다
         then(s3Deleter).should(times(1)).deleteAfterCommit(List.of("uploads/r/old.jpg",
@@ -161,6 +162,10 @@ class EventRetentionIntegrationTest {
         assertThat(sessionRepository.findById(session.getId())).isEmpty();
         assertThat(resultAccessRepository.findAll()).isEmpty();
         assertThat(boothDeviceRepository.findById(device.getId()).orElseThrow().isRevoked()).isTrue();
+
+        entityManager.clear();
+        assertThat(eventRepository.findById(event.getId()).orElseThrow().getCleanedAt()).isNotNull();
+        assertThat(retentionService.run().cleanedEvents()).as("이미 치운 행사는 다시 고르지 않는다").isZero();
     }
 
     @Test
@@ -260,6 +265,7 @@ class EventRetentionIntegrationTest {
         entityManager.clear();
 
         EventRetentionService.Result first = retentionService.run();
+        entityManager.clear();
         assertThat(composeJobRepository.findById(old.getId()).orElseThrow().getPurgedAt()).isNotNull();   // 정리는 똑같다
         assertThat(eventRepository.findById(campaign.getId()).orElseThrow().getStatus()).isEqualTo(EventStatus.LIVE);
 

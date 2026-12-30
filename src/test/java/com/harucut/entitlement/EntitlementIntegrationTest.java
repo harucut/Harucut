@@ -58,6 +58,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.Sort;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
@@ -106,6 +107,7 @@ class EntitlementIntegrationTest {
     @Autowired private UserRepository userRepository;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private EntityManager entityManager;
+    @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private com.harucut.audit.repository.AuditLogRepository auditLogRepository;
 
     @MockitoBean private FileStorageService fileStorageService;
@@ -191,6 +193,45 @@ class EntitlementIntegrationTest {
         assertThat(entitlementService.applicable(event)).isEmpty();
         assertCode(() -> contractService.changeStatus(admin.getPublicId(), contract.contractId(), ContractStatus.ACTIVE),
                 EntitlementErrorCode.INVALID_TRANSITION);
+    }
+
+    @Test
+    @DisplayName("행사 범위 계약: 행사는 적은 순서대로 contract_event 에 남고 ACTIVE 면 행사마다 이용권 — 옛 칸에도 함께 쓴다(이전 이미지로 되돌릴 때)")
+    void eventContractKeepsOrder() {
+        List<Event> events = List.of("scope-a", "scope-b", "scope-c").stream()
+                .map(slug -> eventRepository.findByPublicId(ready(slug).eventId()).orElseThrow()).toList();
+        List<String> order = List.of(events.get(2).getPublicId(), events.get(0).getPublicId());
+        EntitlementDtos.Contract contract = eventContract(order);
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(contractService.get(contract.contractId()).eventIds()).containsExactlyElementsOf(order);
+        assertThat(jdbcTemplate.queryForObject("select event_ids from contract where public_id = ?", String.class, contract.contractId()))
+                .isEqualTo(events.get(2).getId() + "," + events.get(0).getId());
+
+        contractService.changeStatus(admin.getPublicId(), contract.contractId(), ContractStatus.ACTIVE);
+        assertThat(entitlementService.applicable(events.get(0))).isPresent();
+        assertThat(entitlementService.applicable(events.get(1))).isEmpty();
+        assertThat(entitlementService.applicable(events.get(2))).isPresent();
+    }
+
+    @Test
+    @DisplayName("행사 범위인데 contract_event 가 빈 계약은 켜지지 않는다 — 이용권 없는 ACTIVE 계약을 조용히 만들지 않는다")
+    void eventContractWithoutEvents() {
+        EntitlementDtos.Contract contract = eventContract(List.of(ready("scope-lost").eventId()));
+        entityManager.flush();
+        jdbcTemplate.update("delete from contract_event");
+        entityManager.clear();
+
+        assertThatThrownBy(() -> contractService.changeStatus(admin.getPublicId(), contract.contractId(), ContractStatus.ACTIVE))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(contractService.get(contract.contractId()).status()).isEqualTo(ContractStatus.DRAFT);
+    }
+
+    private EntitlementDtos.Contract eventContract(List<String> eventIds) {
+        return contractService.create(admin.getPublicId(), new EntitlementDtos.ContractRequest(org.workspaceId(), "웨딩홀",
+                EntitlementScope.EVENT, eventIds, 1000L, "KRW", OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusMonths(1),
+                null, terms(10)));
     }
 
     @Test

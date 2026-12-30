@@ -17,7 +17,10 @@ import lombok.NoArgsConstructor;
                 name = "uk_payment_order_idemptency_key",
                 columnNames = "idempotency_key"
         ),
-        indexes = @Index(name = "idx_payment_order_user_id", columnList = "user_id")
+        indexes = {
+                @Index(name = "idx_payment_order_user_id", columnList = "user_id"),
+                @Index(name = "idx_payment_order_status_type", columnList = "status, order_type")
+        }
 )
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)

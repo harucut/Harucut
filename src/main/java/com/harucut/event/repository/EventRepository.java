@@ -6,6 +6,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.repository.Query;
 
@@ -32,7 +33,12 @@ public interface EventRepository extends JpaRepository<Event, Long> {
     @Query("select e from Event e where lower(e.slug) like :pattern escape '!' or lower(e.name) like :pattern escape '!' order by e.id desc")
     List<Event> search(@Param("pattern") String pattern, Pageable pageable);
 
-    List<Event> findAllByStatusAndArchivedAtBefore(EventStatus status, LocalDateTime before);
+    // 보관 종료 뒤 정리할 행사 — 이미 정리한 것(cleaned_at)은 뺀다
+    List<Event> findAllByStatusAndCleanedAtIsNullAndArchivedAtBefore(EventStatus status, LocalDateTime before);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update Event e set e.cleanedAt = :now where e.id = :id")
+    void markCleaned(@Param("id") Long id, @Param("now") LocalDateTime now);
 
     // 공간의 운영 중 행사 — 잠금 읽기(FOR UPDATE)라 REPEATABLE READ 스냅샷이 아니라 최신 커밋을 본다.
     // 공간 행 잠금을 기다린 뒤 일반 읽기로 세면, 잠금 전에 잡힌 스냅샷 때문에 방금 커밋된 LIVE 를 놓친다

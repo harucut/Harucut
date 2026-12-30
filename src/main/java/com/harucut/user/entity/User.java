@@ -22,7 +22,8 @@ import java.time.LocalDateTime;
                 @UniqueConstraint(name = "uk_users_public_id", columnNames = "public_id"),
                 @UniqueConstraint(name = "uk_users_provider_email", columnNames = {"provider", "email"}),
                 @UniqueConstraint(name = "uk_users_provider_provider_id", columnNames = {"provider", "provider_id"})
-        }
+        },
+        indexes = @Index(name = "idx_users_status_delete_requested", columnList = "user_status, delete_requested_at")
 )
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)

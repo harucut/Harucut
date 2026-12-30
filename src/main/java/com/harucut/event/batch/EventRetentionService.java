@@ -91,7 +91,7 @@ public class EventRetentionService {
             }
         }
         int cleaned = 0;
-        for (Event event : eventRepository.findAllByStatusAndArchivedAtBefore(EventStatus.ARCHIVED, LocalDateTime.now(clock).minus(CLEANUP_AFTER_ARCHIVE))) {
+        for (Event event : eventRepository.findAllByStatusAndCleanedAtIsNullAndArchivedAtBefore(EventStatus.ARCHIVED, LocalDateTime.now(clock).minus(CLEANUP_AFTER_ARCHIVE))) {
             if (isolated("부가 행 정리", event, () -> {
                 cleanupArchived(event.getId());
                 return true;
@@ -184,6 +184,8 @@ public class EventRetentionService {
             boothDeviceRepository.findAllByEventIdOrderByIdAsc(eventId).stream()
                     .filter(device -> !device.isRevoked())
                     .forEach(BoothDevice::revoke);
+            // 보관 종료는 되돌아가지 않고 새 참가·결과도 생기지 않는다 — 한 번 치운 행사는 다시 훑지 않는다
+            eventRepository.markCleaned(eventId, LocalDateTime.now(clock));
         });
     }
 

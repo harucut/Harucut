@@ -74,7 +74,7 @@ class EventRetentionServiceTest {
                 sessionRepository, boothDeviceRepository, exportService, s3Deleter, transactionManager,
                 Clock.fixed(NOW.atZone(ZONE).toInstant(), ZONE), BATCH);
         given(eventRepository.findAllByStatusIn(EnumSet.of(EventStatus.LIVE, EventStatus.CAPTURE_CLOSED))).willReturn(List.of());
-        given(eventRepository.findAllByStatusAndArchivedAtBefore(any(), any())).willReturn(List.of());
+        given(eventRepository.findAllByStatusAndCleanedAtIsNullAndArchivedAtBefore(any(), any())).willReturn(List.of());
     }
 
     @Test
@@ -175,7 +175,7 @@ class EventRetentionServiceTest {
         willThrow(new OptimisticLockingFailureException("겹침")).given(broken).archive(NOW);
         Event archivedBroken = mockEvent(3L, EventStatus.ARCHIVED);
         Event archivedHealthy = mockEvent(4L, EventStatus.ARCHIVED);
-        given(eventRepository.findAllByStatusAndArchivedAtBefore(EventStatus.ARCHIVED, NOW.minusDays(30))).willReturn(List.of(archivedBroken, archivedHealthy));
+        given(eventRepository.findAllByStatusAndCleanedAtIsNullAndArchivedAtBefore(EventStatus.ARCHIVED, NOW.minusDays(30))).willReturn(List.of(archivedBroken, archivedHealthy));
         willThrow(new IllegalStateException("삭제 실패")).given(sessionRepository).deleteByEventId(3L);
         BoothDevice active = BoothDevice.pending(1L, 4L, "입구");
         BoothDevice revoked = mock(BoothDevice.class);
@@ -190,6 +190,9 @@ class EventRetentionServiceTest {
         then(sessionRepository).should().deleteByEventId(4L);
         then(resultAccessRepository).should().deleteByEventId(4L);
         assertThat(active.getStatus()).isEqualTo(BoothDeviceStatus.REVOKED);
+        // 끝까지 치운 행사만 표시한다 — 실패한 행사는 다음 실행이 다시 고른다
+        then(eventRepository).should().markCleaned(4L, NOW);
+        then(eventRepository).should(never()).markCleaned(org.mockito.ArgumentMatchers.eq(3L), any());
         then(revoked).should(never()).revoke();   // 이미 회수된 기기는 다시 건드리지 않는다
     }
 

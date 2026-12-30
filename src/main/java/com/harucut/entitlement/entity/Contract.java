@@ -8,13 +8,14 @@ import com.harucut.entitlement.enums.EntitlementScope;
 import com.harucut.entitlement.enums.EvidenceKind;
 import com.harucut.entitlement.enums.Feature;
 import jakarta.persistence.*;
+import org.hibernate.annotations.BatchSize;
 import org.hibernate.annotations.DynamicUpdate;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -29,6 +30,8 @@ import java.util.stream.Collectors;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Contract extends BaseEntity {
+
+    private static final int LEGACY_EVENT_IDS_MAX = 500;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -48,8 +51,17 @@ public class Contract extends BaseEntity {
     @Column(nullable = false)
     private EntitlementScope scope;
 
-    @Column(name = "event_ids", length = 500)
-    private String eventIds;
+    // EVENT 범위일 때 적용 행사의 내부 id, 계약에 적은 순서. 목록 화면이 계약마다 읽지 않게 한 번에 불러온다
+    @ElementCollection
+    @CollectionTable(name = "contract_event", joinColumns = @JoinColumn(name = "contract_id"))
+    @OrderColumn(name = "sort_order")
+    @Column(name = "event_id", nullable = false)
+    @BatchSize(size = 200)
+    private List<Long> eventIds = new ArrayList<>();
+
+    // V42 이전의 쉼표 목록 — 읽지 않는다. 이전 이미지로 되돌렸을 때 읽을 수 있게 함께 쓸 뿐이고, 다음 마이그레이션에서 지운다
+    @Column(name = "event_ids", length = LEGACY_EVENT_IDS_MAX)
+    private String legacyEventIds;
 
     private Long amount;
 
@@ -103,8 +115,11 @@ public class Contract extends BaseEntity {
         this.workspaceId = workspaceId;
         this.contractorName = contractorName;
         this.scope = scope;
-        this.eventIds = eventIds == null || eventIds.isEmpty() ? null
-                : eventIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+        if (eventIds != null && !eventIds.isEmpty()) {
+            this.eventIds.addAll(eventIds);
+            String joined = eventIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+            this.legacyEventIds = joined.length() <= LEGACY_EVENT_IDS_MAX ? joined : null;
+        }
         this.amount = amount;
         this.currency = currency;
         this.startsAt = startsAt;
@@ -121,7 +136,7 @@ public class Contract extends BaseEntity {
     }
 
     public List<Long> eventIdList() {
-        return eventIds == null ? List.of() : Arrays.stream(eventIds.split(",")).map(Long::valueOf).toList();
+        return List.copyOf(eventIds);
     }
 
     public Terms terms() {

@@ -8,7 +8,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 @Entity
-@Table(name = "user_media")
+@Table(name = "user_media", indexes = @Index(name = "idx_user_media_user_created", columnList = "user_id, created_at"))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class UserMedia extends BaseEntity {

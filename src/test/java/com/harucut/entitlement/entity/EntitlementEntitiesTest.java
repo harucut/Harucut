@@ -41,13 +41,17 @@ class EntitlementEntitiesTest {
     }
 
     @Test
-    @DisplayName("계약의 행사 목록 — 없거나 비면 null 로 저장해 빈 목록으로 읽고, 있으면 순서대로 되읽는다. 새 계약은 DRAFT")
+    @DisplayName("계약의 행사 목록 — 없거나 비면 빈 목록, 있으면 순서대로. 옛 칸(event_ids)에는 들어갈 때만 함께 쓴다. 새 계약은 DRAFT")
     void contractEventIds() {
         assertThat(contract(null).eventIdList()).isEmpty();
-        assertThat(contract(null).getEventIds()).isNull();
-        assertThat(contract(List.of()).getEventIds()).isNull();
-        assertThat(contract(List.of(7L, 3L, 12L)).getEventIds()).isEqualTo("7,3,12");
+        assertThat(contract(null).getLegacyEventIds()).isNull();
+        assertThat(contract(List.of()).getLegacyEventIds()).isNull();
+        assertThat(contract(List.of(7L, 3L, 12L)).getLegacyEventIds()).isEqualTo("7,3,12");
         assertThat(contract(List.of(7L, 3L, 12L)).eventIdList()).containsExactly(7L, 3L, 12L);
+        // 옛 칸은 500자 — 넘으면 비우고 contract_event 에만 남긴다(전에는 저장이 실패했다)
+        List<Long> many = java.util.stream.LongStream.range(100_000, 100_100).boxed().toList();
+        assertThat(contract(many).getLegacyEventIds()).isNull();
+        assertThat(contract(many).eventIdList()).isEqualTo(many);
         assertThat(contract(null).getStatus().name()).isEqualTo("DRAFT");
         assertThat(contract(null).terms()).isEqualTo(new Contract.Terms(5, 30, 2, 1, EnumSet.of(Feature.BULK_DOWNLOAD)));
     }

@@ -18,7 +18,8 @@ import java.util.Optional;
         uniqueConstraints = @UniqueConstraint(
                 name = "uk_user_subscription_user_id",
                 columnNames = "user_id"
-        )
+        ),
+        indexes = @Index(name = "idx_user_subscription_status_end", columnList = "subscription_status, current_period_end")
 )
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)

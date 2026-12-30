@@ -118,6 +118,22 @@ feat/xxx → PR → develop → (운영에 낼 때) develop → main 머지 = �
 
 Actions 탭에서 진행을 본다. 지금 떠 있는 버전은 서버 `.env` 의 `IMAGE_TAG`(= 커밋 SHA)다.
 
+### V42~V46 이 처음 올라가는 배포 (2026-12-30 추가)
+
+중복·고아 행이 있으면 V42(계약-행사 표)와 V44(유니크·회원 FK)가 실패한다. 배포 전에 운영 DB 에서 읽기 전용으로 확인한다.
+
+1. DB 백업.
+2. `src/main/resources/db/precheck/v42-v46.sql` 을 mysql 로 돌린다(SELECT 만 있다). **한 줄도 안 나오면 통과**다. 나오면 `row_id` 의 행을 사람이 보고 고친다.
+3. V46 이 지울 행 수를 본다 — 익명화가 끝난 회원의 프로젝트 권한이다.
+   `SELECT COUNT(*) FROM project_membership m JOIN users u ON u.user_id = m.user_id WHERE u.user_status = 'DELETED';`
+
+확인을 건너뛰어도 앱이 기동할 때 같은 SQL 을 먼저 돌린다(`MigrationPrecheck`). 막는 행이 있으면 어떤 행인지 로그에 적고
+**스키마를 바꾸지 않은 채** 멈추므로, 이전 이미지로 바로 되돌릴 수 있다.
+V44 는 `booth_pairing`·`export_job_item`·`billing_key`·`payment_order`·`user_subscription` 을 고치는 동안 쓰기를 막는다 — 표 크기를 재지 않아 걸리는 시간은 모른다.
+
+`contract.event_ids` 는 아직 지우지 않았다. 앱은 `contract_event` 만 읽고 옛 칸에도 함께 쓴다. 이전 이미지로 되돌린 동안 만든 행사 범위 계약은
+`contract_event` 에 행이 없다 — 다시 올린 뒤 V42 의 INSERT 를 그 계약에만 한 번 더 돌린다(안 하면 ACTIVE 로 바꿀 때 오류로 멈춘다).
+
 ---
 
 ## 5. 롤백

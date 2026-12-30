@@ -99,6 +99,7 @@ P3 로 넘기는 것: 프로젝트·상시 캠페인·기업 총량과 행사 �
 - `POST /api/auth/events/{eventId}/exports { photoIds?: [], filter?: { from, to, channel, frameVersionId } }` (`BULK_DOWNLOAD`)
   → 202 `{ exportId, status: PENDING }`. 대상은 접수 시점의 DONE·미삭제 사진. 최대 2,000장(넘으면 400 `EXPORT-003`).
 - `GET /api/auth/events/{eventId}/exports/{exportId}` → `{ exportId, status: PENDING|RUNNING|DONE|FAILED|EXPIRED, photoCount, sizeBytes?, expiresAt? }`
+  (FE 가 쓰지 않아 2026-12-30 에 뺐다 — 상태는 목록 `GET …/exports` 로 본다)
 - `POST /api/auth/events/{eventId}/exports/{exportId}/download` → `{ url, expiresAt }` 5분. 준비 전 409 `EXPORT-001`, 만료·무효 410 `EXPORT-002`.
   파일 이름은 「{행사명}-{YYYYMMDD}.zip」(접수 날짜, `response-content-disposition`·RFC 5987).
 - `GET /api/auth/events/{eventId}/exports` — 내가 만든 최근 작업(다른 사람의 작업은 보이지 않는다).

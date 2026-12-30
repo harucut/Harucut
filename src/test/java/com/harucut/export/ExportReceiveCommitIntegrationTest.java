@@ -17,6 +17,7 @@ import com.harucut.participant.repository.ParticipantRepository;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
 import com.harucut.support.AccessCookies;
+import com.harucut.support.CommitsRows;
 import com.harucut.support.ComposeFixtures;
 import com.harucut.support.EventFixtures;
 import com.harucut.support.EventSetup;
@@ -56,6 +57,7 @@ import static org.mockito.Mockito.never;
  * (@Transactional 시험에서는 바깥 트랜잭션이 살아 있어, noRollbackFor 가 빠져도 EXPIRED 가 보인다 — 그 차이를 여기서 잡는다.)
  * 커밋된 행이 남으므로 이 문맥은 따로 쓴다(properties 가 캐시 키를 가른다 — 다른 시험의 DB 에 행을 남기지 않는다).
  */
+@CommitsRows
 @SpringBootTest(properties = "harucut.test.context=export-receive-commit")
 @AutoConfigureMockMvc
 @ActiveProfiles("test")

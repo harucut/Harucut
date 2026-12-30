@@ -18,6 +18,7 @@ import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.enums.SubscriptionStatus;
 import com.harucut.subscription.repository.UserSubscriptionRepository;
 import com.harucut.subscription.service.SubscriptionService;
+import com.harucut.support.CommitsRows;
 import com.harucut.support.PaymentFixtures;
 import com.harucut.support.SubscriptionFixtures;
 import com.harucut.support.UserFixtures;
@@ -47,6 +48,7 @@ import static org.mockito.BDDMockito.given;
 /*
  * 청구와 본인 요청이 겹칠 때 돈을 잘못 받지 않는가 — 실제로 커밋하며 본다(시험 트랜잭션 없음).
  */
+@CommitsRows
 @SpringBootTest
 @ActiveProfiles("test")
 @DisplayName("결제 경합 — 해지한 구독의 청구, 첫 결제 두 번")

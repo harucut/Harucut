@@ -4,6 +4,7 @@ import com.harucut.support.ComposeFixtures;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.media.service.ComposeService;
+import com.harucut.support.CommitsRows;
 import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
@@ -34,6 +35,7 @@ import static org.mockito.Mockito.timeout;
 // "즉시 접수"가 통째로 동작하지 않던 사고가 있었다. 목으로 만든 단위 테스트는 이걸 못 잡는다 —
 // ComposeService 를 목으로 바꾸면 claim 이 항상 true 를 돌려주기 때문이다.
 // 그래서 실제 트랜잭션 경계와 실제 리스너를 태운다.
+@CommitsRows
 @SpringBootTest
 @ActiveProfiles("test")
 @DisplayName("합성 선점 트랜잭션 경계")

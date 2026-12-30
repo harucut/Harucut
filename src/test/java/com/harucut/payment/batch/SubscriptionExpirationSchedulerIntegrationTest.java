@@ -11,6 +11,7 @@ import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.enums.SubscriptionSource;
 import com.harucut.subscription.enums.SubscriptionStatus;
 import com.harucut.subscription.repository.UserSubscriptionRepository;
+import com.harucut.support.CommitsRows;
 import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
@@ -32,6 +33,7 @@ import static org.mockito.Mockito.doThrow;
  * 만료 통합 검증 — 외부 의존이 없어 실제 빈으로 돈다. 실패 주입만 빌링키 저장소 스파이로 한다.
  * 유예 일수는 test 프로파일에 별도 설정이 없으므로 기본값 3일이 기준이다.
  */
+@CommitsRows
 @SpringBootTest
 @ActiveProfiles("test")
 @DisplayName("구독 만료 — 통합")

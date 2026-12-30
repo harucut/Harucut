@@ -13,6 +13,7 @@ import com.harucut.frame.service.FrameVersionService;
 import com.harucut.storage.dto.StoredObject;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
+import com.harucut.support.CommitsRows;
 import com.harucut.support.EventFixtures;
 import com.harucut.support.EventSetup;
 import com.harucut.support.Images;
@@ -51,6 +52,7 @@ import static org.mockito.BDDMockito.given;
  * S3 를 읽는 동안 트랜잭션(= DB 커넥션)을 쥐지 않는가. 쥐면 S3 가 멈췄을 때 참가자 몇 명으로 커넥션 풀이 빈다.
  * 시험 트랜잭션을 쓰지 않는다 — 있으면 늘 활성으로 보인다.
  */
+@CommitsRows
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")

@@ -3,6 +3,7 @@ package com.harucut.media.compose;
 import com.harucut.support.ComposeFixtures;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.repository.ComposeJobRepository;
+import com.harucut.support.CommitsRows;
 import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
@@ -33,6 +34,7 @@ import static org.mockito.Mockito.timeout;
  * AFTER_COMMIT 리스너는 트랜잭션 커넥션을 쥔 채 돈다. 거기서 선점(REQUIRES_NEW)이 커넥션을 하나 더 달라고 하면 모두가
  * 서로를 기다리다 connection-timeout 뒤에 실패한다 — 풀 전체가 그동안 멈추고 작업은 재실행 배치까지 밀린다.
  */
+@CommitsRows
 @SpringBootTest(properties = {
         "spring.datasource.hikari.maximum-pool-size=3",
         "spring.datasource.hikari.connection-timeout=2000"

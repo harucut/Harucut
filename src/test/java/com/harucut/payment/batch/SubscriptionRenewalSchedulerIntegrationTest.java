@@ -17,6 +17,7 @@ import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.enums.SubscriptionSource;
 import com.harucut.subscription.enums.SubscriptionStatus;
 import com.harucut.subscription.repository.UserSubscriptionRepository;
+import com.harucut.support.CommitsRows;
 import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
@@ -41,6 +42,7 @@ import static org.mockito.Mockito.times;
  * 갱신 통합 검증 — 스케줄러가 준비 → 청구를 한 바퀴 돈다.
  * PaymentGateway를 대역으로 바꿔 성공·실패·예외를 주입한다 — 청구 명령의 빌링키 값으로 사용자를 구분한다.
  */
+@CommitsRows
 @SpringBootTest
 @ActiveProfiles("test")
 @DisplayName("구독 갱신 — 통합")

@@ -117,8 +117,7 @@ public class Contract extends BaseEntity {
         this.scope = scope;
         if (eventIds != null && !eventIds.isEmpty()) {
             this.eventIds.addAll(eventIds);
-            String joined = eventIds.stream().map(String::valueOf).collect(Collectors.joining(","));
-            this.legacyEventIds = joined.length() <= LEGACY_EVENT_IDS_MAX ? joined : null;
+            this.legacyEventIds = legacy(eventIds);
         }
         this.amount = amount;
         this.currency = currency;
@@ -133,6 +132,15 @@ public class Contract extends BaseEntity {
         this.features = terms.features();
         this.status = ContractStatus.DRAFT;
         this.createdByUserId = createdByUserId;
+    }
+
+    /** 옛 칸에 들어가는 행사 수인가 — 넘치면 받지 않는다. 비워 두면 이전 이미지로 되돌렸을 때 이용권 없는 계약이 켜진다. 옛 칸과 함께 지운다 */
+    public static boolean fitsLegacyColumn(List<Long> eventIds) {
+        return legacy(eventIds).length() <= LEGACY_EVENT_IDS_MAX;
+    }
+
+    private static String legacy(List<Long> eventIds) {
+        return eventIds.stream().map(String::valueOf).collect(Collectors.joining(","));
     }
 
     public List<Long> eventIdList() {

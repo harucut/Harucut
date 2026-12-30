@@ -69,6 +69,9 @@ public class ContractService {
         User admin = userRepository.getByPublicId(adminPublicId);
         Workspace workspace = organization(request.workspaceId());
         List<Long> eventIds = request.scope() == EntitlementScope.EVENT ? events(workspace, request.eventIds()) : List.of();
+        if (!Contract.fitsLegacyColumn(eventIds)) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "한 계약에 담을 수 있는 행사 수를 넘었습니다. 계약을 나눠 주세요.");
+        }
         if (request.paymentEvidence() != null && request.paymentEvidence().kind() == EvidenceKind.PORTONE
                 && contractRepository.existsByEvidenceKindAndEvidenceReference(EvidenceKind.PORTONE, request.paymentEvidence().reference())) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "이미 다른 계약에 연결된 결제입니다.");

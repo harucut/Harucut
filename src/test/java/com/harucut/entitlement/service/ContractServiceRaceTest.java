@@ -5,6 +5,7 @@ import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.entitlement.dto.EntitlementDtos;
 import com.harucut.entitlement.entity.Contract;
 import com.harucut.entitlement.entity.Entitlement;
+import com.harucut.entitlement.enums.EntitlementScope;
 import com.harucut.entitlement.exception.EntitlementErrorCode;
 import com.harucut.entitlement.repository.ContractRepository;
 import com.harucut.entitlement.repository.EntitlementRepository;
@@ -14,6 +15,7 @@ import com.harucut.event.repository.EventRepository;
 import com.harucut.support.FixedClockConfig;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
+import com.harucut.workspace.entity.Workspace;
 import com.harucut.workspace.repository.WorkspaceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -22,8 +24,10 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.LongStream;
 
 import static com.harucut.support.ApiAssertions.assertCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -47,11 +51,12 @@ class ContractServiceRaceTest {
 
     private final ContractRepository contractRepository = mock(ContractRepository.class);
     private final EntitlementRepository entitlementRepository = mock(EntitlementRepository.class);
+    private final WorkspaceRepository workspaceRepository = mock(WorkspaceRepository.class);
     private final EventRepository eventRepository = mock(EventRepository.class);
     private final UserRepository userRepository = mock(UserRepository.class);
     private final AuditLogService auditLogService = mock(AuditLogService.class);
     private final ContractService service = new ContractService(contractRepository, entitlementRepository,
-            mock(UsageReservationRepository.class), mock(EntitlementService.class), mock(WorkspaceRepository.class), eventRepository,
+            mock(UsageReservationRepository.class), mock(EntitlementService.class), workspaceRepository, eventRepository,
             userRepository, auditLogService, FixedClockConfig.at(NOW));
 
     private Entitlement parent;
@@ -64,6 +69,27 @@ class ContractServiceRaceTest {
         parent = Entitlement.manual(10L, null, new Contract.Terms(10, null, null, null, null), NOW.minusDays(1), NOW.plusDays(30), 1L, "총량");
         ReflectionTestUtils.setField(parent, "id", 70L);
         given(entitlementRepository.findByPublicId(parent.getPublicId())).willReturn(Optional.of(parent));
+    }
+
+    @Test
+    @DisplayName("계약 만들기 — 옛 칸(event_ids 500자)에 안 들어가는 행사 수는 GEN-002. 비워 저장하면 이전 이미지가 이용권 없이 켠다")
+    void tooManyEventsForLegacyColumn() {
+        Workspace workspace = mock(Workspace.class);
+        given(workspace.getId()).willReturn(10L);
+        given(workspaceRepository.findByPublicId("ws")).willReturn(Optional.of(workspace));
+        List<String> eventIds = LongStream.range(100_000, 100_072).mapToObj(id -> {
+            Event event = mock(Event.class);
+            given(event.getId()).willReturn(id);
+            given(event.getWorkspaceId()).willReturn(10L);
+            given(eventRepository.findByPublicId("ev" + id)).willReturn(Optional.of(event));
+            return "ev" + id;
+        }).toList();
+        OffsetDateTime now = NOW.atZone(FixedClockConfig.ZONE).toOffsetDateTime();
+
+        assertCode(() -> service.create("admin", new EntitlementDtos.ContractRequest("ws", "웨딩홀", EntitlementScope.EVENT, eventIds, null, null,
+                now, now.plusDays(1), null, new EntitlementDtos.Terms(1, null, null, null, null))), GlobalErrorCode.INVALID_INPUT_VALUE);
+
+        then(contractRepository).should(never()).save(any());
     }
 
     @Test

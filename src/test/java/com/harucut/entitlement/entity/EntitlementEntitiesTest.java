@@ -14,6 +14,7 @@ import java.time.LocalDateTime;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.LongStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -41,17 +42,17 @@ class EntitlementEntitiesTest {
     }
 
     @Test
-    @DisplayName("계약의 행사 목록 — 없거나 비면 빈 목록, 있으면 순서대로. 옛 칸(event_ids)에는 들어갈 때만 함께 쓴다. 새 계약은 DRAFT")
+    @DisplayName("계약의 행사 목록 — 없거나 비면 빈 목록, 있으면 순서대로. 옛 칸(event_ids)에도 함께 쓰고, 거기 안 들어가는 수는 받지 않는다. 새 계약은 DRAFT")
     void contractEventIds() {
         assertThat(contract(null).eventIdList()).isEmpty();
         assertThat(contract(null).getLegacyEventIds()).isNull();
         assertThat(contract(List.of()).getLegacyEventIds()).isNull();
         assertThat(contract(List.of(7L, 3L, 12L)).getLegacyEventIds()).isEqualTo("7,3,12");
         assertThat(contract(List.of(7L, 3L, 12L)).eventIdList()).containsExactly(7L, 3L, 12L);
-        // 옛 칸은 500자 — 넘으면 비우고 contract_event 에만 남긴다(전에는 저장이 실패했다)
-        List<Long> many = java.util.stream.LongStream.range(100_000, 100_100).boxed().toList();
-        assertThat(contract(many).getLegacyEventIds()).isNull();
-        assertThat(contract(many).eventIdList()).isEqualTo(many);
+        // 옛 칸은 500자 — 6자리 id 는 쉼표까지 7자라 71개(496자)까지
+        List<Long> many = LongStream.range(100_000, 100_072).boxed().toList();
+        assertThat(Contract.fitsLegacyColumn(many.subList(0, 71))).isTrue();
+        assertThat(Contract.fitsLegacyColumn(many)).isFalse();
         assertThat(contract(null).getStatus().name()).isEqualTo("DRAFT");
         assertThat(contract(null).terms()).isEqualTo(new Contract.Terms(5, 30, 2, 1, EnumSet.of(Feature.BULK_DOWNLOAD)));
     }

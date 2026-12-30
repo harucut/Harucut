@@ -55,12 +55,12 @@ sequenceDiagram
     Note over B,D: ① 로그인 — Security는 통과만 시키고 빠진다
     B->>F: POST /api/harucut/login {email, password}
     Note over F: 토큰 없음 → 아무것도 안 함
-    F->>C: 통과 (PUBLIC_PATHS · permitAll)
+    F->>C: 통과 (SecurityPaths.PUBLIC · permitAll)
     C->>S: login()
     S->>D: findByProviderAndEmail(HARUCUT, email) + BCrypt 대조
     D-->>S: User
     Note over S: access(30분) 서명 — role · status를 클레임에 담는다<br/>refresh 서명
-    S->>R: SET REFRESH_TOKEN:USER:{publicId} = refresh (TTL)
+    S->>R: EVAL refresh-create.lua — REFRESH_TOKEN:USER:{publicId}:{sessionId} = refresh (TTL)<br/>+ 세션 목록 ZSET (기기당 하나, 사용자당 최대 10개)
     C-->>B: 200 + Set-Cookie: accessToken, refreshToken
 
     Note over B,D: ② 보호 API — 매 요청 DB 조회가 없다
@@ -76,7 +76,7 @@ sequenceDiagram
 
     Note over B,D: ③ 재발급 — 여기서만 Redis와 DB를 다시 본다
     B->>F: POST /api/harucut/reissue (Cookie: refreshToken)
-    Note over F: 만료된 access가 함께 와도<br/>PUBLIC_PATHS라서 401 대신 통과
+    Note over F: 만료된 access가 함께 와도<br/>공개 경로라서 401 대신 통과
     F->>C: 통과
     C->>S: reissue(refreshToken)
     S->>R: EVAL refresh-rotate.lua<br/>(제시 토큰 vs 저장 토큰, grace 10초)
@@ -85,7 +85,7 @@ sequenceDiagram
         S->>D: findByPublicId — role · status 최신값을 다시 읽음
         C-->>B: 200 + Set-Cookie 2장
     else NO_SESSION 또는 REUSE
-        Note over R: REUSE면 세션 키를 DEL — 탈취 의심이니 전부 끊는다
+        Note over R: REUSE면 그 기기 세션만 DEL — 다른 기기는 그대로다
         R-->>S: 실패
         C-->>B: 401 AUTH-011 → 재로그인
     end
@@ -94,24 +94,19 @@ sequenceDiagram
 **읽어야 할 것 셋**
 
 1. **②에 `D`로 가는 화살표가 없다.** role·status를 access 클레임에 실었기 때문이다.
-   대가는 **권한 변경이 최대 30분 늦게 반영된다** — 차단(BLOCKED)이 즉시 안 먹는다.
+   대가는 **일반 API에서 권한 변경이 최대 30분 늦게 반영된다**는 것이다. 관리·사진·행사 경로는
+   `AccountStateInterceptor`가 DB의 지금 상태를 다시 보므로 정지가 바로 먹는다(`SecurityPaths.ACCOUNT_CHECKED`).
    단, **없어진 것은 인증 필터 구간의 조회다.** 예로 든 `/api/auth/user/...` 같은 API는
    서비스 계층에서 여전히 `publicId`로 User를 읽는다. 요청 전체가 조회 0이 되는 건
    `/auth/status`·`logout`처럼 서비스가 User를 필요로 하지 않는 경로뿐이다.
-   (그리고 지금은 `BLOCKED`로 전환하는 코드 자체가 없어서 이 30분 대가를 치를 일이 아직 없다.)
 2. **이 그림 안에서는 ①과 ③만 Redis를 쓴다.** refresh는 서버가 취소할 수 있어야 하니 상태가 필요하고,
    access는 그럴 필요가 없어서 무상태다. 이 비대칭이 설계의 중심이다.
-   (그림 밖의 로그아웃·비밀번호 재설정·탈퇴도 refresh 세션 키를 지우므로 Redis를 쓴다.)
+   (그림 밖의 로그아웃은 그 기기 세션만, 비밀번호 변경·재설정·탈퇴·관리자 정지는 모든 기기 세션을 지우므로 Redis를 쓴다.)
 3. **③에서 `D`를 다시 읽는 이유가 ②에 화살표가 없는 이유와 짝이다.**
    재발급이 클레임을 갱신할 수 있는 유일한 지점이다.
 
 이 그림은 ②의 실패를 401 하나로 뭉뚱그렸다. 인증은 됐는데 **등급이 모자라서** 나는 403이 어디서
 만들어지는지, 그게 관리자 API의 403과 왜 다른 경로인지는 [`auth-flow.md`](auth-flow.md)의 "빠져나가는 지점"에 있다.
-
-> ⚠️ **`auth-flow.md`는 이 결정 이전 상태에 멈춰 있다.** 필터가 `loadUserByPublicId`를 부른다고 서술하지만
-> 그런 메서드는 코드에 없고, "`AccessDeniedHandler`를 등록하지 않았다"고 단언하지만 `SecurityConfig`가 등록했다.
-> 그래서 그 문서의 "빠져나가는 지점 **세** 곳"은 코드 기준으로는 **네** 곳이다(`anyRequest().hasAnyRole(...)`이
-> 만드는 필터 레벨 403 경로가 빠졌다). 읽기 전에 그 문서를 먼저 고칠 것.
 
 ---
 
@@ -123,6 +118,8 @@ sequenceDiagram
 실패 경로의 `CustomOAuth2FailureHandler`까지 세면 넷이다.
 그래서 세로줄을 "우리 코드"가 아니라 **Security의 확장 지점** 기준으로 골랐다.
 Redis는 화살표 하나뿐이라 주석으로 내렸다.
+이 그림은 **웹** 로그인이다. 앱(`client=app`)은 쿠키가 WebView로 넘어가지 않아서 성공 핸들러가 일회용 코드를 앱 스킴으로
+돌려주고, 앱이 `POST /api/harucut/oauth2/exchange`로 바꾼다(PKCE, ADR-0011).
 
 ```mermaid
 sequenceDiagram
@@ -206,9 +203,10 @@ sequenceDiagram
         R-->>A: 실패
         A-->>B: 429 요청 과다
     else 획득
-        A->>D: existsByProviderAndEmail(HARUCUT, email)
+        A->>D: findByProviderAndEmail(HARUCUT, email)
         Note over A,D: 없으면 USER_NOT_FOUND — 소셜 가입자는 여기서 걸린다
-        A->>R: SET email:reset:code:{email} = 6자리 (TTL 5분)
+        Note over A: 코드는 입력한 주소가 아니라 계정에 저장된 주소로 보낸다
+        A->>R: SET email:reset:code:{계정 주소} = 6자리 (TTL 5분)
         A->>M: 재설정 코드 메일 (HTML 템플릿, MailTemplate)
         alt 발송 실패
             A->>R: DEL 쿨다운 — 못 받았으니 60초 안 기다리게 풀어준다
@@ -220,40 +218,40 @@ sequenceDiagram
     Note over B,M: ② 코드 검증 — 코드를 토큰으로 바꾼다
     B->>A: POST /reset/password/verification {email, code}
     A->>R: GET 코드 → 대조 → DEL
-    Note over A,R: 맞으면 코드는 즉시 소멸 — 한 번만 쓰인다
-    A->>R: SET reset:token:{uuid} = email (TTL 10분)
+    Note over A,R: 맞으면 코드는 즉시 소멸 — 한 번만 쓰인다.<br/>10분에 5번 넘게 틀려도 소멸한다
+    A->>R: SET reset:token:{uuid} = publicId (TTL 10분)
     A-->>B: 200 { resetToken }
 
     Note over B,M: ③ 변경
     B->>A: PATCH /reset/password {resetToken, newPassword}
     A->>R: GETDEL reset:token:{uuid}
     Note over A,R: 읽기와 삭제가 한 명령 — 동시 요청 둘 중 하나만 이긴다
-    R-->>A: email (없으면 401 INVALID_TOKEN)
-    A->>D: BCrypt 인코딩 → changePassword
-    A->>R: DEL REFRESH_TOKEN:USER:{publicId}
-    Note over A,R: 비밀번호를 바꿨으니 기존 세션을 전부 끊는다
+    R-->>A: publicId (없으면 401 INVALID_TOKEN)
+    A->>R: EVAL refresh-revoke-all.lua
+    Note over A,R: 비밀번호를 바꾸니 모든 기기 세션을 끊는다
+    A->>D: BCrypt 인코딩 → changePassword (커밋)
     A-->>B: 200
 ```
 
 **읽어야 할 것 셋**
 
-1. **DB는 두 번만 나온다** — 존재 확인과 최종 변경. 세 요청을 잇는 신원은 전부 Redis에 있고,
+1. **세 요청을 잇는 신원은 전부 Redis에 있다.** DB는 계정 조회와 최종 변경에만 쓰고,
    TTL이 곧 만료 정책이다(코드 5분, 토큰 10분). 서버 재시작에도 흐름이 안 끊긴다.
 2. **코드는 `DEL`, 토큰은 `GETDEL`이다.** 토큰만 원자적인 이유는 마지막 단계가
    **비밀번호를 실제로 바꾸기** 때문이다 — 같은 토큰으로 두 번 들어오면 안 된다.
 3. **③이 refresh 세션을 지운다.** 이게 없으면 "비밀번호를 바꿨는데 탈취자는 계속 로그인 상태"가 된다.
-   비밀번호 변경이 세션 무효화와 한 트랜잭션에 묶여야 하는 이유다.
+   Redis는 DB 트랜잭션에 참여하지 않는다 — 세션을 먼저 끊으므로, 뒤의 커밋이 실패하면 비밀번호는 그대로인 채 로그아웃만 된다(안전한 쪽).
 
 > **판단할 것 —** ①에서 미가입 이메일에 `USER_NOT_FOUND`를 그대로 돌려준다.
-> 즉 **어떤 이메일이 가입돼 있는지 확인할 수 있다.** 쿨다운은 이메일별이라 여러 주소를 동시에 물으면
-> 제한이 안 걸린다. 안 알려주고 200을 주면(있든 없든 같은 응답) 열거를 막지만,
+> 즉 **어떤 이메일이 가입돼 있는지 확인할 수 있다.** 쿨다운은 이메일별이지만 IP별 상한(10분 5건, `AuthRateLimits`)이
+> 여러 주소를 빠르게 묻는 것은 막는다. 안 알려주고 200을 주면(있든 없든 같은 응답) 열거를 막지만,
 > 사용자는 "메일이 왜 안 오지"를 스스로 알아내야 한다. 지금은 UX 쪽을 택한 상태 — 의도한 것인지 확인 필요.
 
 ---
 
 ## 4. 네컷 합성 (Lambda)
 
-세로줄 기준은 **프로세스와 큐의 경계**다. 요청 스레드(API), 다른 프로세스(Lambda),
+세로줄 기준은 **프로세스와 큐의 경계**다. 요청 스레드(API), 접수 전용 스레드(Worker), 다른 프로세스(Lambda),
 그 사이를 잇는 큐(SQS), 큐를 읽는 전용 스레드(Consumer)가 각각 별개 줄이라야
 "접수와 완료가 다른 줄에서 일어난다"가 그림에 보인다.
 결정 배경은 `decisions.md` 2026-08-17 «네컷 합성을 프론트에서 백엔드로 옮긴다»,
@@ -265,25 +263,27 @@ sequenceDiagram
     participant FE as 브라우저
     participant API as ComposeController<br/>ComposeService
     participant DB as DB<br/>(compose_job · user_media)
+    participant W as ComposeWorker<br/>(접수 전용 스레드 4)
     participant L as Lambda<br/>ComposeHandler
     participant S3 as S3
     participant Q as SQS<br/>harucut-compose-result
-    participant C as ComposeResultConsumer<br/>(전용 스레드 · 롱폴링)
+    participant C as ComposeResultConsumer<br/>(전용 스레드 2 · 롱폴링)
 
     Note over FE,S3: ① 원본 업로드 — 파일은 서버를 거치지 않는다
     FE->>API: POST /files/presigned-upload
     API-->>FE: presigned PUT URL (크기 · 타입이 서명에 박힘)
     FE->>S3: PUT 사진 4장 + 프론트가 구운 텍스트 레이어 PNG
 
-    Note over FE,L: ② 접수 — invoke가 수십 ms라 요청 스레드에서 바로 부른다
+    Note over FE,L: ② 접수 — 요청 스레드는 커밋까지만 한다
     FE->>API: POST /media/compose<br/>{frameId, sourceKeys, idempotencyKey}
-    Note over API: 멱등 재생 · 소유권 검사 · Frame → ComposeSpec 조립
-    API->>DB: Job INSERT (PENDING)
-    Note over API,DB: 커밋 — 여기부터 AFTER_COMMIT 리스너
-    API->>DB: claim — started_at 도장 (조건부 UPDATE)
-    API->>L: invoke EVENT<br/>{jobId, bucket, spec, sourceKeys, resultKey, thumbnailKey}
-    L-->>API: 202 — "접수했다"는 뜻일 뿐 결과가 아니다
+    Note over API: 멱등 재생(다른 요청이면 409) · 소유권 검사 · Frame → ComposeSpec 조립 · 10분당 상한
+    API->>DB: Job INSERT (PENDING) + 원본 24시간 삭제 예약 해제
+    Note over API,DB: 커밋 — AFTER_COMMIT 리스너가 전용 스레드에 넘긴다
     API-->>FE: 202 {jobId, PENDING}
+    API--)W: ComposeRequestedEvent
+    W->>DB: claim — started_at 도장 · 시도 번호 +1 (조건부 UPDATE, REQUIRES_NEW)
+    W->>L: invoke EVENT<br/>{jobId, bucket, spec, sourceKeys, resultKey, thumbnailKey, outputFormat, attemptNo, contract …}
+    L-->>W: 202 — "접수했다"는 뜻일 뿐 결과가 아니다
 
     loop 프론트는 그동안 폴링
         FE->>API: GET /media/compose/{jobId}
@@ -292,8 +292,8 @@ sequenceDiagram
 
     Note over L,S3: ③ 실행 — 우리 스레드는 여기 없다 (실측 8.3초 중 7.9초가 이 구간)
     L->>S3: GET 원본 + 프레임 자산
-    Note over L: FourcutRenderer — 배경 → 사진(cover) → 레이어(zIndex↑) → 누끼<br/>PNG 원본과 512px JPEG 썸네일을 한 캔버스에서 함께
-    L->>S3: PUT job-{id}.png · job-{id}-thumb.jpg
+    Note over L: FourcutRenderer — 배경 → 사진(cover) → 레이어(zIndex↑) → 누끼<br/>JPEG q0.90 결과와 512px JPEG 썸네일을 한 캔버스에서 함께
+    L->>S3: PUT job-{id}.jpg · job-{id}-thumb.jpg
 
     Note over L,C: ④ 통지 — requestPayload에 우리가 보낸 jobId가 그대로 실려 온다
     L->>Q: Destination {condition, requestPayload, responsePayload}
@@ -301,10 +301,11 @@ sequenceDiagram
     Q-->>C: 통지
 
     alt condition = Success
-        C->>DB: UserMedia INSERT + Job DONE (completeJob 한 트랜잭션에서 함께)
-        C->>S3: 원본 4장 DELETE (이 커밋 후에)
+        Note over C: 출력 계약 2면 S3에 저장된 한 쌍의 체크섬을 먼저 대조한다 (ADR-0013)
+        C->>DB: Job DONE(조건부 UPDATE)을 이긴 쪽만 UserMedia INSERT — 한 트랜잭션
+        C->>S3: 원본 4장 DELETE (이 커밋 후에, 삭제 전용 스레드)
     else condition = RetriesExhausted
-        C->>DB: Job FAILED(errorType: errorMessage)
+        C->>DB: 지금 시도 번호와 같을 때만 Job FAILED
     else 그 밖 (EventAgeExceeded 등)
         Note over C: 아무것도 하지 않는다 — PENDING 그대로 둔다
     end
@@ -316,9 +317,12 @@ sequenceDiagram
 
 **읽어야 할 것 넷**
 
-1. **`API → L` 화살표가 커밋 이후다.** 커밋 전에 부르면 아직 보이지 않는 Job에
+1. **`W → L` 화살표가 커밋 이후다.** 커밋 전에 부르면 아직 보이지 않는 Job에
    결과를 쓰려다 깨진다. `@TransactionalEventListener(AFTER_COMMIT)`가 그 순서를 강제한다.
-2. **`L → API`의 202는 완료 통지가 아니다.** 예전에는 이 응답 하나가 완료를 뜻해서
+   리스너 안에서 바로 부르지 않고 전용 스레드로 넘기는 이유는 그 단계가 아직 트랜잭션 커넥션을 쥐고 있기 때문이다 —
+   거기서 `claim`(REQUIRES_NEW)이 커넥션을 하나 더 달라고 하면 풀이 서로를 기다리며 멈춘다.
+   큐(1000)가 차면 버리고, 버린 것은 아래 재실행 배치가 줍는다.
+2. **`L → W`의 202는 완료 통지가 아니다.** 예전에는 이 응답 하나가 완료를 뜻해서
    콜백도 큐도 필요 없었는데, 대신 **스레드가 8.3초를 붙잡고 있었다.**
    비동기로 바꾸면서 그 스레드가 풀렸고, 그 값으로 SQS 한 줄이 늘었다.
 3. **`claim`이 invoke보다 먼저다.** 순서가 반대면 통지가 먼저 돌아와,
@@ -335,13 +339,17 @@ sequenceDiagram
     participant DB as DB
     participant L as Lambda
 
-    R->>DB: findStalled — PENDING & started_at < now - 10분
+    R->>DB: 시도 4회 또는 총 90분을 넘긴 작업 → FAILED(DISPATCH_EXHAUSTED)
+    R->>DB: findStalled — PENDING & 아직 안 던졌거나 다음 시도 시각이 지남
     Note over R,DB: 여기 걸리는 세 경우<br/>① 커밋했는데 invoke 전에 서버 사망 — 이중 쓰기라 SQS로도 안 닫힌다<br/>② 통지가 EventAgeExceeded 였다 — 소비자가 일부러 PENDING으로 뒀다<br/>③ 통지 처리가 계속 실패해 DLQ로 샜다
-    R->>DB: claim — started_at 갱신 (경합하면 여기서 한쪽만 이긴다)
+    R->>DB: claim — started_at 갱신 · 시도 번호 +1 (경합하면 여기서 한쪽만 이긴다)
     R->>L: invoke EVENT 다시
 ```
 
-**10분이라는 숫자는 임의가 아니다.** Lambda 비동기 이벤트 수명(5분) + 함수 타임아웃(60초) + 여유다.
+간격은 10 → 20 → 30분으로 늘고(`ComposeRetryPolicy`), 횟수·총 기한을 넘기면 최종 실패로 끝낸다 —
+끝없이 다시 던지면 Lambda 비용이 나가고 행사 이용권 예약이 돌아오지 않는다.
+
+**시작 간격 10분은 임의가 아니다.** Lambda 비동기 이벤트 수명(5분) + 함수 타임아웃(60초) + 여유다.
 이보다 짧으면 **아직 Lambda 큐에 살아 있는 이벤트를 다시 던지게 된다.**
 
 `EventAgeExceeded`에서 소비자가 아무것도 하지 않는 것이 이 설계의 핵심이다.
@@ -349,7 +357,7 @@ sequenceDiagram
 2026-08-21 측정에서 429 `Rate Exceeded`가 정확히 그렇게 죽었다(18건 중 8건).
 
 > **로컬·테스트에도 인프로세스 실행기가 없다.** `InProcessComposeExecutor`는 비동기 전환과 함께
-> 지웠다 — `ComposeExecutor.execute()`가 "다 그렸다"(인프로세스)와 "접수했다"(Lambda)라는
+> 지웠다 — 실행기의 `execute()`가 "다 그렸다"(인프로세스)와 "접수했다"(Lambda)라는
 > 두 계약을 갖게 되기 때문이다. 그래서 **합성은 로컬에서도 실제 AWS를 거친다.**
 > 픽셀 검증은 `compose-core`의 `FourcutRendererTest`, 다운로드·렌더·업로드 글루는
 > `compose-lambda`의 `ComposeHandlerTest`가 덮는다.
@@ -359,8 +367,8 @@ sequenceDiagram
 ## 5. S3 삭제 (커밋 후)
 
 가장 짧지만 **"왜 커밋 후인가"는 시퀀스로 보여줄 때 제일 빠르다.**
-`S3Deleter`는 발행만 하고 아무것도 지우지 않으므로 주석으로 내렸다.
-아래는 미디어 삭제 기준이지만, 프레임 삭제·프레임 자산 교체도 **같은 장치**를 쓴다.
+`S3Deleter`는 예약 행을 남기고 이벤트를 발행할 뿐 직접 지우지 않으므로 주석으로 내렸다.
+아래는 미디어 삭제 기준이지만, 프레임·행사·합성 원본·탈퇴도 **같은 장치**를 쓴다.
 
 ```mermaid
 sequenceDiagram
@@ -368,23 +376,28 @@ sequenceDiagram
     participant B as 브라우저
     participant S as 도메인 서비스<br/>(UserMedia · Frame)
     participant DB as DB
-    participant L as S3DeleteListener<br/>(AFTER_COMMIT)
+    participant L as S3DeleteListener<br/>(AFTER_COMMIT → s3-delete 스레드)
+    participant R as S3DeletionRetrier<br/>(5분 주기)
     participant S3 as S3
 
     B->>S: DELETE /media/{mediaId}
     S->>DB: 소유자 조건으로 조회 (남의 것 · 없는 것 모두 404)
-    Note over S: s3Deleter.deleteAfterCommit(Arrays.asList(s3Key, thumbnailKey))<br/>Collection 하나를 받는다 (썸네일이 null인 옛 행 때문에 List.of가 아니다)<br/>uploads/ 아래 관리 key만 걸러 이벤트 등록 — 이 시점에 지워지는 것은 없다
-    S->>DB: row DELETE
+    Note over S: s3Deleter.deleteAfterCommit(Arrays.asList(s3Key, thumbnailKey))<br/>uploads/ 아래 관리 key만 거른다 — 이 시점에 지워지는 것은 없다
+    S->>DB: s3_deletion 예약 행 INSERT + row DELETE (한 트랜잭션)
 
     alt 커밋 성공
-        S->>L: S3DeleteEvent 발화
+        S--)L: S3DeleteEvent — 전용 스레드 큐에 넘기고 끝
+        S-->>B: 200
         loop key마다
             L->>S3: DeleteObject
-            Note over L: 실패해도 예외를 안 던진다 — 로그만 남기고 다음 key로<br/>커밋 후 예외는 "지워졌는데 500"이 된다
+            L->>DB: 성공이면 예약 행 DELETE, 실패면 횟수와 다음 시각을 남긴다
         end
-        S-->>B: 200
+        opt 첫 시도가 실패했거나, 큐가 찼거나, 서버가 죽었다
+            R->>DB: 차례가 된 예약 행 100개씩
+            R->>S3: DeleteObject (백오프 5분 → 24시간, 최대 8회)
+        end
     else 롤백
-        Note over L: 리스너가 아예 안 불린다 — 파일은 무사하다
+        Note over L: 예약 행도 함께 사라지고 리스너도 안 불린다 — 파일은 무사하다
         S-->>B: 4xx · 5xx
     end
 ```
@@ -393,22 +406,20 @@ sequenceDiagram
 
 1. **순서를 뒤집을 수 없다.** S3 삭제에는 롤백이 없다. DB 커밋이 진실이 확정되는 유일한 지점이라
    그 뒤로 민다. 반대로 했다면 롤백된 요청이 파일만 지우고 가는 사고가 난다.
-2. **실패를 삼키는 방향이 한쪽으로 정해져 있다.** 고아 파일(스토리지 비용) vs 사용자에게 보이는 500 —
-   전자를 택했다. 그래서 `catch`가 key 단위로 들어가 있다(하나 실패해도 나머지는 지운다).
-3. **발행이 트랜잭션 밖이면 리스너가 조용히 안 불린다** (`fallbackExecution` 기본 false).
-   에러도 로그도 없이 파일만 안 지워진다. 즉 `deleteAfterCommit`을 부르는 메서드는 반드시 `@Transactional` 안이어야 한다.
-   ⚠️ **그런데 이 조용한 실패를 잡는 테스트는 지금 없다.** `S3DeleteFlowTest`가 고정하는 것은
-   "커밋 후에만 지워지고 롤백이면 안 지워진다"는 **의미론**이고, 그 테스트는 `TransactionTemplate`으로
-   경계를 스스로 만들기 때문에 **서비스 메서드에서 `@Transactional`이 빠져도 그대로 통과한다.**
-   실질적인 방어선은 `S3Deleter`·`S3DeleteListener`의 주석뿐이다.
+2. **실패해도 잃지 않는다.** 예약 행(`s3_deletion`)이 삭제와 같은 트랜잭션에서 커밋되므로, 첫 시도가 실패하거나
+   서버가 죽어도 재시도 배치가 이어 간다. 8회를 넘기면 더 지우지 않고 남겨 두며 `harucut.s3.deletion.abandoned`
+   지표로 드러난다 — 0이 아니면 `last_error`를 본다. 사용자에게는 어느 경우에도 500이 가지 않는다.
+3. **트랜잭션 밖에서 불러도 결국 지워진다.** 리스너는 안 불리지만(`fallbackExecution` 기본 false) 예약 행이 남아
+   첫 백오프 뒤 배치가 지운다. 2026-08에는 이 경우 조용히 유실됐다 — 예약 행이 그 구멍을 닫았다(V18).
+4. **S3 호출이 커밋한 스레드에 없다.** AFTER_COMMIT 단계는 아직 커넥션을 쥐고 있어서, 거기서 예약 행 정리
+   (REQUIRES_NEW)가 커넥션을 더 달라고 하면 삭제가 몰릴 때 풀이 막힌다. 그래서 전용 스레드 하나로 넘긴다.
+
+같은 표가 "지울 책임"도 맡는다. 합성 원본은 업로드 URL을 내줄 때 24시간 뒤 삭제를 미리 예약하고(`holdForUpload`)
+합성이 접수되면 푼다(`release`) — 올려만 두고 합성하지 않은 원본이 버킷에 남지 않는다. 고정 key에 늦게 끝난 실행이 다시 쓸 수 있는
+결과·썸네일은 한 번 더 지우도록 예약한다(재삭제).
 
 프레임 자산 **교체** 때도 같은 장치가 쓰인다. 다른 점은 넘기는 key가 "삭제 대상 전부"가 아니라
 **"교체로 참조를 잃은 key만"**이라는 것 — 아직 쓰이는 key를 지우면 멀쩡한 프레임이 깨진다.
-
-걸러내기(null·비관리 key·중복)와 이벤트 발행은 storage의 공용 부품 `S3Deleter`가 한다.
-`FrameAssetManager.deleteAfterCommit`은 프레임 쪽 얇은 위임이고, media는 `S3Deleter`를 직접 쓴다.
-**예외가 하나 있다** — `UserExitService`만 `S3Deleter`를 우회해 `ApplicationEventPublisher`로
-`S3DeleteEvent`를 직접 발행한다. 즉 진입점이 완전히 하나로 모이지는 않았다.
 
 ---
 
@@ -417,33 +428,25 @@ sequenceDiagram
 세로줄을 고른 기준은 **커밋 경계**다. 이 흐름의 어려움은 전부 "어디서 커밋하고 어디서 PG를 부르는가"에 있고,
 그게 세 파일에 흩어져 있어 코드로는 안 보인다.
 
-> **2026-11-03 — Spring Batch 를 걷어 냈다**(`docs/decisions.md`). `SubscriptionRenewalScheduler`가 대상 id 를 읽어 건별로
-> 서비스를 부르고, 터진 건은 로그를 남기고 건너뛴다. 아래 그림의 `Spring Batch` 줄은 그 루프로 읽는다 —
-> "같은 runDate 거절"은 없고(앱이 한 대라 하루 한 번 돈다), 커서 대신 id 목록, skip 대신 try/catch 다.
+> Spring Batch 는 2026-11-03 에 걷어 냈다(`decisions.md`). 지금은 `SubscriptionRenewalScheduler`가 대상 id 를 읽어
+> 건별로 서비스를 부르는 루프 둘이다.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant S as 스케줄러<br/>(매일 02:00)
-    participant B as Spring Batch<br/>(Job · Step · 메타테이블)
+    participant S as SubscriptionRenewal<br/>Scheduler (매일 02:00)
     participant P as RenewalPreparation<br/>Service
     participant C as RenewalCharge<br/>(Service · TransactionService)
     participant G as PG<br/>(PaymentGateway)
     participant DB as DB<br/>(구독 · 주문 · 결제)
 
-    S->>B: start(subscriptionRenewalJob, runDate=오늘)
-    opt 같은 runDate의 인스턴스가 이미 있음
-        B-->>S: AlreadyComplete · AlreadyRunning → 기동 무시
-        Note over S,B: ⚠️ 이 방어는 현재 한 프로세스 안에서만 성립한다 —<br/>JobRepository가 인메모리라서(아래 참조) 서버가 두 대면 둘 다 돈다
-    end
-
-    Note over B,DB: 1스텝 renewalPrepareStep — 누구에게 청구할지 정하고 커밋한다
-    B->>DB: 커서 조회: ACTIVE · PAST_DUE 중<br/>주기 종료가 오늘 00:00 이전(같은 시각 포함)
-    loop 구독 한 건씩 (chunk 1)
-        B->>P: prepare(subscriptionId, baseTime)
-        alt 예약 쿠폰이 있다
-            P->>DB: activateGrant + 쿠폰 REDEEMED + 예약 해제
-            Note over P: 이번 주기는 청구하지 않는다 — 돈 대신 쿠폰으로 넘어간다
+    Note over S,DB: 1단계 준비 — 누구에게 청구할지 정하고 커밋한다
+    S->>DB: findRenewableIds: 웹 결제 구독 중 ACTIVE · PAST_DUE 이고<br/>주기 종료가 오늘 00:00 이전(같은 시각 포함)
+    loop 구독 한 건씩 (건별 트랜잭션)
+        S->>P: prepare(subscriptionId, baseTime)
+        P->>DB: 구독 행을 잠그고 같은 조건을 다시 본다
+        alt 그사이 스토어 등록·갱신이 커밋됐다
+            Note over P: 청구 없이 건너뛴다
         else 결과 미확정 주문이 있다 (CREATED · IN_PROGRESS)
             Note over P: 모르면 다시 긁지 않는다 — 건너뛰고 수동 확인 대상
         else 오늘 키가 이미 있다 (renewal:{구독id}:{yyyyMMdd})
@@ -453,20 +456,20 @@ sequenceDiagram
         else 정상
             P->>DB: PaymentOrder(RENEWAL, CREATED) INSERT
         end
-        Note over B,P: 건별 실패는 skip — 한 건이 죽어도 배치는 계속 간다
+        Note over S,P: 터진 건은 로그를 남기고 건너뛴다 — 한 건이 죽어도 계속 간다
     end
 
-    Note over B,G: 2스텝 renewalChargeStep — 이 스텝만 트랜잭션 매니저를 주지 않는다
-    B->>DB: 커서 조회: RENEWAL이면서 CREATED인 주문
-    loop 주문 한 건씩 (chunk 1)
-        B->>C: charge(orderId, baseTime)
+    Note over S,G: 2단계 청구 — 이 루프에는 트랜잭션이 없다
+    S->>DB: RENEWAL이면서 CREATED인 주문 id
+    loop 주문 한 건씩
+        S->>C: charge(orderId, baseTime)
         C->>DB: markCharging — 주문에 IN_PROGRESS 도장을 찍고 커밋
         alt 카드 · 사용자가 그 사이 사라졌다
             C->>DB: 주문 FAILED + 구독 PAST_DUE
             Note over C: 시도조차 하지 않는다
         else 도장 성공
-            C->>G: charge(빌링키, 주문 publicId, 금액,<br/>주문명 "{등급} 구독 갱신", 고객키 = 사용자 publicId)
-            Note over C,G: 여기가 트랜잭션 밖이다.<br/>청크가 트랜잭션을 열면 PG 응답을 기다리는 몇 초 동안<br/>DB 커넥션을 물고 있게 된다
+            C->>G: charge(빌링키, 주문 publicId, 금액,<br/>주문명 "{등급} 구독 갱신", 고객키)
+            Note over C,G: 여기가 트랜잭션 밖이다.<br/>안이면 PG 응답을 기다리는 동안 DB 커넥션을 물고 있게 된다
             G-->>C: 승인 또는 실패
             alt 승인 (success=true 이고 pgTransactionId 있음)
                 C->>DB: Payment 승인 + 주문 PAID + 구독 renew(+1개월)
@@ -482,26 +485,21 @@ sequenceDiagram
 
 1. **PG 화살표가 어느 커밋 사이에 떠 있다.** 이 흐름의 커밋은 셋이다 —
    준비 커밋 → 도장 커밋 → 결과 커밋. PG 호출은 2번과 3번 **사이**, 즉 트랜잭션 밖에 있다.
-   그러려고 `renewalChargeStep`에는 트랜잭션 매니저를 **일부러 주지 않았다.**
-   코드에 "없는 것"이라 주석이 없으면 안 보이는 결정이라, 그 자리에 세 줄 주석으로 남겨뒀다
-   (`SubscriptionRenewalJobConfig`의 `renewalChargeStep` 바로 위).
+   `RenewalChargeService.charge`에 `@Transactional`이 **없는 것**이 그 장치다. 붙이면 도장과 결과가 한 커밋이 되고
+   PG 응답을 기다리는 동안 커넥션을 문다.
 2. **`IN_PROGRESS` 도장의 쓸모가 둘이다.** 하나는 프로세스가 PG 호출 중에 죽었을 때
-   "긁었는지 모르는 건"을 식별하는 표식이고, 둘은 2스텝 reader가 `CREATED`만 읽으므로
-   **자동으로 재시도 대상에서 빠지는** 것이다. 다음 날 1스텝이 그 주문을 보고 새 청구를 막는다.
-3. **한 건의 실패가 배치를 멈추지 않는다.** 두 스텝 모두 `AlwaysSkipItemSkipPolicy`다.
-   다만 **두 스텝의 실패 모양이 다르다.** 1스텝은 skip되며 경고 로그가 남는다.
-   2스텝은 청크 롤백 뒤 재스캔으로 처리되는데, 재시도에서 `markCharging`이 `IN_PROGRESS` 도장을 보고
-   아무것도 하지 않아 **"성공"으로 끝난다** — skip 카운트도 0이고 skip 로그도 안 남는다.
-   흔적은 롤백 1회와 `IN_PROGRESS`로 남은 주문뿐이다.
+   "긁었는지 모르는 건"을 식별하는 표식이고, 둘은 2단계가 `CREATED`만 읽으므로
+   **자동으로 재시도 대상에서 빠지는** 것이다. 다음 날 1단계가 그 주문을 보고 새 청구를 막는다.
    **같은 주문이 PG로 두 번 나가지 않는 보장이 바로 여기서 나온다.**
+3. **한 건의 실패가 배치를 멈추지 않는다.** 두 루프 모두 건별 `try/catch`로 경고 로그를 남기고 다음 건으로 간다.
 
-> **JobRepository 문제는 2026-11-03 Spring Batch 를 걷어 내면서 사라졌다.** 실행 이력은 로그뿐이고,
-> **중복 기동을 막는 것은 여전히 "서버가 한 대"라는 사실이다**(`deploy/prod/compose.yml`). 두 대가 되면 잠금(ShedLock 등)이 필요하다.
+> **중복 기동을 막는 것은 "서버가 한 대"라는 사실뿐이다**(`deploy/prod/compose.yml`). 실행 이력도 로그뿐이다.
+> 두 대가 되면 잠금(ShedLock 등)이 필요하다.
 
 > **여기서 결정되지 않은 것 —** `IN_PROGRESS`로 남은 주문을 누가 치우는가.
-> 지금은 아무도 안 치운다. 다음 날 1스텝이 "미확정 주문 있음"으로 **건너뛰기만** 하므로,
+> 지금은 아무도 안 치운다. 다음 날 1단계가 "미확정 주문 있음"으로 **건너뛰기만** 하므로,
 > 사람이 PG 콘솔을 보고 손으로 정리하기 전까지 그 사용자는 갱신이 영구히 멈춘다.
-> 웹훅이 붙으면 이 자리가 자동으로 메워진다 — 그래서 웹훅 설계가 이 그림과 한 묶음이다.
+> 웹훅은 구현됐지만(`WebhookService`) 계약 결제만 대조하고 개인 갱신 주문은 건드리지 않아서 이 자리는 여전히 비어 있다.
 
 ---
 
@@ -509,15 +507,15 @@ sequenceDiagram
 
 시점이 둘로 갈리는 흐름이라 시퀀스가 잘 맞는다. 사용자가 누르는 순간(soft)과
 7일 뒤 배치가 실제로 지우는 순간(hard)이 한 그림에 들어가고, 그 사이에 취소 분기가 있다.
-도메인 핸들러 여섯은 한 줄로 합쳤다 — 서로 다른 일을 하지만 **호출 규약이 같다.**
+도메인 핸들러 일곱은 한 줄로 합쳤다 — 서로 다른 일을 하지만 **호출 규약이 같다.**
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant B as 브라우저
-    participant BAT as 스케줄러 · Batch<br/>(매일 01:00)
+    participant BAT as UserDeletionScheduler<br/>(매일 01:00)
     participant X as UserExitService
-    participant H as 도메인 삭제 핸들러 6<br/>(frame · media · coupon<br/>payment · subscription · terms)
+    participant H as 도메인 삭제 핸들러 7<br/>(asset · frame · media · payment<br/>push · subscription · terms)
     participant DB as DB
     participant K as 소셜 제공자<br/>(카카오 unlink)
     participant S3 as S3
@@ -525,34 +523,35 @@ sequenceDiagram
     Note over B,S3: ① 탈퇴 요청 — 지우지 않고 표시만 한다. 진입점이 둘이다
     B->>X: DELETE /api/harucut/exit
     Note over X: 또는 네이버 인바운드 웹훅<br/>POST /api/oauth2/unlink/naver (permitAll)<br/>— 같은 requestExit를 부른다
-    X->>DB: userStatus = DELETED_REQUESTED, deleteRequestedAt = now
-    Note over X: refresh 세션 폐기(Redis) — 다시 로그인해야 들어온다
+    X->>DB: 조직 공간의 마지막 OWNER면 거절(MEMBER-004)<br/>아니면 userStatus = DELETED_REQUESTED, deleteRequestedAt = now
+    Note over X: 모든 기기의 refresh 세션 폐기(Redis) — 다시 로그인해야 들어온다
     X-->>B: 200 + 쿠키 2장 만료
     Note over B,DB: 이 순간부터 authority는 ROLE_DELETED_REQUESTED 하나뿐이라<br/>일반 API가 전부 403이 된다 (auth-flow.md 탈출구 3)
 
     Note over B,S3: ② 유예 7일 안에 마음이 바뀌면
     B->>X: POST /api/harucut/reactivate
     Note over X: 전역 인가는 authenticated()로 열어두고<br/>등급 검사는 @PreAuthorize("hasRole('DELETED_REQUESTED')")가 한다
-    X->>DB: userStatus = ACTIVE
+    X->>DB: userStatus = ACTIVE (정지된 채 탈퇴를 요청했으면 BLOCKED로 돌아간다)
     Note over X,B: refresh를 폐기하므로 재로그인이 필요하다 —<br/>기존 access 토큰의 클레임은 아직 DELETED_REQUESTED다
     X-->>B: 200
 
     Note over BAT,S3: ③ 7일이 지나면 배치가 실제로 지운다
-    BAT->>DB: 커서 조회: DELETED_REQUESTED이고<br/>deleteRequestedAt < (배치 실행일 00:00 − 7일)
+    BAT->>DB: 대상 id 조회: DELETED_REQUESTED이고<br/>deleteRequestedAt < (배치 실행일 00:00 − 7일)
     Note over BAT,DB: 임계값이 날짜 경계라 실제 유예는 7일이 아니라 7~8일이다
-    loop 사용자 한 명씩 (chunk 1)
+    loop 사용자 한 명씩 (exit 하나가 트랜잭션 하나)
         BAT->>X: exit(userId)
-        Note over X: 상태를 다시 확인한다 — 조회와 처리 사이에<br/>취소했을 수 있다
-        X->>H: handleUserDeletion(userId) × 6
-        H->>DB: 프레임(+컴포넌트 먼저) · 미디어(+썸네일) · 합성Job<br/>쿠폰 · 빌링키 · 구독 · 약관동의(+동의 이력) 삭제
+        Note over X: 회원 행을 잠그고 상태를 다시 확인한다 — 조회와 처리 사이에<br/>취소했을 수 있다. 복구도 같은 행을 잠가 둘 중 하나만 이긴다
+        X->>H: handleUserDeletion(userId) × 7
+        H->>DB: 프레임(+컴포넌트 먼저) · 미디어(+썸네일) · 합성Job<br/>자산 · 푸시 기기 · 빌링키 · 구독 · 약관동의(+동의 이력) 삭제
         Note over H,DB: 결제 이력(payment_order · payment)은 남긴다 —<br/>개인정보가 아니라 회계 · 분쟁 대응 기록이다
+        X->>DB: 행사·프로젝트 권한 · 멤버십 · 개인 공간 삭제 (핸들러가 지우는 데이터가 이 공간을 FK로 참조해서 맨 뒤다)
         X->>K: 카카오 unlink (동기 HTTP — 이 트랜잭션 안이다)
-        Note over X,K: 실패하면 OAUTH2_UNLINK_FAILED로 그 사용자만<br/>롤백 · 스킵되고 다음 날 배치가 재시도한다
+        Note over X,K: 실패하면 OAUTH2_UNLINK_FAILED로 그 사용자만<br/>롤백되고 다음 날 배치가 재시도한다
         X->>DB: user 재로드
         Note over X,DB: 핸들러의 벌크 삭제가 영속성 컨텍스트를 비웠다.<br/>재로드 없이 쓰면 익명화가 조용히 증발한다
         X->>DB: user.delete() — 행 삭제가 아니라 익명화
         X->>S3: 프로필 · 프레임 자산 · 미디어 원본 · 썸네일<br/>네컷 결과물 삭제 (커밋 후, 관리 key만)
-        Note over BAT,X: 건별 실패는 skip — 한 명이 막혀도 나머지는 지워진다
+        Note over BAT,X: 건별 실패는 로그만 남기고 건너뛴다 — 한 명이 막혀도 나머지는 지워진다
     end
 ```
 
@@ -560,22 +559,18 @@ sequenceDiagram
 
 1. **①에서 아무것도 지우지 않는다.** 지우는 것은 ③뿐이고 그 사이 유예는 되돌릴 수 있다.
    "탈퇴 API가 데이터를 지운다"고 생각하면 ②가 왜 가능한지 설명이 안 된다.
-   유예는 정확히 7일이 아니라 **7~8일**이다 — 커서 조건이 "요청 시각 + 7일"이 아니라
+   유예는 정확히 7일이 아니라 **7~8일**이다 — 조회 조건이 "요청 시각 + 7일"이 아니라
    "`deleteRequestedAt` < (배치 실행일 00:00 − 7일)"이라, 요청 시각의 시·분이 늦을수록 길어진다.
    실행일이 2030-01-10이면 임계값은 2030-01-03 00:00이고, 01-02 23:00 요청은 약 7.0일 뒤,
    01-03 01:00 요청은 다음 날 배치로 밀려 약 8.0일 뒤에 지워진다.
 2. **user 행은 끝까지 살아남는다.** `delete()`는 삭제가 아니라 익명화다.
    결제 이력의 `user_id`가 계속 유효해야 하기 때문이다 — 사람은 지우고 장부는 남긴다.
-3. **핸들러 여섯이 한 트랜잭션 안에서 돈다.** 각 핸들러의 `@Transactional`은 기본 전파라
-   배치 청크가 연 트랜잭션에 **합류**한다. 즉 한 사용자의 삭제는 전부 되거나 전부 안 된다.
+3. **핸들러 일곱이 한 트랜잭션 안에서 돈다.** 각 핸들러의 `@Transactional`은 기본 전파라
+   `exit()`가 연 트랜잭션에 **합류**한다. 즉 한 사용자의 삭제는 전부 되거나 전부 안 된다.
    S3 삭제 이벤트들이 그 커밋 뒤에 한꺼번에 나가는 것도 같은 이유다 (5번 참조).
 
-> **`exit()`의 `@Transactional`은 지금은 새 경계를 만들지 않는다.** 유일한 호출부가 배치 writer이고
-> writer는 이미 청크 트랜잭션 안에서 돌기 때문에, 이 애너테이션을 떼도 핸들러들은 그 청크 트랜잭션에
-> 합류하고 `AFTER_COMMIT` 리스너도 정상 발화한다. 즉 지금은 **합류할 뿐**이다.
-> 이 애너테이션이 실제로 의미를 갖는 시점은 배치 밖(온라인 API·테스트 등)에서 `exit()`를
-> 직접 부르게 될 때다. 그때 떼면 핸들러별로 트랜잭션이 쪼개져 부분 커밋이 나고,
-> S3 이벤트는 리스너가 아예 안 불린다.
+> **`exit()`의 `@Transactional`을 떼면 안 된다.** 스케줄러 루프에는 트랜잭션이 없어서 이 애너테이션이 유일한 경계다.
+> 떼면 핸들러별로 트랜잭션이 쪼개져 부분 커밋이 난다.
 >
 > **그리고 이 트랜잭션 안에 외부 HTTP 호출이 하나 들어 있다** — 카카오 unlink다.
 > 6번(갱신 배치)에서 "PG 호출을 트랜잭션 밖으로" 원칙을 세워놓고 여기서는 반대로 하고 있다.
@@ -587,9 +582,9 @@ sequenceDiagram
 
 | 흐름 | 왜 아직인가 |
 |------|-------------|
-| PG 웹훅 | 서명 검증은 `PaymentWebhookController`가 `PaymentWebhookVerifier`로 이미 하고, `WebhookService`는 본문 길이만 로그로 찍는 스텁이다. **코드보다 먼저 그려야 할 것** — "웹훅이 먼저냐 승인 응답이 먼저냐", "두 번 오면", "안 오면" 세 갈래를 그림에서 정하지 않으면 코드가 정해버린다. 6번의 `IN_PROGRESS` 고아 문제가 여기서 메워진다 |
+| PG 웹훅 | `WebhookService`가 같은 `webhook-id`를 한 번만 받고, PortOne API로 다시 조회한 결제를 그 증빙을 단 **계약**과 대조한다(ADR-0008 §8). 개인 구독 주문(6번의 `IN_PROGRESS` 고아)은 다루지 않는다 — 그걸 붙일 때 "웹훅이 먼저냐 승인 응답이 먼저냐"부터 그린다. 실제 PG 연동은 미확인이다 |
 | 첫 구독 결제 | 6번과 같은 문제의 온라인 버전(`REQUIRES_NEW` 둘 + 멱등키 재생). 6번과 나란히 놓으면 "왜 배치는 도장을 찍고 온라인은 안 찍나"가 보인다 — 다음 후보 |
-| 쿠폰 등록 | 등록만 그리면 이야기가 끊긴다. 예약 쿠폰의 결말은 6번 1스텝 첫 분기에 있다 |
+| 행사 참가·부스·결과 | 2026-08 이후 생긴 흐름이다. 결정은 ADR-0007·0008·0009에 있고 시퀀스는 아직 없다 |
 | 구독 프로비저닝 | `UserRegisterEvent` → 리스너. 화살표 두 개라 문장 한 줄이 낫다 |
 | 약관 · 공지 CRUD | 분기가 없다. 시퀀스로 얻을 게 없다 |
 
@@ -600,4 +595,4 @@ sequenceDiagram
 | 대상 | 왜 |
 |------|-----|
 | `OrderStatus` | `CREATED → IN_PROGRESS → PAID·FAILED`. 전이가 온라인 결제와 갱신 배치 두 경로에 나뉘어 있어, 어느 상태가 어느 경로에서만 나오는지 코드로는 안 잡힌다 |
-| `SubscriptionStatus` | 전이 메서드가 여섯, 호출부가 넷(결제 · 배치 · 쿠폰 · 구독 API). 그려보면 `expireToFree()`를 부르는 곳이 **만료 배치 하나뿐**이라는 것이 바로 보인다 — 강등 시점이 배치 주기(매일 02:30)에 묶여 있고, 그 공백기를 읽기 시점 `effectiveTier`가 메우고 있다 |
+| `SubscriptionStatus` | 전이가 결제 · 배치 · 구독 API · 스토어 구독에 흩어져 있다. 그려보면 `expireToFree()`를 부르는 곳이 만료 배치와 스토어 구독 둘뿐이라는 것이 보인다 — 웹 구독의 강등 시점은 배치 주기(매일 02:30)에 묶여 있고, 그 공백기를 읽기 시점 `effectiveTier`가 메우고 있다 |

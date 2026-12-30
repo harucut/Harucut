@@ -3,7 +3,6 @@ package com.harucut.common.mail;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -13,13 +12,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class MailTemplateTest {
 
     @Test
-    @DisplayName("두 메일 템플릿 모두 {{code}} 자리가 있고, 그 자리에 코드가 들어간다")
-    void rendersCodeIntoTemplates() {
-        for (String path : List.of("templates/mail/verification-code.html", "templates/mail/password-reset-code.html")) {
-            String html = MailTemplate.render(path, Map.of("code", "A7K2M9"));
+    @DisplayName("코드 메일 템플릿에 {{code}} 자리가 있고, 그 자리에 코드가 들어간다")
+    void rendersCodeIntoTemplate() {
+        String html = MailTemplate.render("templates/mail/code.html", Map.of("code", "A7K2M9"));
 
-            assertThat(html).as(path).contains("A7K2M9").doesNotContain("{{code}}").doesNotContain("th:text");
-        }
+        assertThat(html).contains("A7K2M9").doesNotContain("{{code}}").doesNotContain("th:text");
     }
 
     @Test

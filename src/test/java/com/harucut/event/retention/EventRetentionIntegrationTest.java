@@ -1,14 +1,14 @@
 package com.harucut.event.retention;
 
+import com.harucut.support.EventFixtures;
+import com.harucut.support.EventSetup;
 import com.harucut.support.ComposeFixtures;
-import com.harucut.support.FrameFixtures;
 import com.harucut.asset.entity.Asset;
 import com.harucut.asset.repository.AssetRepository;
 import com.harucut.booth.entity.BoothDevice;
 import com.harucut.booth.repository.BoothDeviceRepository;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
-import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.batch.EventRetentionService;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
@@ -20,8 +20,6 @@ import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.EventService;
 import com.harucut.event.service.PhotoService;
 import com.harucut.event.service.PublicEventService;
-import com.harucut.frame.service.FrameService;
-import com.harucut.frame.service.FrameVersionService;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.enums.ComposeStatus;
 import com.harucut.media.repository.ComposeJobRepository;
@@ -34,13 +32,8 @@ import com.harucut.result.entity.ResultAccess;
 import com.harucut.result.repository.ResultAccessRepository;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
-import com.harucut.storage.util.S3Keys;
-import com.harucut.support.TestEntitlements;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
-import com.harucut.workspace.dto.WorkspaceResponse;
-import com.harucut.workspace.repository.WorkspaceRepository;
-import com.harucut.workspace.service.WorkspaceService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -79,16 +72,12 @@ import static org.mockito.Mockito.times;
 @DisplayName("행사 보관 종료 — 통합")
 class EventRetentionIntegrationTest {
 
+    @Autowired private EventSetup eventSetup;
     @Autowired private EventRetentionService retentionService;
     @Autowired private EventService eventService;
     @Autowired private PhotoService photoService;
     @Autowired private PublicEventService publicEventService;
-    @Autowired private WorkspaceService workspaceService;
-    @Autowired private WorkspaceRepository workspaceRepository;
-    @Autowired private EntitlementRepository entitlementRepository;
     @Autowired private EventRepository eventRepository;
-    @Autowired private FrameService frameService;
-    @Autowired private FrameVersionService frameVersionService;
     @Autowired private ParticipantRepository participantRepository;
     @Autowired private ParticipantSessionRepository sessionRepository;
     @Autowired private ComposeJobRepository composeJobRepository;
@@ -122,6 +111,7 @@ class EventRetentionIntegrationTest {
 
         EventRetentionService.Result result = retentionService.run();
 
+        entityManager.clear();   // 정리는 엔티티를 거치지 않는 UPDATE 다
         assertThat(result.purgedResults()).isEqualTo(1);
         // 정리 때 한 번 예약한다 — 실패하면 삭제 예약 큐(s3_deletion)가 다시 지운다
         then(s3Deleter).should(times(1)).deleteAfterCommit(List.of("uploads/r/old.jpg",
@@ -172,6 +162,10 @@ class EventRetentionIntegrationTest {
         assertThat(sessionRepository.findById(session.getId())).isEmpty();
         assertThat(resultAccessRepository.findAll()).isEmpty();
         assertThat(boothDeviceRepository.findById(device.getId()).orElseThrow().isRevoked()).isTrue();
+
+        entityManager.clear();
+        assertThat(eventRepository.findById(event.getId()).orElseThrow().getCleanedAt()).isNotNull();
+        assertThat(retentionService.run().cleanedEvents()).as("이미 치운 행사는 다시 고르지 않는다").isZero();
     }
 
     @Test
@@ -183,7 +177,7 @@ class EventRetentionIntegrationTest {
         ComposeJob other = composeJobRepository.save(ComposeJob.forParticipant(otherParticipant.getId(), "uploads/events/e2/", 1L,
                 "other", List.of("a", "b", "c", "d"), ComposeFixtures.spec(),
                 second.getId(), null, null, 1L));
-        composeJobRepository.markDone(other.getId(), "uploads/r/other.jpg", ComposeStatus.PENDING, ComposeStatus.DONE);
+        composeJobRepository.markDone(other.getId(), "uploads/r/other.jpg", null, null, ComposeStatus.PENDING, ComposeStatus.DONE);
         entityManager.flush();
         jdbcTemplate.update("update compose_job set created_at = ?, retain_until = ? where compose_job_id = ?",
                 LocalDateTime.now().minusDays(2).minusMinutes(1), LocalDateTime.now().minusDays(1), other.getId());
@@ -262,7 +256,7 @@ class EventRetentionIntegrationTest {
         ComposeJob old = composeJobRepository.save(ComposeJob.forParticipant(campaignParticipant.getId(), "uploads/events/c/", 1L, "c-old",
                 List.of("a", "b", "c", "d"), ComposeFixtures.spec(),
                 campaign.getId(), null, null, 1L));
-        composeJobRepository.markDone(old.getId(), "uploads/r/c-old.jpg", ComposeStatus.PENDING, ComposeStatus.DONE);
+        composeJobRepository.markDone(old.getId(), "uploads/r/c-old.jpg", null, null, ComposeStatus.PENDING, ComposeStatus.DONE);
         entityManager.flush();
         // 오래된 결과 + (게시 뒤 바뀐) 지난 종료 시각 — 그래도 상시 캠페인은 저절로 닫지 않는다
         jdbcTemplate.update("update compose_job set created_at = ?, retain_until = ? where compose_job_id = ?",
@@ -271,6 +265,7 @@ class EventRetentionIntegrationTest {
         entityManager.clear();
 
         EventRetentionService.Result first = retentionService.run();
+        entityManager.clear();
         assertThat(composeJobRepository.findById(old.getId()).orElseThrow().getPurgedAt()).isNotNull();   // 정리는 똑같다
         assertThat(eventRepository.findById(campaign.getId()).orElseThrow().getStatus()).isEqualTo(EventStatus.LIVE);
 
@@ -290,20 +285,12 @@ class EventRetentionIntegrationTest {
     }
 
     private Event publishedEvent(User owner, String slug, EventKind kind) {
-        WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "웨딩홀");
-        TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId());
-        Long frameId = frameService.createFrame(owner.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
-        Long frameVersionId = frameVersionService.publish(owner.getPublicId(), frameId).frameVersionId();
-        EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(),
-                new EventSettings("행사", slug, null, null, null, null, null, null, null, null, null, null, null, kind));
-        eventService.patch(owner.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
-                objectMapper.valueToTree(Map.of(
-                        "resultRetentionDays", 1,
-                        "allowedLayouts", List.of("CLASSIC"),
-                        "frames", List.of(Map.of("frameVersionId", frameVersionId, "layoutType", "CLASSIC", "isDefault", true)),
-                        "consentItems", List.of(Map.of("code", "c", "version", 1, "title", "t", "required", true, "body", "b"))))));
-        eventService.publish(owner.getPublicId(), created.eventId());
-        return eventRepository.findByPublicId(created.eventId()).orElseThrow();
+        String workspaceId = eventSetup.organization(owner, "웨딩홀").workspaceId();
+        Long frameVersionId = eventSetup.publishedFrame(owner, workspaceId).frameVersionId();
+        EventResponse published = eventSetup.publishedEvent(owner, workspaceId,
+                new EventSettings("행사", slug, null, null, null, null, null, null, null, null, null, null, null, kind, null),
+                EventSetup.with(EventFixtures.publishable(frameVersionId), "resultRetentionDays", 1));
+        return eventRepository.findByPublicId(published.eventId()).orElseThrow();
     }
 
     // ── helpers ──────────────────────────────
@@ -316,7 +303,7 @@ class EventRetentionIntegrationTest {
 
     private ComposeJob done(String key, String resultKey, int daysAgo) {
         ComposeJob job = job(key);
-        composeJobRepository.markDone(job.getId(), resultKey, ComposeStatus.PENDING, ComposeStatus.DONE);
+        composeJobRepository.markDone(job.getId(), resultKey, null, null, ComposeStatus.PENDING, ComposeStatus.DONE);
         entityManager.flush();
         LocalDateTime createdAt = LocalDateTime.now().minusDays(daysAgo).minusMinutes(1);
         // 접수 때 굳는 보관 약정 — 지금 행사 보관 일수 기준

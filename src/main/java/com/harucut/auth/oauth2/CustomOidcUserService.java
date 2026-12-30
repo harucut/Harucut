@@ -21,11 +21,17 @@ import java.util.function.BooleanSupplier;
 @RequiredArgsConstructor
 public class CustomOidcUserService implements OAuth2UserService<OidcUserRequest, OidcUser> {
 
-    private final OAuth2UserService<OidcUserRequest, OidcUser> delegate = new OidcUserService();
+    private final OAuth2UserService<OidcUserRequest, OidcUser> delegate = oidcUserService();
     private final SocialLoginService socialLoginService;
     private final KakaoEmailVerifier kakaoEmailVerifier;
     private final HttpServletRequest request;
     private final ObjectMapper objectMapper;
+
+    private static OidcUserService oidcUserService() {
+        OidcUserService service = new OidcUserService();
+        service.setOauth2UserService(SocialLoginHttp.userService());
+        return service;
+    }
 
     @Override
     public @Nullable OidcUser loadUser(OidcUserRequest userRequest) {

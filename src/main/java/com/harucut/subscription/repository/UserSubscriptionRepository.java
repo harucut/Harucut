@@ -23,6 +23,7 @@ public interface UserSubscriptionRepository extends JpaRepository<UserSubscripti
             where s.subscriptionStatus in (com.harucut.subscription.enums.SubscriptionStatus.ACTIVE,
                                            com.harucut.subscription.enums.SubscriptionStatus.PAST_DUE)
               and (s.source is null or s.source = com.harucut.subscription.enums.SubscriptionSource.WEB)
+              and s.autoRenew = true
               and s.currentPeriodEnd is not null
               and s.currentPeriodEnd <= :baseTime
             order by s.id

@@ -4,7 +4,6 @@ import com.harucut.auth.exception.AuthErrorCode;
 import com.harucut.auth.exception.CustomAuthenticationException;
 import com.harucut.common.exception.ErrorCode;
 import com.harucut.common.response.ErrorResponses;
-import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;

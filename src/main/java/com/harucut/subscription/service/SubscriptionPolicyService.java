@@ -3,7 +3,7 @@ package com.harucut.subscription.service;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.frame.policy.FrameSubscriptionPolicy;
 import com.harucut.media.policy.MediaSubscriptionPolicy;
-import com.harucut.subscription.enums.PlanTier;
+import com.harucut.subscription.entity.UserSubscription;
 import com.harucut.subscription.exception.SubscriptionErrorCode;
 import com.harucut.subscription.policy.FrameLimit;
 import com.harucut.subscription.policy.PlanPolicy;
@@ -62,9 +62,6 @@ public class SubscriptionPolicyService implements FrameSubscriptionPolicy, Media
     }
 
     private PlanPolicy resolvePolicy(Long userId) {
-        return userSubscriptionRepository.findByUserId(userId)
-                .map(subscription -> subscription.effectiveTier(LocalDateTime.now(clock)))
-                .orElse(PlanTier.BASIC)
-                .getPolicy();
+        return UserSubscription.effectiveTierOf(userSubscriptionRepository.findByUserId(userId), LocalDateTime.now(clock)).getPolicy();
     }
 }

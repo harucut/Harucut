@@ -58,4 +58,10 @@ class ClientIpResolverTest {
         assertThat(resolver.resolve(request(SECRET, "a".repeat(100)))).isEqualTo(REMOTE);
         assertThat(resolver.resolve(request(SECRET, null))).isEqualTo(REMOTE);
     }
+
+    @Test
+    @DisplayName("비밀이 null 로 들어와도(설정 누락) 빈 비밀과 같다 — 헤더를 믿지 않는다")
+    void nullSecret() {
+        assertThat(new ClientIpResolver(null).resolve(request("", "203.0.113.7"))).isEqualTo(REMOTE);
+    }
 }

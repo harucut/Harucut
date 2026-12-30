@@ -7,7 +7,8 @@ import com.harucut.payment.config.PaymentProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -28,25 +29,34 @@ public class ContractPaymentVerifier {
     private final AuditLogService auditLogService;
     private final PaymentProperties properties;
     private final Clock clock;
+    private final TransactionTemplate transactions;
 
     public ContractPaymentVerifier(ContractRepository contractRepository, ObjectProvider<PortOnePaymentClient> portOneClient,
-                                   AuditLogService auditLogService, PaymentProperties properties, Clock clock) {
+                                   AuditLogService auditLogService, PaymentProperties properties, Clock clock,
+                                   PlatformTransactionManager transactionManager) {
         this.contractRepository = contractRepository;
         this.portOneClient = portOneClient;
         this.auditLogService = auditLogService;
         this.properties = properties;
         this.clock = clock;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
     /** @return 확인하지 못했으면 그 이유. 맞으면(이미 확인된 계약 포함) empty */
-    @Transactional
     public Optional<String> verify(Contract contract) {
-        PortOnePaymentClient client = portOneClient.getIfAvailable();
-        if (client == null) {
-            return Optional.of("PortOne 연동이 꺼져 있습니다(payment.webhook.provider).");
-        }
+        return fetch(contract)
+                .map(payment -> apply(contract, payment))
+                .orElseGet(() -> Optional.of("PortOne 연동이 꺼져 있습니다(payment.webhook.provider)."));
+    }
+
+    /** 이 계약의 증빙 결제를 PortOne 에서 읽는다 — 네트워크 호출이라 트랜잭션 밖에서 부른다. 연동이 꺼져 있으면 empty */
+    Optional<PortOnePaymentClient.PortOnePayment> fetch(Contract contract) {
+        return Optional.ofNullable(portOneClient.getIfAvailable()).map(client -> client.get(contract.getEvidenceReference()));
+    }
+
+    /** 읽어 온 결제를 계약과 대조해 확인 시각을 남긴다 — 호출자 트랜잭션이 있으면 참여한다. @return 맞지 않으면 그 이유 */
+    Optional<String> apply(Contract contract, PortOnePaymentClient.PortOnePayment payment) {
         String paymentId = contract.getEvidenceReference();
-        PortOnePaymentClient.PortOnePayment payment = client.get(paymentId);
         boolean matches = "PAID".equals(payment.status())
                 && Objects.equals(payment.storeId(), properties.portone().storeId())
                 && Objects.equals(payment.totalAmount(), contract.getAmount())
@@ -58,10 +68,12 @@ public class ContractPaymentVerifier {
                     .formatted(payment.status(), payment.totalAmount(), payment.currency()));
         }
         // 조건부 UPDATE — 엔티티를 저장하지 않아 동시에 바뀐 상태 등 다른 열을 덮지 않고, 감사 로그도 한 번만
-        if (contractRepository.markPaymentVerified(contract.getId(), LocalDateTime.now(clock)) == 1) {
-            auditLogService.record(null, contract.getWorkspaceId(), null, "CONTRACT_PAYMENT_VERIFIED", "CONTRACT",
-                    contract.getPublicId(), Map.of("paymentId", paymentId));
-        }
+        transactions.executeWithoutResult(status -> {
+            if (contractRepository.markPaymentVerified(contract.getId(), LocalDateTime.now(clock)) == 1) {
+                auditLogService.record(null, contract.getWorkspaceId(), null, "CONTRACT_PAYMENT_VERIFIED", "CONTRACT",
+                        contract.getPublicId(), Map.of("paymentId", paymentId));
+            }
+        });
         return Optional.empty();
     }
 }

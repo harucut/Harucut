@@ -8,7 +8,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 @Entity
-@Table(name = "user_media")
+@Table(name = "user_media", indexes = @Index(name = "idx_user_media_user_created", columnList = "user_id, created_at"))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class UserMedia extends BaseEntity {
@@ -38,10 +38,6 @@ public class UserMedia extends BaseEntity {
         this.s3Key = s3Key;
         this.thumbnailKey = thumbnailKey;
         this.displayName = displayName;
-    }
-
-    public static UserMedia of(User user, String s3Key, String displayName) {
-        return of(user, s3Key, null, displayName);
     }
 
     public static UserMedia of(User user, String s3Key, String thumbnailKey, String displayName) {

@@ -129,6 +129,38 @@ class OriginCheckFilterTest {
         assertThat(run(cookiePost(path).origin("https://evil.example"))).isTrue();
     }
 
+    @Test
+    @DisplayName("Referer 의 출처는 scheme://host 이고, 기본이 아닌 포트는 붙인다 — 포트가 다르면 다른 출처다")
+    void refererOrigin() throws Exception {
+        assertThat(OriginCheckFilter.originOf("https://harucut.com/frames/1?x=y#top")).isEqualTo("https://harucut.com");
+        assertThat(OriginCheckFilter.originOf("  http://localhost:3000/login ")).isEqualTo("http://localhost:3000");
+        assertThat(OriginCheckFilter.originOf(null)).isNull();
+
+        assertThat(run(cookiePost("/api/frames").referer("https://harucut.com:8443/frames"))).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/frames/1", "harucut.com/frames", "mailto:someone@harucut.com", "https:///no-host", "not a url"})
+    @DisplayName("scheme 이나 host 를 읽을 수 없는 Referer 는 빈 출처 — 목록에 없으니 거절한다")
+    void unreadableRefererIsRejected(String referer) throws Exception {
+        assertThat(OriginCheckFilter.originOf(referer)).isEmpty();
+        assertThat(run(cookiePost("/api/frames").referer(referer))).isFalse();
+    }
+
+    @Test
+    @DisplayName("값이 빈 인증 쿠키는 인증 쿠키로 치지 않고, 빈 Origin·Referer 는 없는 것으로 본다")
+    void blankValues() throws Exception {
+        MockHttpServletRequest blankCookie = new MockHttpServletRequest("POST", "/api/frames");
+        blankCookie.setServletPath("/api/frames");
+        blankCookie.setCookies(new Cookie("accessToken", ""), new Cookie("theme", "dark"));
+        blankCookie.addHeader(HttpHeaders.ORIGIN, "https://evil.example");
+        assertThat(run(blankCookie)).isTrue();
+
+        // 빈 Origin 은 건너뛰고 Referer 로 판정한다
+        assertThat(run(cookiePost("/api/frames").origin(" ").referer("https://evil.example/x"))).isFalse();
+        assertThat(run(cookiePost("/api/frames").origin(" ").referer(" "))).isTrue();
+    }
+
     private static Req cookiePost(String path) {
         return new Req(path).cookie();
     }

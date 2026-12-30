@@ -28,7 +28,8 @@ class FreeCellsGateTest {
         FreeCellsGate off = new FreeCellsGate(false, JsonMapper.builder().build());
         assertThatThrownBy(() -> off.requireRenderable(free)).isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(FrameErrorCode.FREE_CELLS_NOT_RENDERABLE);
-        assertThatThrownBy(() -> off.requireRenderable(freeVersion)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> off.requireRenderable(freeVersion)).isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(FrameErrorCode.FREE_CELLS_NOT_RENDERABLE);
         assertThatCode(() -> off.requireRenderable(fixed)).doesNotThrowAnyException();
         assertThatCode(() -> off.requireRenderable(fixedVersion)).doesNotThrowAnyException();
 

@@ -5,7 +5,7 @@
 기존 Kotlin 구현(`~/Documents/harucut_ktl_be/docs/testing.md`)의 규칙을 Java 스택으로 옮긴 것이다.
 규칙의 **의도**는 그대로 두고, 도구만 바꿨다.
 
-**스택:** JUnit Jupiter 6.0.3 · Mockito 5.23.0 · AssertJ 3.27.7 · Jackson 3.1.4(`tools.jackson`)
+**스택:** JUnit Jupiter 6.0.3 · Mockito 5.23.0 · AssertJ 3.27.7 · Jackson 3.1.8(`tools.jackson`)
 
 ## 도구 대응표
 
@@ -45,6 +45,11 @@
 - Mockito는 **BDD 스타일로 통일** — `given(...).willReturn(...)`, `then(mock).should()`.
   `when(...)`/`verify(...)`와 섞어 쓰지 않는다
 - 도메인 예외는 타입만이 아니라 **에러 코드까지** 확인한다
+- 앱 코드의 시각은 `Clock` 빈으로만 얻는다. 빈은 DB(`datetime(6)`)와 같은 마이크로초까지만 센다 — 리눅스 `now()` 는 나노초라 어기면 CI 에서만 깨진다(`ClockConventionTest`)
+- 시험이 직접 만든 `LocalDateTime.now()` 를 저장하고 다시 읽어 `isEqualTo` 로 비교하지 않는다. 고정 시각을 쓰거나 `truncatedTo(ChronoUnit.MICROS)` 로 만든다
+- 시험은 행을 남기지 않는다. 기본은 `@Transactional` 롤백이고, 커밋해야 하는 시험은 `@CommitsRows` 를 붙여 DB 를 따로 쓴다. 안 붙이고 남기면 `LeftoverRowsListener` 가 그 클래스를 실패시킨다
+- 클래스 순서는 이름순으로 고정한다(`junit-platform.properties`) — 로컬과 CI 가 같은 순서로 돈다
+- 시험은 바깥 네트워크를 부르지 않는다. 카카오·애플 OIDC 설정은 `LocalOidcDiscovery` 가 대신 답한다
 
 ```java
 assertThatThrownBy(() -> service.assertHistoryAccessible(user, requestedAt))
@@ -166,17 +171,17 @@ class UserControllerTest extends SecurityBeansMockSupport {
 - **경계값** — 0, 1, 상한 정확히, 상한+1
 - **시간** — `Clock.fixed()`로 고정한다. `Thread.sleep`을 쓰지 않는다
 - **에러 응답** — HTTP 상태와 `code`를 **둘 다** 확인한다. 상태만 보면 코드가 바뀌어도 통과한다
-- **동시성** — 한도가 있는 기능(쿠폰 사용 등)은 스레드 여럿으로 확인한다
+- **동시성** — 한도가 있는 기능(이용권 예약, 구독 낙관적 락 등)은 스레드 여럿으로 확인한다
 - **N+1** — SQL 로그를 켜고 쿼리 수를 직접 센다
-
-각 Phase에서 무엇을 테스트할지는 [ROADMAP.md](ROADMAP.md)의 Phase별 **테스트** 블록에 적혀 있다.
 
 ---
 
 ## 실행
 
 ```
-./gradlew test
+./gradlew test        # H2 메모리 DB
+./gradlew mysqlTest   # @Tag("mysql") — Testcontainers 로 실제 MySQL·Redis 를 띄운다. Docker 가 있어야 한다
 ```
 
-전체가 `BUILD SUCCESSFUL`이어야 다음 Phase로 넘어간다.
+PR 마다 CI(`.github/workflows/ci.yml`)가 둘 다 돌린다. H2 는 잠금·제약·Lua 동작이 MySQL·Redis 와 다르므로
+동시성·migration·네이티브 쿼리는 `mysqlTest` 로 확인한다.

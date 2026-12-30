@@ -126,7 +126,7 @@ class UserMediaSearchIntegrationTest {
     }
 
     private long photo(User user, String name, String createdAt) {
-        var photo = media.saveAndFlush(UserMedia.of(user, user.getPublicId() + "/" + name, name));
+        var photo = media.saveAndFlush(UserMedia.of(user, user.getPublicId() + "/" + name, null, name));
         em.createNativeQuery("update user_media set created_at = :at where media_id = :id")
                 .setParameter("at", LocalDateTime.parse(createdAt)).setParameter("id", photo.getId()).executeUpdate();
         em.clear();

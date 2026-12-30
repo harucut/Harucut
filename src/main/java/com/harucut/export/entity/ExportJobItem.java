@@ -8,7 +8,8 @@ import lombok.NoArgsConstructor;
 @Entity
 @Table(name = "export_job_item", indexes = {
         @Index(name = "idx_export_job_item_job", columnList = "export_job_id"),
-        @Index(name = "idx_export_job_item_compose_job", columnList = "compose_job_id")})
+        @Index(name = "idx_export_job_item_compose_job", columnList = "compose_job_id")},
+        uniqueConstraints = @UniqueConstraint(name = "uk_export_job_item_job_photo", columnNames = {"export_job_id", "compose_job_id"}))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ExportJobItem {

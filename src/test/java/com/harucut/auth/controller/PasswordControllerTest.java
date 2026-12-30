@@ -23,7 +23,6 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import com.harucut.auth.service.AuthRateLimits;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
@@ -120,6 +119,54 @@ class PasswordControllerTest extends SecurityBeansMockSupport {
                     .hasStatus(HttpStatus.BAD_REQUEST)
                     .bodyJson()
                     .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("GEN-003"));
+
+            then(passwordResetService).shouldHaveNoInteractions();
+        }
+    }
+
+    @Nested
+    @DisplayName("필드가 아예 없는 요청")
+    class MissingFields {
+
+        @Test
+        @DisplayName("검증 요청에 code 가 없으면 GEN-003 — 공백을 떼는 코드가 null 에서 터지지 않는다")
+        void verifyWithoutCode() {
+            assertMissing(post(VERIFY_URI, """
+                    {"email":"user@harucut.com"}"""), "code");
+        }
+
+        @Test
+        @DisplayName("검증 요청의 code 는 앞뒤 공백을 떼어 넘긴다")
+        void verifyTrimsCode() {
+            given(passwordResetService.verifyResetCode("user@harucut.com", "ABC234")).willReturn("token-1");
+
+            assertThat(post(VERIFY_URI, """
+                    {"email":" User@Harucut.com ","code":"  ABC234 "}"""))
+                    .hasStatusOk()
+                    .bodyJson()
+                    .hasPathSatisfying("$.data.resetToken", t -> assertThat(t).isEqualTo("token-1"));
+        }
+
+        @Test
+        @DisplayName("재설정 요청에 resetToken 이 없으면 GEN-003")
+        void resetWithoutToken() {
+            assertMissing(patch(RESET_URI, """
+                    {"newPassword":"newpassword123"}"""), "resetToken");
+        }
+
+        @Test
+        @DisplayName("재설정 요청에 newPassword 가 없으면 GEN-003")
+        void resetWithoutPassword() {
+            assertMissing(patch(RESET_URI, """
+                    {"resetToken":"token-1"}"""), "newPassword");
+        }
+
+        private void assertMissing(MockMvcTester.MockMvcRequestBuilder request, String field) {
+            assertThat(request)
+                    .hasStatus(HttpStatus.BAD_REQUEST)
+                    .bodyJson()
+                    .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("GEN-003"))
+                    .hasPathSatisfying("$.data[0].field", f -> assertThat(f).isEqualTo(field));
 
             then(passwordResetService).shouldHaveNoInteractions();
         }

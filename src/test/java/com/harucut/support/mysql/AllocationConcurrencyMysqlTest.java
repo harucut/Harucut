@@ -171,7 +171,7 @@ class AllocationConcurrencyMysqlTest {
                 OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(30), null, new EntitlementDtos.Terms(10, null, null, null, Set.of())));
         contractService.changeStatus(admin.getPublicId(), contract.contractId(), com.harucut.entitlement.enums.ContractStatus.ACTIVE);
         Long contractId = contractRepository.findByPublicId(contract.contractId()).orElseThrow().getId();
-        String parentId = entitlementRepository.findAllByContractId(contractId).getFirst().getPublicId();
+        String parentId = ofContract(contractId).getFirst().getPublicId();
 
         List<Throwable> failures = Races.raceBehind(transactionManager, () -> contractRepository.lockStatus(contractId),
                 () -> contractService.allocate(admin.getPublicId(), parentId, new EntitlementDtos.AllocationRequest(a.getPublicId(), 3)),
@@ -179,7 +179,7 @@ class AllocationConcurrencyMysqlTest {
 
         assertThat(failures).allSatisfy(f -> assertThat(f).isInstanceOf(BusinessException.class));   // 교착(500)이 아니다
         java.time.LocalDateTime now = java.time.LocalDateTime.now();
-        assertThat(entitlementRepository.findAllByContractId(contractId))
+        assertThat(ofContract(contractId))
                 .noneMatch(e -> e.getStatus() == com.harucut.entitlement.enums.EntitlementStatus.ACTIVE && e.getValidTo().isAfter(now));
     }
 
@@ -196,6 +196,10 @@ class AllocationConcurrencyMysqlTest {
                 OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(30),
                 new EntitlementDtos.Terms(quota, null, null, null, Set.of()), "기업 총량")).entitlementId();
         return new Setup(admin, parentId, entitlementRepository.findByPublicId(parentId).orElseThrow().getId(), a, b);
+    }
+
+    private List<com.harucut.entitlement.entity.Entitlement> ofContract(Long contractId) {
+        return entitlementRepository.findAll().stream().filter(e -> contractId.equals(e.getContractId())).toList();
     }
 
     private Event event(User owner, WorkspaceResponse org, String slug) {

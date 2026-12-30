@@ -9,7 +9,6 @@ import com.harucut.export.enums.ExportStatus;
 import com.harucut.export.repository.ExportJobItemRepository;
 import com.harucut.export.repository.ExportJobRepository;
 import com.harucut.media.entity.ComposeJob;
-import com.harucut.media.enums.ComposeStatus;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
@@ -48,6 +47,8 @@ import java.util.stream.Collectors;
 import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import java.util.HashMap;
+import java.util.Objects;
 
 /**
  * 묶음 압축기 (ADR-0008 §4). 동시 1개 실행기에서 결과 객체를 하나씩 읽어 ZIP 으로 흘려 S3 multipart 로 올린다 —
@@ -70,6 +71,8 @@ public class ExportWorker {
     private final EventRepository eventRepository;
     private final FileStorageService fileStorageService;
     private final S3Deleter s3Deleter;
+    // 만료 처리(EXPIRED + 객체 삭제 예약)는 수령·사진 삭제 때와 같은 한 곳을 쓴다
+    private final ExportService exportService;
     // 묶음 압축은 한 번에 하나 — 900MB 앱 컨테이너(힙 최대 360MB)에서 큰 업로드 버퍼를 여러 개 띄우지 않는다.
     // 빈으로 두지 않는다: Executor 빈이 생기면 Boot 의 기본 applicationTaskExecutor 가 물러난다(ComposeResultConsumer 와 같은 선택)
     private final ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
@@ -101,14 +104,16 @@ public class ExportWorker {
     @Autowired
     public ExportWorker(ExportJobRepository exportJobRepository, ExportJobItemRepository itemRepository,
                         ComposeJobRepository composeJobRepository, EventRepository eventRepository,
-                        FileStorageService fileStorageService, S3Deleter s3Deleter, PlatformTransactionManager transactionManager, Clock clock) {
-        this(exportJobRepository, itemRepository, composeJobRepository, eventRepository, fileStorageService, s3Deleter,
+                        FileStorageService fileStorageService, S3Deleter s3Deleter, ExportService exportService,
+                        PlatformTransactionManager transactionManager, Clock clock) {
+        this(exportJobRepository, itemRepository, composeJobRepository, eventRepository, fileStorageService, s3Deleter, exportService,
                 transactionManager, clock, TTL, UPLOAD_HOLD, STALE_AFTER);
     }
 
     public ExportWorker(ExportJobRepository exportJobRepository, ExportJobItemRepository itemRepository,
                         ComposeJobRepository composeJobRepository, EventRepository eventRepository,
-                        FileStorageService fileStorageService, S3Deleter s3Deleter, PlatformTransactionManager transactionManager, Clock clock,
+                        FileStorageService fileStorageService, S3Deleter s3Deleter, ExportService exportService,
+                        PlatformTransactionManager transactionManager, Clock clock,
                         Duration ttl, Duration uploadHold, Duration staleAfter) {
         this.exportJobRepository = exportJobRepository;
         this.itemRepository = itemRepository;
@@ -116,6 +121,7 @@ public class ExportWorker {
         this.eventRepository = eventRepository;
         this.fileStorageService = fileStorageService;
         this.s3Deleter = s3Deleter;
+        this.exportService = exportService;
         this.transaction = new TransactionTemplate(transactionManager);
         this.clock = clock;
         this.ttl = ttl;
@@ -187,16 +193,15 @@ public class ExportWorker {
                 // 여러 행사 묶음은 행사마다 폴더({slug}/), 번호도 행사 안에서 매긴다(ADR-0009 §6)
                 boolean multi = export.getScope() != ExportScope.EVENT;
                 Map<Long, String> slugs = !multi ? Map.of() : eventRepository.findAllById(jobs.values().stream()
-                                .map(ComposeJob::getEventId).filter(java.util.Objects::nonNull).distinct().toList()).stream()
+                                .map(ComposeJob::getEventId).filter(Objects::nonNull).distinct().toList()).stream()
                         .collect(Collectors.toMap(Event::getId, Event::getSlug));
-                Map<String, Integer> indexes = new java.util.HashMap<>();
+                Map<String, Integer> indexes = new HashMap<>();
                 for (ExportJobItem item : items) {
                     if (stopping) {
                         throw new ShutdownInProgress();
                     }
                     ComposeJob job = jobs.get(item.getComposeJobId());
-                    if (job == null || job.isDeleted() || job.getStatus() != ComposeStatus.DONE || job.getResultKey() == null
-                            || job.retentionEndedAt(LocalDateTime.now(clock))) {
+                    if (job == null || !ExportService.usable(job, LocalDateTime.now(clock))) {
                         continue;   // 접수 뒤 지워졌거나 보관 기한이 지난 사진 — 이 묶음은 수령 때 무효로 판정된다
                     }
                     String folder = multi ? slugs.getOrDefault(job.getEventId(), "event") + "/" : "";
@@ -213,7 +218,7 @@ public class ExportWorker {
             upload.close();
             uploaded = true;
             long size = counted.count;
-            Boolean completed = transaction.execute(status -> {
+            transaction.executeWithoutResult(status -> {
                 boolean done = exportJobRepository.complete(exportJobId, size, LocalDateTime.now(clock).plus(ttl),
                         LocalDateTime.now(clock)) == 1;
                 if (done) {
@@ -222,7 +227,6 @@ public class ExportWorker {
                     // 압축하는 동안 무효가 됐다(사진 삭제 등) — 방금 올린 객체를 지금 지운다(실패해도 다시 지운다)
                     s3Deleter.deleteHeldAfterCommit(export.getS3Key());
                 }
-                return done;
             });
         } catch (Exception e) {
             if (stopping && !uploaded) {
@@ -284,11 +288,7 @@ public class ExportWorker {
     public void sweepExpired() {
         transaction.executeWithoutResult(status -> exportJobRepository
                 .findAllByStatusAndExpiresAtBefore(ExportStatus.DONE, LocalDateTime.now(clock))
-                .forEach(export -> {
-                    if (exportJobRepository.expire(export.getId(), LocalDateTime.now(clock)) == 1) {
-                        s3Deleter.deleteAfterCommit(List.of(export.getS3Key()));
-                    }
-                }));
+                .forEach(exportService::expire));
     }
 
     // 업로드를 시작하기 전에 실패했으면 취소할 것이 없다

@@ -17,7 +17,6 @@ import com.harucut.result.dto.DownloadUrlResponse;
 import com.harucut.result.dto.ResultAccessRevokeResponse;
 import com.harucut.result.exception.ResultErrorCode;
 import com.harucut.result.service.ResultService;
-import com.harucut.storage.config.StorageProperties;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.storage.service.S3Deleter;
@@ -36,7 +35,6 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -55,7 +53,6 @@ public class PhotoService {
     private final FileStorageService fileStorageService;
     private final S3Deleter s3Deleter;
     private final ComposeService composeService;
-    private final StorageProperties storageProperties;
     private final UserRepository userRepository;
     private final AuditLogService auditLogService;
     private final ExportService exportService;
@@ -90,9 +87,8 @@ public class PhotoService {
             throw new BusinessException(ResultErrorCode.NOT_READY);
         }
         String filename = event.getName() + "-" + job.getId() + S3Keys.extensionOf(job.getResultKey());
-        String url = fileStorageService.generatePresignedDownloadUrl(job.getResultKey(), filename,
-                storageProperties.download().getTtl());
-        return new DownloadUrlResponse(url, Times.offset(LocalDateTime.now(clock).plus(storageProperties.download().getTtl()), clock));
+        String url = fileStorageService.shortDownloadUrl(job.getResultKey(), filename);
+        return new DownloadUrlResponse(url, Times.offset(LocalDateTime.now(clock).plus(fileStorageService.shortTtl()), clock));
     }
 
     /** 삭제 요청 — 목록·ZIP·결과 링크에서 즉시 빠지고 결과·썸네일은 커밋 후 지운다 */
@@ -139,23 +135,19 @@ public class PhotoService {
 
     private PhotoDtos.Photo photo(ComposeJob job, ParticipantChannel channel) {
         String thumbnailUrl = job.getStatus() == ComposeStatus.DONE && job.getResultKey() != null
-                ? fileStorageService.generatePresignedGetUrl(ComposeService.thumbnailKeyFor(job), storageProperties.download().getTtl())
+                ? fileStorageService.shortGetUrl(ComposeService.thumbnailKeyFor(job))
                 : null;
-        PhotoDtos.Failure failure = job.getStatus() == ComposeStatus.FAILED ? failure(job.getFailureReason()) : null;
+        PhotoDtos.Failure failure = job.getStatus() == ComposeStatus.FAILED ? failure(job.getFailureCode(), job.getFailureReason()) : null;
         return new PhotoDtos.Photo(job.getId(), job.getStatus(), Times.offset(job.getCreatedAt(), clock), channel,
                 job.getFrameVersionId(), thumbnailUrl, failure);
     }
 
-    // 실패 사유 문자열(내부 예외)을 화면용 코드로 접는다 — 원문은 내보내지 않는다
-    static PhotoDtos.Failure failure(String reason) {
-        String text = reason == null ? "" : reason.toLowerCase(Locale.ROOT);
-        if (text.contains("nosuchkey") || text.contains("not found") || text.contains("missing")) {
-            return new PhotoDtos.Failure("INPUT_MISSING", false);
-        }
-        if (text.contains("timeout") || text.contains("timed out") || text.contains("eventageexceeded")) {
-            return new PhotoDtos.Failure("TIMEOUT", true);
-        }
-        return new PhotoDtos.Failure("COMPOSE_FAILED", true);
+    // 실패 종류는 작업에 남은 failureCode 그대로 — 참가자 응답과 같은 값이다. 코드가 없는 옛 작업은 실행기 통지와 같은 규칙으로 읽는다.
+    // 원문(failureReason)은 내보내지 않는다
+    static PhotoDtos.Failure failure(ComposeFailureCode code, String reason) {
+        ComposeFailureCode known = code != null ? code : ComposeFailureCode.from(null, reason);
+        boolean missing = known == ComposeFailureCode.SOURCE_MISSING || known == ComposeFailureCode.ASSET_MISSING;
+        return new PhotoDtos.Failure(known.name(), !missing);
     }
 
     // 불투명 커서 — (created_at, id) 를 base64url 로. 서버만 해석한다

@@ -17,7 +17,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,7 +43,7 @@ public class AdminUserService {
     public List<AdminUserDtos.UserItem> find(String email) {
         return userRepository.findAllByEmailOrderByIdAsc(email).stream()
                 .map(user -> new AdminUserDtos.UserItem(user.getPublicId(), user.getEmail(), user.getUsername(), user.getProvider(),
-                        user.getUserRole(), user.getUserStatus(), offset(user)))
+                        user.getUserRole(), user.getUserStatus(), Times.offset(user.getCreatedAt(), clock)))
                 .toList();
     }
 
@@ -97,10 +96,6 @@ public class AdminUserService {
             throw new BusinessException(GlobalErrorCode.NOT_FOUND);
         }
         return new Locked(actor, target);
-    }
-
-    private OffsetDateTime offset(User user) {
-        return Times.offset(user.getCreatedAt(), clock);
     }
 
     private record Locked(User actor, User target) {

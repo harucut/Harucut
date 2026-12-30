@@ -1,6 +1,7 @@
 package com.harucut.auth.oauth2;
 
 import com.harucut.auth.service.RefreshTokenService;
+import com.harucut.support.CommitsRows;
 import com.harucut.user.enums.Provider;
 import com.harucut.user.repository.UserRepository;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -38,6 +39,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+@CommitsRows
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "management.server.port=0", "server.forward-headers-strategy=framework"
 })

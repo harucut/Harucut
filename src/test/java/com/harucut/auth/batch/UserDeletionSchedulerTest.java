@@ -14,7 +14,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,7 +27,6 @@ import static org.mockito.BDDMockito.willThrow;
 class UserDeletionSchedulerTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 18, 0, 0);
-    private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
 
     @Mock
     private UserRepository userRepository;

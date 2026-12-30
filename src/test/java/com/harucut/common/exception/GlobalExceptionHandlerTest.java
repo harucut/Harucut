@@ -3,7 +3,6 @@ package com.harucut.common.exception;
 import com.harucut.auth.security.AccountStateGuard;
 import com.harucut.terms.service.TermsConsentGuard;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -16,7 +15,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.mock.http.server.reactive.MockServerHttpRequest.post;
 
 @WebMvcTest(controllers = {ExceptionFixtureController.class, ValidatedFixtureController.class})
 @AutoConfigureMockMvc(addFilters = false)
@@ -177,6 +175,14 @@ class GlobalExceptionHandlerTest {
                     .contentType(MediaType.TEXT_PLAIN).content("hello"))
                     .hasStatus(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
                     .bodyJson().extractingPath("$.code").isEqualTo("GEN-051");
+        }
+
+        @Test
+        @DisplayName("받을 수 없는 Accept(JSON 을 못 받는 클라이언트) → 406, 본문 없음 — 봉투를 쓸 형식이 없다")
+        void notAcceptable() {
+            assertThat(mockMvc.get().uri("/fixture/ok").accept(MediaType.TEXT_PLAIN))
+                    .hasStatus(HttpStatus.NOT_ACCEPTABLE)
+                    .body().isEmpty();
         }
 
         @Test

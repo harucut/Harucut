@@ -22,7 +22,8 @@ import java.time.LocalDateTime;
                 @UniqueConstraint(name = "uk_users_public_id", columnNames = "public_id"),
                 @UniqueConstraint(name = "uk_users_provider_email", columnNames = {"provider", "email"}),
                 @UniqueConstraint(name = "uk_users_provider_provider_id", columnNames = {"provider", "provider_id"})
-        }
+        },
+        indexes = @Index(name = "idx_users_status_delete_requested", columnList = "user_status, delete_requested_at")
 )
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -30,6 +31,8 @@ public class User extends BaseEntity {
 
     private static final String DEFAULT_PROFILE_IMAGE = "resources/defaults/userDefaultImage.png";
     public static final int DELETION_GRACE_DAYS = 7;
+    /** 닉네임 최대 길이 — username 컬럼 길이와 같다. 가입·닉네임 변경 검증과 소셜 닉네임 자르기가 이 값을 쓴다 */
+    public static final int USERNAME_MAX_LENGTH = 20;
     private static final String DELETED_USERNAME = "탈퇴한 사용자";
 
     @Id

@@ -18,6 +18,7 @@ import com.harucut.subscription.entity.UserSubscription;
 import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.enums.SubscriptionStatus;
 import com.harucut.subscription.repository.UserSubscriptionRepository;
+import com.harucut.support.CommitsRows;
 import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
@@ -36,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 실제 트랜잭션 경계를 검증하므로 테스트에 @Transactional을 붙이지 않는다.
  * REQUIRES_NEW 커밋이 진짜로 남는지가 관심사라, 테스트 트랜잭션으로 감싸면 검증이 가려진다.
  */
+@CommitsRows
 @SpringBootTest
 @ActiveProfiles("test")
 @DisplayName("구독 결제 통합")

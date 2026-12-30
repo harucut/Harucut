@@ -1,5 +1,6 @@
 package com.harucut.booth.service;
 
+import com.harucut.asset.service.AssetService;
 import com.harucut.audit.service.AuditLogService;
 import com.harucut.booth.dto.BoothDtos;
 import com.harucut.booth.entity.BoothDevice;
@@ -16,7 +17,6 @@ import com.harucut.event.dto.PublicEventResponse;
 import com.harucut.event.entity.Event;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.PublicEventService;
-import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.participant.config.ParticipationProperties;
 import com.harucut.participant.dto.ParticipantDtos;
@@ -25,9 +25,6 @@ import com.harucut.participant.enums.CaptureRunStatus;
 import com.harucut.participant.repository.CaptureRunRepository;
 import com.harucut.participant.repository.ParticipantSessionRepository;
 import com.harucut.participant.service.ParticipantService;
-import com.harucut.result.dto.ResultTokenResponse;
-import com.harucut.result.exception.ResultErrorCode;
-import com.harucut.result.service.ResultService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,8 +55,8 @@ public class BoothService {
     private final ComposeJobRepository composeJobRepository;
     private final ParticipantSessionRepository sessionRepository;
     private final ParticipantService participantService;
+    private final AssetService assetService;
     private final PublicEventService publicEventService;
-    private final ResultService resultService;
     private final RateLimiter rateLimiter;
     private final AuditLogService auditLogService;
     private final ParticipationProperties properties;
@@ -99,7 +96,8 @@ public class BoothService {
                     .filter(found -> found.lockedOut(properties.pairingMaxAttempts()))
                     .isPresent();
             if (counted && locked) {
-                auditPairing("BOOTH_PAIRING_LOCKED", pairing.getBoothDeviceId());
+                deviceRepository.findById(pairing.getBoothDeviceId())
+                        .ifPresent(device -> auditPairing("BOOTH_PAIRING_LOCKED", device));
             }
             throw new BusinessException(locked ? BoothErrorCode.PAIRING_LOCKED : BoothErrorCode.PAIRING_CODE_INVALID);
         }
@@ -114,15 +112,13 @@ public class BoothService {
         device.pair(OpaqueTokens.hash(token));
         device.seen(now);
         Event event = eventRepository.findById(device.getEventId()).orElseThrow();
-        auditPairing("BOOTH_PAIRED", device.getId());
+        auditPairing("BOOTH_PAIRED", device);
         return new BoothDtos.RedeemResponse(token, device.getPublicId(), event.getPublicId());
     }
 
     // 연결 코드는 로그인 없이 온다 — 행위자는 비운다(R5 O29)
-    private void auditPairing(String action, Long deviceId) {
-        deviceRepository.findById(deviceId).flatMap(device -> eventRepository.findById(device.getEventId()))
-                .ifPresent(event -> auditLogService.record(null, event.getWorkspaceId(), event.getId(), action,
-                        "BOOTH_DEVICE", String.valueOf(deviceId), null));
+    private void auditPairing(String action, BoothDevice device) {
+        auditLogService.record(null, device.getWorkspaceId(), device.getEventId(), action, "BOOTH_DEVICE", device.getPublicId(), null);
     }
 
     public BoothDtos.MeResponse me(BoothPrincipal principal) {
@@ -168,25 +164,8 @@ public class BoothService {
             run.close(LocalDateTime.now(clock));
         }
         sessionRepository.revokeAllByParticipantId(run.getParticipantId());
-        participantService.discardUnboundInputs(run.getId());
+        assetService.discardUnboundInputs(run.getId());   // 어느 합성에도 묶이지 않은 입력을 치운다
         return view(run, false);
-    }
-
-    /** 결과 토큰 재발급 — 명시적으로 부를 때만(폴링으로 토큰 행이 쌓이지 않게). 원문은 해시로만 남아 다시 보여 줄 수 없다 */
-    public ResultTokenResponse resultAccess(BoothPrincipal principal, String captureRunId, int stateVersion) {
-        device(principal);
-        CaptureRun run = ownRun(principal, captureRunId, stateVersion);
-        /*
-         * 지금 손님의 열린 회차에만 준다(2026-11-30 보안 점검). 닫은 회차도 version 만 맞으면 받을 수 있어서, 같은 공용 부스
-         * 기기를 만지는 다음 사람이 앞 손님 사진의 수령 토큰을 새로 받을 수 있었다. 닫힌 회차는 없는 회차와 같이 답한다.
-         */
-        if (!run.activeAt(LocalDateTime.now(clock))) {
-            throw new BusinessException(GlobalErrorCode.NOT_FOUND);
-        }
-        ComposeJob job = composeJobRepository.findFirstByCaptureRunIdOrderByIdDesc(run.getId())
-                .orElseThrow(() -> new BusinessException(ResultErrorCode.NOT_READY));
-        Event event = eventRepository.findById(run.getEventId()).orElseThrow();
-        return resultService.issue(job, event);
     }
 
     private CaptureRun ownRun(BoothPrincipal principal, String captureRunId, int stateVersion) {

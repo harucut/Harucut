@@ -3,11 +3,13 @@ package com.harucut.frame.entity;
 import com.harucut.frame.attributes.BackgroundAttributes;
 import com.harucut.frame.enums.ComponentType;
 import com.harucut.frame.enums.FrameType;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.user.entity.User;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -98,7 +100,7 @@ class FrameTest {
         void changesOnlyMetadata() {
             User user = user();
             Frame frame = Frame.owned(user, "옛 제목", "옛 설명", "uploads/old.png", FrameType.CLASSIC, COLOR);
-            BackgroundAttributes newBackground = new BackgroundAttributes.Image("uploads/bg.png", 0.8, null);
+            BackgroundAttributes newBackground = ComposeFixtures.imageBackground("uploads/bg.png", 0.8);
 
             frame.updateMetadata("새 제목", "새 설명", newBackground, "uploads/new.png",
                     List.of(true, true, false, false));
@@ -112,6 +114,34 @@ class FrameTest {
             assertThat(frame.getFrameType()).isEqualTo(FrameType.CLASSIC);
             assertThat(frame.getUser()).isSameAs(user);
             assertThat(frame.isSystem()).isFalse();
+        }
+    }
+
+    @Nested
+    @DisplayName("공간 지정과 셀 누끼 정규화")
+    class WorkspaceAndCutouts {
+
+        @Test
+        @DisplayName("시스템 프레임은 공간에 넣을 수 없다 — 사용자 프레임은 지정한 공간을 갖는다")
+        void systemFrameHasNoWorkspace() {
+            Frame system = Frame.system("기본", "설명", "uploads/p.png", FrameType.CLASSIC,
+                    new BackgroundAttributes.Color("#FFE4E1"));
+            Frame owned = Frame.owned(user(), "내 것", "설명", "uploads/p.png", FrameType.CLASSIC,
+                    new BackgroundAttributes.Color("#FFE4E1"));
+
+            assertThatThrownBy(() -> system.assignWorkspace(10L)).isInstanceOf(IllegalStateException.class);
+            assertThat(system.getWorkspaceId()).isNull();
+            owned.assignWorkspace(10L);
+            assertThat(owned.getWorkspaceId()).isEqualTo(10L);
+        }
+
+        @Test
+        @DisplayName("셀 누끼는 어떤 입력이든 정확히 4칸·null 없음 — 없으면 전부 끔, 모자라면 끔으로 채우고, 넘치면 자르고, null 칸은 끔")
+        void normalizesCellCutouts() {
+            assertThat(Frame.normalizeCellCutouts(null)).containsExactly(false, false, false, false);
+            assertThat(Frame.normalizeCellCutouts(List.of(true, true))).containsExactly(true, true, false, false);
+            assertThat(Frame.normalizeCellCutouts(List.of(false, true, false, true, true))).containsExactly(false, true, false, true);
+            assertThat(Frame.normalizeCellCutouts(Arrays.asList(true, null, false, true))).containsExactly(true, false, false, true);
         }
     }
 

@@ -125,7 +125,7 @@ class MediaShareMysqlTest {
 
     private Long media() {
         String key = S3Keys.userRoot(owner.getPublicId()) + "fourcuts/job-" + UUID.randomUUID() + ".jpg";
-        return transaction.execute(status -> userMediaRepository.save(UserMedia.of(owner, key, "사진.jpg")).getId());
+        return transaction.execute(status -> userMediaRepository.save(UserMedia.of(owner, key, null, "사진.jpg")).getId());
     }
 
     private String link(Long mediaId) {

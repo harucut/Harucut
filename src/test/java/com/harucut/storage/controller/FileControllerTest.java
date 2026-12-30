@@ -14,6 +14,8 @@ import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -188,6 +190,41 @@ class FileControllerTest extends SecurityBeansMockSupport {
             String foreignKey = "uploads/users/" + OTHER_PUBLIC_ID + "/profile/a.png";
 
             assertThat(mockMvc.get().uri(IMG_URI).param("key", foreignKey).cookie(accessCookie()))
+                    .hasStatus(HttpStatus.FORBIDDEN)
+                    .bodyJson()
+                    .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("GEN-021"));
+
+            then(fileStorageService).shouldHaveNoInteractions();
+        }
+
+        // 프로필 이미지·프레임 key 와 같은 검사다(S3Keys.requireOwnKey). S3 는 오늘 .. 를 해석하지 않지만 앞단이 정규화하면 남의 파일로 간다
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "uploads/users/AbCdEf12Gh/../ZzYyXx98Ww/profile/a.png",
+                "uploads/users/AbCdEf12Gh//profile/a.png",
+                "uploads/users/AbCdEf12Gh/profile\\a.png"})
+        @DisplayName("내 폴더로 시작해도 .. · // · 역슬래시가 들어 있으면 403")
+        void traversalLikeKeysAreForbidden(String key) {
+            assertThat(mockMvc.get().uri(IMG_URI).param("key", key).cookie(accessCookie()))
+                    .hasStatus(HttpStatus.FORBIDDEN)
+                    .bodyJson()
+                    .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("GEN-021"));
+
+            then(fileStorageService).shouldHaveNoInteractions();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "https://harucut-test.s3.amazonaws.com/uploads/users/AbCdEf12Gh/profile/a1b2c3.png",
+                "/uploads/users/AbCdEf12Gh/profile/a1b2c3.png",
+                " uploads/users/AbCdEf12Gh/profile/a1b2c3.png",
+                "uploads/users/AbCdEf12GhXX/profile/a.png",
+                "uploads/users/AbCdEf12Gh",
+                "uploads/users/../users/AbCdEf12Gh/profile/a.png",
+                "static/stickers/heart.png"})
+        @DisplayName("[현재 동작] 정규화하지 않는다 — URL 로 감싼 내 key, 앞 슬래시·공백이 붙은 내 key, 접두사만 같은 남의 폴더는 403")
+        void anythingNotStartingWithOwnPrefixIsForbidden(String key) {
+            assertThat(mockMvc.get().uri(IMG_URI).param("key", key).cookie(accessCookie()))
                     .hasStatus(HttpStatus.FORBIDDEN)
                     .bodyJson()
                     .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("GEN-021"));

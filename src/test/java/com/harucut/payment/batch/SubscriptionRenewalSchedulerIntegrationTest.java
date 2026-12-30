@@ -1,12 +1,12 @@
 package com.harucut.payment.batch;
 
-import com.harucut.payment.entity.BillingKey;
+import com.harucut.support.PaymentFixtures;
+import com.harucut.support.SubscriptionFixtures;
 import com.harucut.payment.entity.PaymentOrder;
 import com.harucut.payment.enums.OrderStatus;
 import com.harucut.payment.enums.OrderType;
 import com.harucut.payment.enums.PaymentStatus;
 import com.harucut.payment.gateway.PaymentGateway;
-import com.harucut.payment.gateway.PgProvider;
 import com.harucut.payment.gateway.dto.BillingChargeCommand;
 import com.harucut.payment.gateway.dto.PaymentResult;
 import com.harucut.payment.repository.BillingKeyRepository;
@@ -17,6 +17,7 @@ import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.enums.SubscriptionSource;
 import com.harucut.subscription.enums.SubscriptionStatus;
 import com.harucut.subscription.repository.UserSubscriptionRepository;
+import com.harucut.support.CommitsRows;
 import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
@@ -41,6 +42,7 @@ import static org.mockito.Mockito.times;
  * 갱신 통합 검증 — 스케줄러가 준비 → 청구를 한 바퀴 돈다.
  * PaymentGateway를 대역으로 바꿔 성공·실패·예외를 주입한다 — 청구 명령의 빌링키 값으로 사용자를 구분한다.
  */
+@CommitsRows
 @SpringBootTest
 @ActiveProfiles("test")
 @DisplayName("구독 갱신 — 통합")
@@ -93,8 +95,7 @@ class SubscriptionRenewalSchedulerIntegrationTest {
         User basic = saveUser("renewal-basic@harucut.com");
         userSubscriptionRepository.save(UserSubscription.createBasic(basic.getId()));
         User canceled = saveUser("renewal-canceled@harucut.com");
-        UserSubscription canceledSub = UserSubscription.createBasic(canceled.getId());
-        canceledSub.activatePaid(PlanTier.PLUS, base.minusMonths(1), base.minusDays(1));
+        UserSubscription canceledSub = SubscriptionFixtures.paid(canceled.getId(), PlanTier.PLUS, base.minusMonths(1), base.minusDays(1));
         canceledSub.cancelAutoRenew();
         userSubscriptionRepository.save(canceledSub);
         given(paymentGateway.charge(any(BillingChargeCommand.class)))
@@ -128,9 +129,8 @@ class SubscriptionRenewalSchedulerIntegrationTest {
         LocalDate runDate = LocalDate.of(2033, 7, 7);
         LocalDateTime base = runDate.atStartOfDay();
         User store = saveUser("renewal-store@harucut.com");
-        UserSubscription subscription = UserSubscription.createBasic(store.getId());
-        subscription.activateStore(SubscriptionSource.APP_STORE, PlanTier.PLUS, SubscriptionStatus.ACTIVE,
-                base.minusMonths(1), base.minusDays(1), true);
+        UserSubscription subscription = SubscriptionFixtures.store(store.getId(), SubscriptionSource.APP_STORE, PlanTier.PLUS,
+                SubscriptionStatus.ACTIVE, base.minusMonths(1), base.minusDays(1), true);
         userSubscriptionRepository.save(subscription);
 
         scheduler.run(runDate);
@@ -147,8 +147,7 @@ class SubscriptionRenewalSchedulerIntegrationTest {
         LocalDate runDate = LocalDate.of(2031, 2, 10);
         LocalDateTime base = runDate.atStartOfDay();
         User user = saveUser("renewal-pastdue@harucut.com");
-        UserSubscription subscription = UserSubscription.createBasic(user.getId());
-        subscription.activatePaid(PlanTier.PLUS, base.minusMonths(1).minusDays(1), base.minusDays(1));
+        UserSubscription subscription = SubscriptionFixtures.paid(user.getId(), PlanTier.PLUS, base.minusMonths(1).minusDays(1), base.minusDays(1));
         subscription.markPastDue();
         userSubscriptionRepository.save(subscription);
         saveBillingKey(user, "bk-retry");
@@ -230,12 +229,10 @@ class SubscriptionRenewalSchedulerIntegrationTest {
     }
 
     private UserSubscription saveActivePlus(User user, LocalDateTime periodEnd) {
-        UserSubscription subscription = UserSubscription.createBasic(user.getId());
-        subscription.activatePaid(PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd);
-        return userSubscriptionRepository.save(subscription);
+        return userSubscriptionRepository.save(SubscriptionFixtures.paid(user.getId(), PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd));
     }
 
     private void saveBillingKey(User user, String billingKeyValue) {
-        billingKeyRepository.save(BillingKey.issue(user.getId(), PgProvider.MOCK, billingKeyValue, "1234-****"));
+        billingKeyRepository.save(PaymentFixtures.billingKey(user.getId(), billingKeyValue));
     }
 }

@@ -42,6 +42,27 @@ class KakaoEmailVerifierTest {
         assertThat(KakaoEmailVerifier.verified(Map.of("kakao_account", Map.of("email", "user@kakao.com")), "user@kakao.com")).isFalse();
     }
 
+    @Test
+    @DisplayName("인증·유효 표시가 있어도 이메일 값이 없거나 문자열이 아니면 확인되지 않은 것이다")
+    void emailMissingOrNotText() {
+        assertThat(KakaoEmailVerifier.verified(body(true, true, null), "user@kakao.com")).isFalse();
+        assertThat(KakaoEmailVerifier.verified(
+                Map.of("kakao_account", Map.of("is_email_verified", true, "is_email_valid", true, "email", 42)),
+                "user@kakao.com")).isFalse();
+        assertThat(KakaoEmailVerifier.verified(Map.of("kakao_account", "not-an-object"), "user@kakao.com")).isFalse();
+    }
+
+    @Test
+    @DisplayName("인증·유효 표시는 JSON true 여야 한다 — 문자열 \"true\" 는 확인된 것이 아니다")
+    void flagsMustBeBooleanTrue() {
+        assertThat(KakaoEmailVerifier.verified(
+                Map.of("kakao_account", Map.of("is_email_verified", "true", "is_email_valid", true, "email", "user@kakao.com")),
+                "user@kakao.com")).isFalse();
+        assertThat(KakaoEmailVerifier.verified(
+                Map.of("kakao_account", Map.of("is_email_verified", true, "is_email_valid", "true", "email", "user@kakao.com")),
+                "user@kakao.com")).isFalse();
+    }
+
     private static Map<String, Object> body(boolean verified, boolean valid, String email) {
         Map<String, Object> account = new HashMap<>();
         account.put("is_email_verified", verified);

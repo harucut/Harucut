@@ -3,9 +3,7 @@ package com.harucut.participant.service;
 import com.harucut.media.enums.ComposeStatus;
 import com.harucut.entitlement.enums.Feature;
 import com.harucut.common.utils.Times;
-import java.util.Optional;
 import com.harucut.entitlement.exception.EntitlementErrorCode;
-import com.harucut.event.service.EventFeatures;
 import com.harucut.event.service.ThemeResolver;
 import com.harucut.event.dto.PageTheme;
 import com.harucut.asset.dto.UploadIntentResponse;
@@ -24,11 +22,8 @@ import com.harucut.event.exception.EventErrorCode;
 import com.harucut.event.repository.EventExperienceVersionRepository;
 import com.harucut.event.repository.EventFrameRepository;
 import com.harucut.event.repository.EventRepository;
-import com.harucut.frame.dto.FrameVersionResponse;
 import com.harucut.frame.entity.FrameVersion;
 import com.harucut.frame.repository.FrameVersionRepository;
-import com.harucut.frame.service.FrameVersionService;
-import com.harucut.media.dto.ComposeJobResponse;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.participant.config.ParticipationProperties;
@@ -87,13 +82,11 @@ public class ParticipantService {
     private final CaptureRunRepository captureRunRepository;
     private final ComposeJobRepository composeJobRepository;
     private final AssetService assetService;
-    private final FrameVersionService frameVersionService;
     private final FrameVersionRepository frameVersionRepository;
     private final ResultService resultService;
     private final RateLimiter rateLimiter;
     private final EntitlementService entitlementService;
     private final ThemeResolver themeResolver;
-    private final EventFeatures eventFeatures;
     private final ParticipationProperties properties;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -139,9 +132,7 @@ public class ParticipantService {
         ParticipantSession session = currentSession(principal);
         Event event = event(principal.eventId());
         EventExperienceDocument experience = currentExperience(event);
-        Map<String, ParticipantConsent> latest = latestDecisions(principal.participantId());
-        List<ParticipantDtos.SessionView.PendingConsent> pending = requiredItems(experience).stream()
-                .filter(item -> !agreed(latest.get(item.code()), item.version()))
+        List<ParticipantDtos.SessionView.PendingConsent> pending = pendingConsents(principal.participantId(), experience).stream()
                 .map(item -> new ParticipantDtos.SessionView.PendingConsent(item.code(), item.version()))
                 .toList();
         // 재게시로 새 필수 동의가 생겼으면 세션이 ACTIVE 여도 제한 상태다 — 동의 화면으로 돌아가야 한다(requireActive 와 같은 판정)
@@ -177,8 +168,7 @@ public class ParticipantService {
                     item.version(), item.decision(), principal.channel(), event.getCurrentExperienceVersionId(), now));
         }
 
-        Map<String, ParticipantConsent> latest = latestDecisions(principal.participantId());
-        boolean satisfied = requiredItems(experience).stream().allMatch(item -> agreed(latest.get(item.code()), item.version()));
+        boolean satisfied = pendingConsents(principal.participantId(), experience).isEmpty();
         SessionStatus next = satisfied ? SessionStatus.ACTIVE : SessionStatus.RESTRICTED;
         // 조건부 UPDATE — 동의하는 사이 부스 회차 닫기·기기 회수로 회수됐으면 되살리지 않는다
         if (sessionRepository.changeStatusUnlessRevoked(session.getId(), next) != 1) {
@@ -228,17 +218,6 @@ public class ParticipantService {
         });
     }
 
-    @Transactional(readOnly = true)
-    public FrameVersionResponse offeredFrame(ParticipantPrincipal principal, String eventPublicId, Long frameVersionId,
-                                             String captureRunId) {
-        requireOwnEvent(principal, eventPublicId);
-        CaptureRun run = ownRun(principal, captureRunId);
-        if (!offers(run.getExperienceVersionId(), frameVersionId)) {
-            throw new BusinessException(ParticipantErrorCode.FRAME_NOT_OFFERED);
-        }
-        return frameVersionService.view(frameVersionId);
-    }
-
     // ── 업로드 ──────────────────────
 
     public UploadIntentResponse createUploadIntent(ParticipantPrincipal principal, String eventPublicId,
@@ -256,20 +235,19 @@ public class ParticipantService {
                 principal.participantId(), request.slotIndex(), request.contentType(), request.fileSize());
     }
 
-    public AssetService.CompleteResult completeUpload(ParticipantPrincipal principal,
-                                                                               String assetPublicId) {
+    /** 업로드 완료 확인의 관문 — S3 를 읽는 판정은 {@link ParticipantUploadService} 가 트랜잭션 밖에서 한다 */
+    @Transactional(readOnly = true)
+    void requireUploadable(ParticipantPrincipal principal) {
         requireActive(principal);
         requireCaptureOpen(event(principal.eventId()));
-        return assetService.completeCaptureInput(principal.participantId(), assetPublicId,
-                runId -> captureRunRepository.findById(runId).filter(run -> run.activeAt(LocalDateTime.now(clock))).isPresent());
+    }
+
+    @Transactional(readOnly = true)
+    boolean runActive(Long captureRunId) {
+        return captureRunRepository.findById(captureRunId).filter(run -> run.activeAt(LocalDateTime.now(clock))).isPresent();
     }
 
     // ── 결과 ──────────────────────
-
-    @Transactional(readOnly = true)
-    public ComposeJobResponse job(ParticipantPrincipal principal, Long jobId) {
-        return ComposeJobResponse.from(ownJob(principal, jobId));
-    }
 
     @Transactional(readOnly = true)
     public List<ParticipantDtos.MyResult> myResults(ParticipantPrincipal principal, String eventPublicId) {
@@ -317,9 +295,7 @@ public class ParticipantService {
         if (currentSession(principal).getStatus() != SessionStatus.ACTIVE) {
             throw new BusinessException(ParticipantErrorCode.CONSENT_REQUIRED);
         }
-        EventExperienceDocument experience = currentExperience(event(principal.eventId()));
-        Map<String, ParticipantConsent> latest = latestDecisions(principal.participantId());
-        if (!requiredItems(experience).stream().allMatch(item -> agreed(latest.get(item.code()), item.version()))) {
+        if (!pendingConsents(principal.participantId(), currentExperience(event(principal.eventId()))).isEmpty()) {
             throw new BusinessException(ParticipantErrorCode.CONSENT_REQUIRED);
         }
     }
@@ -327,8 +303,8 @@ public class ParticipantService {
     // 게시 뒤 이용권의 기능이 회수되면 새 회차를 막는다 — 찍는 중인 화면과 완성된 이미지는 바꾸지 않는다(R5 L781, O32)
     private void requireThemeEntitled(Event event) {
         PageTheme theme = currentExperience(event).theme();
-        if ((themeResolver.usesCustomDesign(theme) && !eventFeatures.allows(event, Feature.CUSTOM_THEME))
-                || (themeResolver.hidesHarucutBranding(theme) && !eventFeatures.allows(event, Feature.WHITE_LABEL))) {
+        if ((themeResolver.usesCustomDesign(theme) && !entitlementService.allows(event, Feature.CUSTOM_THEME))
+                || (themeResolver.hidesHarucutBranding(theme) && !entitlementService.allows(event, Feature.WHITE_LABEL))) {
             throw new BusinessException(EntitlementErrorCode.FEATURE_NOT_ENTITLED);
         }
     }
@@ -337,11 +313,6 @@ public class ParticipantService {
         if (!rateLimiter.tryAcquire(bucket, String.valueOf(principal.participantId()), perMinute, RATE_WINDOW)) {
             throw new BusinessException(GlobalErrorCode.TOO_MANY_REQUESTS);
         }
-    }
-
-    /** 부스 회차가 끝났다 — 어느 합성에도 묶이지 않은 입력을 치운다 */
-    public void discardUnboundInputs(Long captureRunId) {
-        assetService.discardUnboundInputs(captureRunId);
     }
 
     void requireCaptureOpen(Event event) {
@@ -385,21 +356,11 @@ public class ParticipantService {
                 .orElseThrow(() -> new BusinessException(ParticipantErrorCode.CAPTURE_RUN_NOT_ACTIVE));
     }
 
+    // 부르는 쪽이 전부 requireByod 뒤다 — 부스 세션은 여기까지 오지 않는다
     private ComposeJob ownJob(ParticipantPrincipal principal, Long jobId) {
-        ComposeJob owned = composeJobRepository.findById(jobId)
+        return composeJobRepository.findById(jobId)
                 .filter(job -> principal.participantId().equals(job.getParticipantId()))
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-        // 부스는 기기의 지금 회차 작업만 — 늦게 끝난 이전 회차를 지금 손님 화면에 보이지 않는다(R5 L604, O25)
-        if (principal.isBooth() && !activeBoothRunId(principal.boothDeviceId()).filter(id -> id.equals(owned.getCaptureRunId())).isPresent()) {
-            throw new BusinessException(GlobalErrorCode.NOT_FOUND);
-        }
-        return owned;
-    }
-
-    private Optional<Long> activeBoothRunId(Long boothDeviceId) {
-        return captureRunRepository.findByActiveBoothDeviceId(boothDeviceId)
-                .filter(run -> run.activeAt(LocalDateTime.now(clock)))
-                .map(CaptureRun::getId);
     }
 
     private void requireByod(ParticipantPrincipal principal) {
@@ -416,19 +377,18 @@ public class ParticipantService {
 
     private EventExperienceDocument currentExperience(Event event) {
         return experienceVersionRepository.findById(event.getCurrentExperienceVersionId())
-                .map(version -> objectMapper.readValue(version.getSettingsJson(), EventExperienceDocument.class))
+                .map(version -> EventExperienceDocument.of(version, objectMapper))
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
     }
 
-    private Map<String, ParticipantConsent> latestDecisions(Long participantId) {
+    // 이 발행본의 필수 동의 항목 중 아직 지금 버전에 동의하지 않은 것 — 항목마다 마지막 결정으로 본다. 비어 있어야 접수할 수 있다
+    private List<EventSettings.ConsentItem> pendingConsents(Long participantId, EventExperienceDocument experience) {
         Map<String, ParticipantConsent> latest = new HashMap<>();
         consentRepository.findAllByParticipantIdOrderByIdAsc(participantId)
                 .forEach(consent -> latest.put(consent.getItemCode(), consent));
-        return latest;
-    }
-
-    private static List<EventSettings.ConsentItem> requiredItems(EventExperienceDocument experience) {
-        return experience.consentItems().stream().filter(item -> Boolean.TRUE.equals(item.required())).toList();
+        return experience.consentItems().stream()
+                .filter(item -> Boolean.TRUE.equals(item.required()) && !agreed(latest.get(item.code()), item.version()))
+                .toList();
     }
 
     private static boolean agreed(ParticipantConsent consent, int version) {

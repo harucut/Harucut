@@ -7,6 +7,7 @@ import com.harucut.frame.converter.CellCutoutsConverter;
 import com.harucut.frame.converter.StyleMapConverter;
 import com.harucut.frame.enums.ComponentType;
 import com.harucut.frame.enums.FrameType;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.support.FixedClockConfig;
 import com.harucut.user.entity.User;
 import org.junit.jupiter.api.DisplayName;
@@ -62,10 +63,10 @@ class FramePersistenceTest {
         void imageRoundTrip() {
             Frame saved = em.persistFlushFind(
                     Frame.system("기본", "설명", "uploads/p.png", FrameType.CLASSIC,
-                            new BackgroundAttributes.Image(IMAGE_KEY, 0.8, null)));
+                            ComposeFixtures.imageBackground(IMAGE_KEY, 0.8)));
 
             assertThat(saved.getBackground())
-                    .isEqualTo(new BackgroundAttributes.Image(IMAGE_KEY, 0.8, null));
+                    .isEqualTo(ComposeFixtures.imageBackground(IMAGE_KEY, 0.8));
         }
     }
 

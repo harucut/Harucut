@@ -1,5 +1,7 @@
 package com.harucut.subscription.store;
 
+import com.harucut.subscription.enums.SubscriptionStatus;
+import org.springframework.test.util.ReflectionTestUtils;
 import static com.harucut.support.ApiAssertions.assertCode;
 import com.harucut.payment.entity.PaymentOrder;
 import com.harucut.payment.repository.PaymentOrderRepository;
@@ -146,5 +148,53 @@ class StoreSubscriptionIntegrationTest extends StoreIntegrationTestSupport {
         User saved = userRepository.save(User.localUser(email, "e", email));
         subscriptionRepository.save(UserSubscription.createBasic(saved.getId()));
         return saved;
+    }
+
+    @Test
+    @DisplayName("환불된 증빙은 SUBS-007 로 등록되지 않고, 결제 재시도 중인 구매는 PAST_DUE 구독으로 등록된다(등급은 유지)")
+    void revokedAndBillingRetryProofs() {
+        assertCode(purchase(user, "APP_STORE", PLUS, proof("tx-50", PLUS, later, Map.of("revoked", true))), 400, "SUBS-007");
+        assertThat(purchaseRepository.findAll()).isEmpty();
+
+        assertThat(purchase(user, "APP_STORE", PLUS, proof("tx-51", PLUS, later, Map.of("billingRetry", true)))).hasStatusOk().bodyJson()
+                .hasPathSatisfying("$.data.planTier", v -> assertThat(v).isEqualTo("PLUS"))
+                .hasPathSatisfying("$.data.status", v -> assertThat(v).isEqualTo("PAST_DUE"));
+        assertThat(subscriptionRepository.findByUserId(user.getId()).orElseThrow().getSubscriptionStatus()).isEqualTo(SubscriptionStatus.PAST_DUE);
+    }
+
+    @Test
+    @DisplayName("복원: 설정에 없는 상품의 구매는 건너뛴다 — 묶지 않고 지금 구독 그대로 200")
+    void restoreSkipsUnknownProduct() {
+        assertThat(restore(user, "APP_STORE", List.of(
+                Map.of("productId", "harucut.unknown", "proof", proof("tx-52", "harucut.unknown", later, Map.of())))))
+                .hasStatusOk().bodyJson()
+                .hasPathSatisfying("$.data.planTier", v -> assertThat(v).isEqualTo("BASIC"));
+        assertThat(purchaseRepository.findAll()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("구독 행이 없는 계정은 등록·복원 모두 404 SUBS-004 — 구매를 묶지 않는다")
+    void noSubscriptionRow() {
+        User bare = userRepository.save(User.localUser("bare@harucut.com", "e", "bare"));
+
+        assertCode(purchase(bare, "APP_STORE", PLUS, proof("tx-53", PLUS, later, Map.of())), 404, "SUBS-004");
+        assertCode(restore(bare, "APP_STORE", List.of(Map.of("productId", PLUS, "proof", proof("tx-53", PLUS, later, Map.of())))), 404, "SUBS-004");
+        assertThat(purchaseRepository.findAll()).isEmpty();
+    }
+
+    // 출처 열이 생기기 전(V24 이전)의 유료 행 — 운영 데이터에 남아 있는지는 확인하지 못했다. 지금 판정을 고정해 둔다
+    @Test
+    @DisplayName("출처가 비어 있는 옛 유료 구독은 웹 결제로 본다 — 스토어 등록·복원은 SUBS-009(data.source=WEB)")
+    void legacyPaidRowWithoutSourceCountsAsWeb() {
+        UserSubscription legacy = subscriptionRepository.findByUserId(user.getId()).orElseThrow();
+        legacy.activatePaid(PlanTier.PLUS, LocalDateTime.now().minusDays(1), later);
+        ReflectionTestUtils.setField(legacy, "source", null);
+        subscriptionRepository.saveAndFlush(legacy);
+
+        assertThat(purchase(user, "APP_STORE", PLUS, proof("tx-54", PLUS, later, Map.of()))).hasStatus(409).bodyJson()
+                .hasPathSatisfying("$.code", v -> assertThat(v).isEqualTo("SUBS-009"))
+                .hasPathSatisfying("$.data.source", v -> assertThat(v).isEqualTo("WEB"));
+        assertCode(restore(user, "APP_STORE", List.of(Map.of("productId", PLUS, "proof", proof("tx-54", PLUS, later, Map.of())))), 409, "SUBS-009");
+        assertThat(purchaseRepository.findAll()).isEmpty();
     }
 }

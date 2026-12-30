@@ -20,7 +20,9 @@ public enum ParticipantErrorCode implements ErrorCode {
     // 행사 발행본이 FIXED 인데 자유 문구를 보냈다(R5 D06)
     FREE_TEXT_NOT_OFFERED("PART-007", HttpStatus.FORBIDDEN, "Free text is not offered for this event."),
     // 문구 검증 실패 — data.reason: EMPTY·TOO_LONG·TOO_MANY_LINES·UNSUPPORTED_CHARACTER·STYLE_NOT_OFFERED·DOES_NOT_FIT
-    FREE_TEXT_INVALID("PART-008", HttpStatus.BAD_REQUEST, "The free text cannot be used.");
+    FREE_TEXT_INVALID("PART-008", HttpStatus.BAD_REQUEST, "The free text cannot be used."),
+    // 회차 하나는 결과 하나 — 진행 중이거나 완료된 합성이 있는데 새 멱등키로 다시 냈다. data.jobId·status
+    RUN_ALREADY_COMPOSED("PART-009", HttpStatus.CONFLICT, "The capture run already has a compose job.");
 
     private final String code;
     private final HttpStatus httpStatus;

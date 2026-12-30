@@ -12,6 +12,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -31,6 +34,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.times;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("NaverOAuth2UnlinkService")
@@ -60,10 +64,6 @@ class NaverOAuth2UnlinkServiceTest {
                 anyString(), anyString(),
                 any(Duration.class))).thenReturn(true);
         service = new NaverOAuth2UnlinkService(decryptor, userRepository, userExitService, clockAt(1755450000L + 60), redisTemplate);
-    }
-
-    private static Clock clockAt(long epochSecond) {
-        return Clock.fixed(Instant.ofEpochSecond(epochSecond), ZoneOffset.UTC);
     }
 
     // 2026-11-30 보안 점검 — 늦게 온 중복·재전송 통보가 다시 연결한 계정을 또 탈퇴로 돌리던 일
@@ -156,5 +156,84 @@ class NaverOAuth2UnlinkServiceTest {
                 .extracting("errorCode").isEqualTo(GlobalErrorCode.NOT_FOUND);
 
         then(userExitService).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("중복 확인(Redis)이 실패하면 처음 받은 통보로 보고 처리한다 — 해제 통보를 놓치는 쪽이 더 나쁘다")
+    void redisFailureDoesNotDropNotification() {
+        User user = UserFixtures.socialUser("naver@harucut.com", Provider.NAVER, "naver-123");
+        given(decryptor.verifyAndDecrypt(REQUEST)).willReturn("naver-123");
+        given(userRepository.findByProviderAndProviderId(Provider.NAVER, "naver-123")).willReturn(Optional.of(user));
+        given(redisTemplate.opsForValue().setIfAbsent(eq("naver-unlink:seen:signature"), anyString(), any(Duration.class)))
+                .willThrow(new RedisConnectionFailureException("down"));
+
+        service.unlink(REQUEST);
+
+        then(userExitService).should().requestExit(user.getPublicId());
+    }
+
+    @Test
+    @DisplayName("중복 표식은 서명별로 창(1시간) + 시계 차이(5분) 동안 남긴다")
+    void markerOutlivesAcceptanceWindow() {
+        User user = UserFixtures.socialUser("naver@harucut.com", Provider.NAVER, "naver-123");
+        given(decryptor.verifyAndDecrypt(REQUEST)).willReturn("naver-123");
+        given(userRepository.findByProviderAndProviderId(Provider.NAVER, "naver-123")).willReturn(Optional.of(user));
+
+        service.unlink(REQUEST);
+
+        then(redisTemplate.opsForValue()).should().setIfAbsent("naver-unlink:seen:signature", "1", Duration.ofMinutes(65));
+    }
+
+    @Test
+    @DisplayName("처리 실패 뒤 표식을 거두는 것까지 실패해도 원래 실패가 그대로 올라간다")
+    void forgetFailureKeepsOriginalError() {
+        given(decryptor.verifyAndDecrypt(REQUEST)).willReturn("naver-999");
+        given(userRepository.findByProviderAndProviderId(Provider.NAVER, "naver-999")).willReturn(Optional.empty());
+        given(redisTemplate.delete("naver-unlink:seen:signature")).willThrow(new RedisConnectionFailureException("down"));
+
+        assertThatThrownBy(() -> service.unlink(REQUEST))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(GlobalErrorCode.NOT_FOUND);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"not-a-number", "", "17554500.5", "-9223372036854775808"})
+    @DisplayName("시각이 숫자가 아니거나 표현할 수 없는 값이면 오래된 통보처럼 받기만 한다 — 중복 표식도 남기지 않는다")
+    void unreadableTimestampIsIgnored(String timestamp) {
+        NaverUnlinkRequest request = new NaverUnlinkRequest("client-id", "encrypted", timestamp, "signature");
+        given(decryptor.verifyAndDecrypt(request)).willReturn("naver-123");
+
+        service.unlink(request);
+
+        then(userRepository).shouldHaveNoInteractions();
+        then(userExitService).shouldHaveNoInteractions();
+        then(redisTemplate.opsForValue()).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("받아들이는 창은 과거 1시간·미래 5분까지(경계 포함)다 — 시각 앞뒤 공백은 뗀다")
+    void acceptanceWindowBoundaries() {
+        long now = 1755450000L;
+        User user = UserFixtures.socialUser("naver@harucut.com", Provider.NAVER, "naver-123");
+        given(decryptor.verifyAndDecrypt(any())).willReturn("naver-123");
+        given(userRepository.findByProviderAndProviderId(Provider.NAVER, "naver-123")).willReturn(Optional.of(user));
+        NaverOAuth2UnlinkService at = new NaverOAuth2UnlinkService(decryptor, userRepository, userExitService, clockAt(now), redisTemplate);
+
+        at.unlink(sentAt(now - 3600 - 1));
+        at.unlink(sentAt(now + 300 + 1));
+        then(userExitService).shouldHaveNoInteractions();
+
+        at.unlink(sentAt(now - 3600));
+        at.unlink(sentAt(now + 300));
+        at.unlink(new NaverUnlinkRequest("client-id", "encrypted", " " + now + " ", "signature"));
+        then(userExitService).should(times(3)).requestExit(user.getPublicId());
+    }
+
+    private static NaverUnlinkRequest sentAt(long epochSecond) {
+        return new NaverUnlinkRequest("client-id", "encrypted", String.valueOf(epochSecond), "signature");
+    }
+
+    private static Clock clockAt(long epochSecond) {
+        return Clock.fixed(Instant.ofEpochSecond(epochSecond), ZoneOffset.UTC);
     }
 }

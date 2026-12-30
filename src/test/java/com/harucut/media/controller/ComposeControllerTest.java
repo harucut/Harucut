@@ -88,6 +88,22 @@ class ComposeControllerTest extends SecurityBeansMockSupport {
     }
 
     @Test
+    @DisplayName("유니크 위반인데 승자 Job 이 없으면(다른 제약 위반) 원래 예외를 그대로 올린다 — 202 로 꾸미지 않는다")
+    void integrityViolationWithoutWinnerPropagates() {
+        given(composeService.requestCompose(eq(PUBLIC_ID), any()))
+                .willThrow(new DataIntegrityViolationException("다른 제약"));
+        given(composeService.replayAfterConflict(eq(PUBLIC_ID), any())).willReturn(null);
+
+        assertThat(mockMvc.post().uri(BASE_URI)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_BODY)
+                .cookie(accessCookie()))
+                .hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+                .bodyJson()
+                .hasPathSatisfying("$.code", code -> assertThat(code).isEqualTo("GEN-091"));
+    }
+
+    @Test
     @DisplayName("같은 키에 다른 입력이면 409 MEDIA-001 이다")
     void reusedKeyConflicts() {
         given(composeService.requestCompose(eq(PUBLIC_ID), any()))

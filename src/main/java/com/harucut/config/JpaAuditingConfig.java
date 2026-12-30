@@ -10,7 +10,8 @@ import java.time.LocalDateTime;
 import java.util.Optional;
 
 @Configuration
-@EnableJpaAuditing
+// 이름으로 가리켜야 쓰인다 — 안 적으면 아래 빈을 두고도 JVM 시계로 created_at 을 적는다
+@EnableJpaAuditing(dateTimeProviderRef = "auditingDateTimeProvider")
 public class JpaAuditingConfig {
 
     @Bean

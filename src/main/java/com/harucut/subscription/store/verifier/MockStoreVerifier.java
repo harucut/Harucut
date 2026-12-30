@@ -8,6 +8,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 
 /**
@@ -23,9 +24,11 @@ public class MockStoreVerifier implements AppStoreVerifier, PlayStoreVerifier {
     private static final String PREFIX = "mock:";
 
     private final ObjectMapper objectMapper;
+    private final Clock clock;
 
-    public MockStoreVerifier(ObjectMapper objectMapper) {
+    public MockStoreVerifier(ObjectMapper objectMapper, Clock clock) {
         this.objectMapper = objectMapper;
+        this.clock = clock;
     }
 
     @Override
@@ -49,7 +52,7 @@ public class MockStoreVerifier implements AppStoreVerifier, PlayStoreVerifier {
     }
 
     // 구글은 토큰 자체가 열쇠다 — 목에서는 storeKey 가 없으면 증빙 문자열을 그대로 쓴다
-    private static VerifiedPurchase purchase(StorePlatform platform, JsonNode node, String fallbackKey) {
+    private VerifiedPurchase purchase(StorePlatform platform, JsonNode node, String fallbackKey) {
         String storeKey = node.path("storeKey").isMissingNode() ? fallbackKey : node.path("storeKey").asString();
         if (storeKey == null || node.path("productId").isMissingNode() || node.path("expiresAt").isMissingNode()) {
             throw new StoreVerificationException("목 증빙에 storeKey·productId·expiresAt 이 필요하다");
@@ -58,7 +61,7 @@ public class MockStoreVerifier implements AppStoreVerifier, PlayStoreVerifier {
                 LocalDateTime.parse(node.path("expiresAt").asString()), node.path("autoRenew").asBoolean(true),
                 node.path("revoked").asBoolean(false), node.path("billingRetry").asBoolean(false), StoreEnvironment.SANDBOX,
                 node.path("accountToken").isMissingNode() ? null : node.path("accountToken").asString(),
-                node.path("signedAt").isMissingNode() ? LocalDateTime.now() : LocalDateTime.parse(node.path("signedAt").asString()));
+                node.path("signedAt").isMissingNode() ? LocalDateTime.now(clock) : LocalDateTime.parse(node.path("signedAt").asString()));
     }
 
     private JsonNode read(String proof) {

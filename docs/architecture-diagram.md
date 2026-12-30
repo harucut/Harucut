@@ -2,8 +2,9 @@
 
 > draw.io에서 다시 그리기 위한 밑그림이다.
 > **①·②·③** 세 장 + **draw.io 배치 가이드**로 구성했다.
+> 완성한 그림은 [`harucut-architecture.drawio`](harucut-architecture.drawio) 다.
 > ⚠️ 표시는 이 저장소에 설정 파일이 없어서 **일반 구성으로 가정한 부분**이다 (nginx, 도메인, TLS).
-> 나머지는 전부 `docker-compose.yml` · `application.yaml` · 실제 AWS 설정에서 뽑았다.
+> 나머지는 `deploy/prod/compose.yml` · `application.yaml` · `compose-lambda/README.md` 에서 뽑았다(2026-12-30 대조).
 
 ---
 
@@ -15,7 +16,7 @@ flowchart TB
 
     subgraph EXT["외부 서비스"]
         direction LR
-        OAUTH["Google / Kakao / Naver<br/>OAuth2 · OIDC"]
+        OAUTH["Google / Kakao / Naver / Apple<br/>OAuth2 · OIDC"]
         SMTP["SMTP 메일 발송<br/>(로컬은 Mailpit)"]
     end
 
@@ -36,7 +37,7 @@ flowchart TB
 
         S3[("Amazon S3<br/>원본 · 결과 · 썸네일")]
         LAMBDA["AWS Lambda<br/>harucut-compose<br/>Java 21 / 2048MB / 60s"]
-        SQS["Amazon SQS<br/>harucut-compose-result<br/>가시성 30s · 보관 4일"]
+        SQS["Amazon SQS<br/>harucut-compose-result<br/>가시성 30s · 보관 14일"]
         DLQ["SQS DLQ<br/>harucut-compose-result-dlq"]
     end
 
@@ -73,7 +74,7 @@ flowchart TB
 | # | 포인트 | 왜 중요한가 |
 |---|---|---|
 | **②** | 이미지가 **EC2를 통과하지 않는다** | presigned URL로 브라우저가 S3에 직접 올린다. 사진 4장(수 MB)이 서버 대역폭·힙을 전혀 쓰지 않는다 |
-| **③** | Lambda 호출 화살표가 **단방향** | 비동기(`InvocationType.EVENT`)라 응답을 기다리지 않는다. 요청 스레드가 7.9초 잡히지 않는다 |
+| **③** | Lambda 호출 화살표가 **단방향** | 비동기(`InvocationType.EVENT`)라 응답을 기다리지 않는다. 호출도 요청 스레드가 아니라 접수 전용 스레드(`ComposeWorker`)가 한다 |
 | **⑥** | SQS 화살표가 **EC2에서 나간다** | 서버가 끌어가는 pull이다. 인바운드 포트가 필요 없고, 서버가 죽어 있어도 통지는 큐에 쌓인다 |
 
 > ⑥ 화살표를 반대로(SQS → EC2) 그리면 안 된다. 그러면 "SQS가 서버를 호출한다"는 뜻이 되어
@@ -121,12 +122,12 @@ flowchart TB
 
         subgraph NET["docker network (bridge)"]
             direction TB
-            A["harucut-app :8080<br/>TZ=Asia/Seoul<br/>graceful shutdown 20s<br/>stop_grace_period 60s"]
-            M[("mysql:8.0 :3306<br/>volume: harucut-mysql-data<br/>utf8mb4")]
+            A["harucut-app :8080<br/>TZ=Asia/Seoul<br/>graceful shutdown 20s<br/>stop_grace_period 60s<br/>127.0.0.1 에만 공개 · 메모리 900m"]
+            M[("mysql:8.0 :3306<br/>volume: mysql-data<br/>utf8mb4")]
             R[("redis:7 :6379<br/>리프레시 토큰 · 이메일 인증<br/>발송 레이트리밋")]
         end
 
-        subgraph OBS["관측 스택 (profile: load)"]
+        subgraph OBS["관측 스택 (로컬 부하 측정용, 운영 compose 에는 없다)"]
             direction LR
             P["Prometheus :9090"]
             G["Grafana :3001"]
@@ -154,7 +155,7 @@ flowchart TB
 | S3 | presigned URL 발급, 객체 삭제 | EC2 → AWS |
 | Lambda | `invoke(EVENT)` | EC2 → AWS |
 | SQS | 롱폴링 수신 · 메시지 삭제 | **EC2 → AWS** |
-| OAuth (Google/Kakao/Naver) | 토큰 교환, 사용자 정보, 연결 끊기 | EC2 → 외부 |
+| OAuth (Google/Kakao/Naver/Apple) | 토큰 교환, 사용자 정보, 연결 끊기 | EC2 → 외부 |
 | SMTP | 인증 메일 발송 | EC2 → 외부 |
 
 > 표에 **인바운드가 한 줄도 없다**는 게 이 구조의 특징이다.
@@ -192,7 +193,7 @@ flowchart TB
 │  │                 │   DLQ    │                            │ │
 │  │                 └──────────┘                            │ │
 │  └──────────────────────────────────────────────────────────┘ │
-│  [최하단]   외부: Google / Kakao / Naver · SMTP  (점선 연결)   │
+│  [최하단]   외부: Google/Kakao/Naver/Apple · SMTP (점선 연결)  │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -226,7 +227,7 @@ draw.io 좌측 **Shapes → 더 보기 → Networking > AWS 2021**을 켜고 쓰
 ### 라벨에 넣으면 좋은 수치
 
 - Lambda 박스: `2048MB · 60s · 렌더 7.9초`
-- SQS 박스: `롱폴링 20s · 가시성 30s · 보관 4일`
+- SQS 박스: `롱폴링 20s · 가시성 30s · 보관 14일`
 - app→Lambda 화살표: `invoke 수십 ms (비동기)`
 - app 박스: `graceful shutdown 20s`
 - DLQ 화살표: `maxReceiveCount 5`
@@ -241,13 +242,12 @@ draw.io 좌측 **Shapes → 더 보기 → Networking > AWS 2021**을 켜고 쓰
 
 ## ⚠️ 확인이 필요한 가정
 
-이 저장소에는 `deploy/`와 nginx 설정이 없다(다른 데스크탑에 있음).
+운영 compose 는 `deploy/prod/compose.yml` 에 있지만 nginx·도메인·인증서 설정은 이 저장소에 없다.
 아래는 일반 구성으로 가정한 것이라, 실제와 다르면 그림에서 고쳐야 한다.
 
 | 항목 | 가정한 값 | 실제와 다를 수 있는 부분 |
 |---|---|---|
-| nginx | EC2 호스트에 설치, 443 TLS 종료 후 `app:8080`로 프록시 | 컨테이너로 띄웠거나, ALB를 쓰거나, Caddy일 수 있다 |
+| nginx | EC2 호스트에 설치, 443 TLS 종료 후 `127.0.0.1:8080`으로 프록시 | 앱이 호스트의 127.0.0.1 에만 열려 있어 프록시가 같은 호스트에 있다는 것까지는 확인된다 |
 | 인증서 | Let's Encrypt (certbot) | ACM + ALB면 nginx 자리가 ALB로 바뀐다 |
 | 도메인 | Route 53 → Elastic IP | 다른 DNS를 쓸 수 있다 |
-| MySQL | **EC2 안 도커 컨테이너** (`docker-compose.yml` 기준) | RDS로 옮겼다면 EC2 밖으로 빼야 한다 |
 | 프론트 | 별도 호스팅 (Vercel / S3+CloudFront) | nginx가 정적 파일까지 서빙한다면 nginx 박스에 적어야 한다 |

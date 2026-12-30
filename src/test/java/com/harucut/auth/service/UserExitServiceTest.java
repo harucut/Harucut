@@ -19,13 +19,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import org.mockito.ArgumentCaptor;
-import org.springframework.test.util.ReflectionTestUtils;
 
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import com.harucut.storage.service.S3Deleter;
@@ -47,7 +44,6 @@ class UserExitServiceTest {
 
     private static final String PUBLIC_ID = "user-pub-001";
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 18, 10, 0);
-    private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
 
     @Mock
     private UserRepository userRepository;
@@ -84,7 +80,7 @@ class UserExitServiceTest {
     class RequestExit {
 
         @Test
-        @DisplayName("상태가 DELETED_REQUESTED가 되고 요청 시각이 기록된다")
+        @DisplayName("상태가 DELETED_REQUESTED가 되고 요청 시각이 기록되며 refresh 토큰이 삭제된다")
         void marksDeleteRequested() {
             User user = givenActiveUserLocked();
 
@@ -92,6 +88,7 @@ class UserExitServiceTest {
 
             assertThat(user.getUserStatus()).isEqualTo(UserStatus.DELETED_REQUESTED);
             assertThat(user.getDeleteRequestedAt()).isEqualTo(NOW);
+            then(refreshTokenService).should().revokeAll(PUBLIC_ID);
         }
 
         @Test
@@ -121,7 +118,6 @@ class UserExitServiceTest {
             assertThat(user.getDeleteRequestedAt()).isEqualTo(NOW);
             then(refreshTokenService).should().revokeAll(PUBLIC_ID);
 
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
             service.reActivate(PUBLIC_ID);
 
             assertThat(user.getUserStatus()).isEqualTo(UserStatus.BLOCKED);
@@ -136,20 +132,9 @@ class UserExitServiceTest {
             user.unblock();
 
             service.requestExit(PUBLIC_ID);
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
             service.reActivate(PUBLIC_ID);
 
             assertThat(user.getUserStatus()).isEqualTo(UserStatus.ACTIVE);
-        }
-
-        @Test
-        @DisplayName("refresh 토큰이 삭제된다")
-        void revokesRefreshToken() {
-            givenActiveUserLocked();
-
-            service.requestExit(PUBLIC_ID);
-
-            then(refreshTokenService).should().revokeAll(PUBLIC_ID);
         }
 
         @Test
@@ -166,11 +151,80 @@ class UserExitServiceTest {
     }
 
     @Nested
+    @DisplayName("조회와 잠금 사이에 사라진 계정")
+    class Vanished {
+
+        @Test
+        @DisplayName("탈퇴 요청: id 는 읽혔는데 잠금 읽기에서 없으면 AUTH-020이고 토큰을 건드리지 않는다")
+        void requestExitLosesRow() {
+            given(userRepository.findIdByPublicId(PUBLIC_ID)).willReturn(Optional.of(7L));
+            given(userRepository.lockByPublicId(PUBLIC_ID)).willReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.requestExit(PUBLIC_ID))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(AuthErrorCode.USER_NOT_FOUND);
+
+            then(workspaceService).should().requireNotLastOwner(7L);
+            then(refreshTokenService).shouldHaveNoInteractions();
+        }
+
+        @Test
+        @DisplayName("복구: 없는 사용자는 AUTH-020이고 토큰을 건드리지 않는다")
+        void reActivateUnknownUser() {
+            given(userRepository.lockByPublicId(PUBLIC_ID)).willReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.reActivate(PUBLIC_ID))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(AuthErrorCode.USER_NOT_FOUND);
+
+            then(refreshTokenService).shouldHaveNoInteractions();
+        }
+
+        @Test
+        @DisplayName("하드 삭제: 핸들러가 돈 뒤 다시 읽었는데 없으면 AUTH-020 — 연결 해제·토큰 삭제·S3 삭제로 넘어가지 않는다")
+        void exitLosesRowAfterHandlers() {
+            User user = UserFixtures.withId(UserFixtures.socialUser("kakao-exit@harucut.com", Provider.KAKAO, "kakao-123"), 7L);
+            user.deleteRequested(NOW.minusDays(8));
+            given(userRepository.findById(7L)).willReturn(Optional.of(user));
+            given(userRepository.lockById(7L)).willReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.exit(7L))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(AuthErrorCode.USER_NOT_FOUND);
+
+            then(workspaceService).should().deleteForUser(7L);
+            then(unlinkService).shouldHaveNoInteractions();
+            then(refreshTokenService).shouldHaveNoInteractions();
+            then(s3Deleter).shouldHaveNoInteractions();
+            assertThat(user.getUserStatus()).isEqualTo(UserStatus.DELETED_REQUESTED);
+        }
+
+        @Test
+        @DisplayName("하드 삭제: 검사와 잠금 사이에 본인이 복구했으면 AUTH-007 — 예외로 끝나 앞에서 지운 것도 되돌아간다")
+        void exitLosesToReactivation() {
+            User requested = UserFixtures.withId(UserFixtures.localUser("exit@harucut.com", "encoded"), 7L);
+            requested.deleteRequested(NOW.minusDays(8));
+            User restored = UserFixtures.withId(UserFixtures.localUser("exit@harucut.com", "encoded"), 7L);
+            given(userRepository.findById(7L)).willReturn(Optional.of(requested));
+            given(userRepository.lockById(7L)).willReturn(Optional.of(restored));
+
+            assertThatThrownBy(() -> service.exit(7L))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(AuthErrorCode.NOT_DELETION_TARGET);
+
+            assertThat(restored.getUserStatus()).isEqualTo(UserStatus.ACTIVE);
+            assertThat(restored.getEmail()).isEqualTo("exit@harucut.com");
+            then(unlinkService).shouldHaveNoInteractions();
+            then(refreshTokenService).shouldHaveNoInteractions();
+        }
+    }
+
+    @Nested
     @DisplayName("복구")
     class ReActivate {
 
         @Test
-        @DisplayName("DELETED_REQUESTED면 ACTIVE로 돌아오고 요청 시각이 비워진다")
+        @DisplayName("DELETED_REQUESTED면 ACTIVE로 돌아오고 요청 시각이 비워진다 — refresh 토큰을 지워 재로그인을 강제한다")
         void restoresToActive() {
             User user = givenDeleteRequestedUser();
 
@@ -178,15 +232,6 @@ class UserExitServiceTest {
 
             assertThat(user.getUserStatus()).isEqualTo(UserStatus.ACTIVE);
             assertThat(user.getDeleteRequestedAt()).isNull();
-        }
-
-        @Test
-        @DisplayName("복구 시에도 refresh 토큰을 지워 재로그인을 강제한다")
-        void revokesRefreshToken() {
-            givenDeleteRequestedUser();
-
-            service.reActivate(PUBLIC_ID);
-
             then(refreshTokenService).should().revokeAll(PUBLIC_ID);
         }
 
@@ -225,8 +270,7 @@ class UserExitServiceTest {
         @Test
         @DisplayName("DELETED_REQUESTED가 아니면 AUTH-007이고 핸들러가 돌지 않는다")
         void notDeletionTarget() {
-            User user = UserFixtures.localUser("exit@harucut.com", "encoded");
-            ReflectionTestUtils.setField(user, "id", USER_ID);
+            User user = UserFixtures.withId(UserFixtures.localUser("exit@harucut.com", "encoded"), USER_ID);
             given(userRepository.findById(USER_ID)).willReturn(Optional.of(user));
 
             assertThatThrownBy(() -> service.exit(USER_ID))
@@ -238,20 +282,9 @@ class UserExitServiceTest {
         }
 
         @Test
-        @DisplayName("등록된 모든 핸들러가 userId로 호출된다")
-        void callsEveryHandler() {
-            givenDeleteRequestedUserById(USER_ID);
-
-            service.exit(USER_ID);
-
-            then(firstHandler).should().handleUserDeletion(USER_ID);
-            then(secondHandler).should().handleUserDeletion(USER_ID);
-        }
-
-        @Test
-        @DisplayName("개인 공간은 모든 핸들러가 끝난 뒤에 지운다 — 핸들러가 지우는 데이터가 공간을 참조한다")
+        @DisplayName("등록된 모든 핸들러가 userId로 호출되고, 개인 공간은 그 뒤에 지운다 — 핸들러가 지우는 데이터가 공간을 참조한다")
         void deletesWorkspaceAfterHandlers() {
-            givenDeleteRequestedUserById(USER_ID);
+            givenExitTarget(localUser());
 
             service.exit(USER_ID);
 
@@ -262,9 +295,10 @@ class UserExitServiceTest {
         }
 
         @Test
-        @DisplayName("행은 남고 개인정보만 익명화된다")
+        @DisplayName("행은 남고 개인정보만 익명화되며 refresh 토큰이 삭제된다")
         void anonymizesUser() {
-            User user = givenDeleteRequestedUserById(USER_ID);
+            User user = givenExitTarget(localUser());
+            String publicId = user.getPublicId();
 
             service.exit(USER_ID);
 
@@ -273,22 +307,13 @@ class UserExitServiceTest {
             assertThat(user.getUsername()).isEqualTo("탈퇴한 사용자");
             assertThat(user.getPassword()).isNull();
             assertThat(user.getProviderId()).isNull();
-        }
-
-        @Test
-        @DisplayName("refresh 토큰이 삭제된다")
-        void revokesRefreshToken() {
-            User user = givenDeleteRequestedUserById(USER_ID);
-
-            service.exit(USER_ID);
-
-            then(refreshTokenService).should().revokeAll(user.getPublicId());
+            then(refreshTokenService).should().revokeAll(publicId);
         }
 
         @Test
         @DisplayName("프로필이 업로드된 이미지면 삭제 기록을 남긴다 — S3 가 실패해도 재시도한다")
         void publishesProfileImageDeletion() {
-            User user = givenDeleteRequestedUserById(USER_ID);
+            User user = givenExitTarget(localUser());
             user.changeProfileImageUrl("uploads/users/abc/profile/me.png");
 
             service.exit(USER_ID);
@@ -299,7 +324,7 @@ class UserExitServiceTest {
         @Test
         @DisplayName("프로필이 기본 이미지면 지울 key 가 없다")
         void skipsDefaultProfileImage() {
-            givenDeleteRequestedUserById(USER_ID);
+            givenExitTarget(localUser());
 
             service.exit(USER_ID);
 
@@ -309,7 +334,7 @@ class UserExitServiceTest {
         @Test
         @DisplayName("provider를 지원하는 unlink가 익명화 전에 호출된다")
         void unlinksBeforeAnonymization() {
-            givenDeleteRequestedKakaoUser(USER_ID);
+            givenExitTarget(kakaoUser());
             given(unlinkService.supports(Provider.KAKAO)).willReturn(true);
             // delete()가 providerId를 지우기 전에 불려야 한다 — 호출 시점의 상태를 여기서 박제한다
             willAnswer(invocation -> {
@@ -327,7 +352,7 @@ class UserExitServiceTest {
         @Test
         @DisplayName("provider를 지원하는 unlink가 없으면 그냥 지나간다")
         void skipsUnlinkForUnsupportedProvider() {
-            givenDeleteRequestedUserById(USER_ID);
+            givenExitTarget(localUser());
 
             service.exit(USER_ID);
 
@@ -337,7 +362,7 @@ class UserExitServiceTest {
         @Test
         @DisplayName("unlink 실패는 전파되고 익명화·토큰 삭제가 일어나지 않는다")
         void unlinkFailureAbortsExit() {
-            User user = givenDeleteRequestedKakaoUser(USER_ID);
+            User user = givenExitTarget(kakaoUser());
             given(unlinkService.supports(Provider.KAKAO)).willReturn(true);
             willThrow(new BusinessException(AuthErrorCode.OAUTH2_UNLINK_FAILED))
                     .given(unlinkService).unlink(any(User.class));
@@ -351,28 +376,28 @@ class UserExitServiceTest {
             then(refreshTokenService).shouldHaveNoInteractions();
         }
 
-        private User givenDeleteRequestedKakaoUser(Long userId) {
-            User user = UserFixtures.socialUser("kakao-exit@harucut.com", Provider.KAKAO, "kakao-123");
-            ReflectionTestUtils.setField(user, "id", userId);
-            user.deleteRequested(NOW.minusDays(8));
-            given(userRepository.findById(userId)).willReturn(Optional.of(user));
-            return user;
+        private User localUser() {
+            return UserFixtures.localUser("exit@harucut.com", "encoded");
         }
 
-        private User givenDeleteRequestedUserById(Long userId) {
-            User user = UserFixtures.localUser("exit@harucut.com", "encoded");
-            ReflectionTestUtils.setField(user, "id", userId);
+        private User kakaoUser() {
+            return UserFixtures.socialUser("kakao-exit@harucut.com", Provider.KAKAO, "kakao-123");
+        }
+
+        /** 유예가 지난 탈퇴 요청 계정 — id 는 USER_ID */
+        private User givenExitTarget(User user) {
+            UserFixtures.withId(user, USER_ID);
             user.deleteRequested(NOW.minusDays(8));
-            // exit는 핸들러 전(검증)과 후(익명화)로 두 번 로드한다 — 목이라 같은 인스턴스가 두 번 나간다
-            given(userRepository.findById(userId)).willReturn(Optional.of(user));
+            // exit는 핸들러 전(검증)과 후(잠금 읽기·익명화)로 두 번 로드한다 — 목이라 같은 인스턴스가 두 번 나간다
+            given(userRepository.findById(USER_ID)).willReturn(Optional.of(user));
+            given(userRepository.lockById(USER_ID)).willReturn(Optional.of(user));
             return user;
         }
     }
 
     // 탈퇴 요청은 id 만 읽고(엔티티를 올리지 않는다) 마지막 OWNER 검사 뒤에 본인 행을 잠근다
     private User givenActiveUserLocked() {
-        User user = UserFixtures.localUser("exit@harucut.com", "encoded");
-        ReflectionTestUtils.setField(user, "id", 7L);
+        User user = UserFixtures.withId(UserFixtures.localUser("exit@harucut.com", "encoded"), 7L);
         given(userRepository.findIdByPublicId(PUBLIC_ID)).willReturn(Optional.of(7L));
         given(userRepository.lockByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
         return user;
@@ -380,7 +405,7 @@ class UserExitServiceTest {
 
     private User givenActiveUser() {
         User user = UserFixtures.localUser("exit@harucut.com", "encoded");
-        given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+        given(userRepository.lockByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
         return user;
     }
 
@@ -388,7 +413,7 @@ class UserExitServiceTest {
     private User givenDeleteRequestedUser() {
         User user = UserFixtures.localUser("exit@harucut.com", "encoded");
         user.deleteRequested(NOW.minusDays(1));
-        given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+        given(userRepository.lockByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
         return user;
     }
 }

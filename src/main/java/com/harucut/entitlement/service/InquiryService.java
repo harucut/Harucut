@@ -2,6 +2,7 @@ package com.harucut.entitlement.service;
 
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
+import com.harucut.common.utils.Texts;
 import com.harucut.config.RateLimiter;
 import com.harucut.entitlement.dto.EntitlementDtos;
 import com.harucut.entitlement.entity.Inquiry;
@@ -35,7 +36,7 @@ public class InquiryService {
         }
         String channels = request.channels().stream().map(Enum::name).sorted().collect(Collectors.joining(","));
         Inquiry inquiry = inquiryRepository.save(new Inquiry(request.contactName().strip(), request.email().strip(),
-                blankToNull(request.phone()), request.organizerType(), channels, request.expectedDate(),
+                Texts.blankToNull(request.phone()), request.organizerType(), channels, request.expectedDate(),
                 request.expectedCount(), request.message().strip()));
         return new EntitlementDtos.InquiryCreated(inquiry.getPublicId());
     }
@@ -56,9 +57,5 @@ public class InquiryService {
         return new EntitlementDtos.Inquiry(i.getPublicId(), i.getContactName(), i.getEmail(), i.getPhone(),
                 i.getOrganizerType(), i.getChannels(), i.getExpectedDate(), i.getExpectedCount(), i.getMessage(),
                 i.getStatus(), i.getAssigneeNote(), Times.offset(i.getCreatedAt(), clock));
-    }
-
-    private static String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value.strip();
     }
 }

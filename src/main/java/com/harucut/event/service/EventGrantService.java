@@ -3,7 +3,6 @@ package com.harucut.event.service;
 import com.harucut.audit.service.AuditLogService;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
-import com.harucut.common.utils.OpaqueTokens;
 import com.harucut.event.entity.Event;
 import com.harucut.event.entity.EventGrant;
 import com.harucut.event.enums.OperationPermission;
@@ -15,20 +14,22 @@ import com.harucut.user.repository.UserRepository;
 import com.harucut.workspace.dto.MemberDtos;
 import com.harucut.workspace.entity.Workspace;
 import com.harucut.workspace.entity.WorkspaceInvitation;
-import com.harucut.workspace.entity.WorkspaceMembership;
 import com.harucut.workspace.enums.MembershipStatus;
 import com.harucut.workspace.enums.WorkspaceRole;
 import com.harucut.workspace.exception.MemberErrorCode;
 import com.harucut.workspace.repository.WorkspaceInvitationRepository;
 import com.harucut.workspace.repository.WorkspaceMembershipRepository;
 import com.harucut.workspace.repository.WorkspaceRepository;
+import com.harucut.common.utils.Texts;
 import com.harucut.common.utils.Times;
-import org.springframework.beans.factory.annotation.Value;
+import com.harucut.media.repository.ComposeJobRepository;
+import com.harucut.workspace.enums.InvitationStatus;
+import com.harucut.workspace.service.InvitationIssuer;
+import com.harucut.workspace.service.WorkspaceService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -37,6 +38,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
 
 /**
  * 행사 사진 권한(EventGrant)과 행사 고객 초대 (ADR-0008 §2-2). 운영 관문은 {@link EventAccessPolicy} 한 곳이다.
@@ -44,39 +46,21 @@ import java.util.stream.Collectors;
  */
 @Service
 @Transactional
+@RequiredArgsConstructor
 public class EventGrantService {
 
     private final EventAccessPolicy policy;
     private final EventGrantRepository grantRepository;
     private final EventRepository eventRepository;
-    private final com.harucut.media.repository.ComposeJobRepository composeJobRepository;
+    private final ComposeJobRepository composeJobRepository;
     private final WorkspaceInvitationRepository invitationRepository;
+    private final InvitationIssuer invitationIssuer;
     private final WorkspaceMembershipRepository membershipRepository;
     private final WorkspaceRepository workspaceRepository;
+    private final WorkspaceService workspaceService;
     private final UserRepository userRepository;
     private final AuditLogService auditLogService;
     private final Clock clock;
-    private final Duration invitationTtl;
-
-    public EventGrantService(EventAccessPolicy policy, EventGrantRepository grantRepository, EventRepository eventRepository,
-                             com.harucut.media.repository.ComposeJobRepository composeJobRepository,
-                             WorkspaceInvitationRepository invitationRepository,
-                             WorkspaceMembershipRepository membershipRepository, WorkspaceRepository workspaceRepository,
-                             UserRepository userRepository,
-                             AuditLogService auditLogService, Clock clock,
-                             @Value("${workspace.invitation-ttl:7d}") Duration invitationTtl) {
-        this.policy = policy;
-        this.grantRepository = grantRepository;
-        this.eventRepository = eventRepository;
-        this.composeJobRepository = composeJobRepository;
-        this.invitationRepository = invitationRepository;
-        this.membershipRepository = membershipRepository;
-        this.workspaceRepository = workspaceRepository;
-        this.userRepository = userRepository;
-        this.auditLogService = auditLogService;
-        this.clock = clock;
-        this.invitationTtl = invitationTtl;
-    }
 
     /** 행사를 만든 사람에게 네 권한 — 단일 행사 주최자가 바로 사진을 보도록 */
     public void grantCreator(Long eventId, Long userId) {
@@ -89,15 +73,37 @@ public class EventGrantService {
         Event event = eventRepository.findByPublicId(eventPublicId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         requireWithinOwn(policy.requireOperation(event, actor.getId(), OperationPermission.INVITE_CUSTOMERS), request.permissions(),
-                enterprise(event));
-        String token = OpaqueTokens.generate();
-        LocalDateTime expiresAt = LocalDateTime.now(clock).plus(invitationTtl);
-        WorkspaceInvitation invitation = invitationRepository.save(WorkspaceInvitation.eventCustomer(event.getWorkspaceId(),
-                event.getId(), request.permissions(), blankToNull(request.note()), OpaqueTokens.hash(token), expiresAt,
+                workspaceService.isEnterprise(event.getWorkspaceId()));
+        MemberDtos.InvitationIssued issued = invitationIssuer.issue((tokenHash, expiresAt) -> WorkspaceInvitation.eventCustomer(
+                event.getWorkspaceId(), event.getId(), request.permissions(), Texts.blankToNull(request.note()), tokenHash, expiresAt,
                 actor.getId()));
         auditLogService.record(actor.getId(), event.getWorkspaceId(), event.getId(), "CUSTOMER_INVITED", "INVITATION",
-                invitation.getPublicId(), Map.of("permissions", sorted(request.permissions())));
-        return new MemberDtos.InvitationIssued(invitation.getPublicId(), token, Times.offset(expiresAt, clock));
+                issued.invitationId(), Map.of("permissions", sorted(request.permissions())));
+        return issued;
+    }
+
+    /** 이 행사의 열린 고객 초대 — 공간의 멤버 초대·다른 행사의 초대는 보이지 않는다(그것은 공간 OWNER·ADMIN 의 목록이다) */
+    @Transactional(readOnly = true)
+    public List<MemberDtos.Invitation> invitations(String actorPublicId, String eventPublicId) {
+        User actor = userRepository.getByPublicId(actorPublicId);
+        Event event = policy.requireOperation(actor.getId(), eventPublicId, OperationPermission.INVITE_CUSTOMERS);
+        return invitationRepository.findAllByEventIdAndStatusOrderByIdDesc(event.getId(), InvitationStatus.OPEN).stream()
+                .map(invitation -> MemberDtos.Invitation.of(invitation, event.getPublicId(), clock))
+                .toList();
+    }
+
+    /** 고객 초대 취소 — 이 행사의 초대가 아니면 404, 이미 수락했거나 취소한 초대면 MEMBER-002(취소됐다고 알리면 고객이 이미 들어온 것을 놓친다) */
+    public void revokeInvitation(String actorPublicId, String eventPublicId, String invitationPublicId) {
+        User actor = userRepository.getByPublicId(actorPublicId);
+        Event event = policy.requireOperation(actor.getId(), eventPublicId, OperationPermission.INVITE_CUSTOMERS);
+        WorkspaceInvitation invitation = invitationRepository.findByPublicId(invitationPublicId)
+                .filter(found -> event.getId().equals(found.getEventId()))
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+        if (invitationRepository.revokeIfOpen(invitation.getId()) != 1) {
+            throw new BusinessException(MemberErrorCode.INVITATION_INVALID);
+        }
+        auditLogService.record(actor.getId(), event.getWorkspaceId(), event.getId(), "INVITATION_REVOKED",
+                "INVITATION", invitation.getPublicId(), null);
     }
 
     @Transactional(readOnly = true)
@@ -120,7 +126,7 @@ public class EventGrantService {
         EventAccessPolicy.Access access = policy.requireOperation(event, actor.getId(), OperationPermission.INVITE_CUSTOMERS);
         EventGrant grant = grantOf(event, grantId);
         requireCustomerGrant(access, event, grant);
-        boolean enterprise = enterprise(event);
+        boolean enterprise = workspaceService.isEnterprise(event.getWorkspaceId());
         // 업체 공간의 멤버에게는 사진 권한을 주지 않는다 — 판정에서도 빠지므로(EventAccessPolicy) 행을 만들어 두지 않는다
         if (enterprise && membershipRepository.findByWorkspaceIdAndUserIdAndStatus(event.getWorkspaceId(), grant.getUserId(),
                 MembershipStatus.ACTIVE).isPresent()) {
@@ -185,9 +191,7 @@ public class EventGrantService {
     @Transactional(readOnly = true)
     public List<MemberDtos.MyEvent> myEvents(String actorPublicId) {
         User actor = userRepository.getByPublicId(actorPublicId);
-        Map<Long, WorkspaceRole> roles = membershipRepository
-                .findAllByUserIdAndStatus(actor.getId(), MembershipStatus.ACTIVE).stream()
-                .collect(Collectors.toMap(WorkspaceMembership::getWorkspaceId, WorkspaceMembership::getRole));
+        Map<Long, WorkspaceRole> roles = workspaceService.rolesOf(actor.getId());
 
         Map<Long, Event> candidates = new LinkedHashMap<>();
         roles.forEach((workspaceId, role) -> {
@@ -202,9 +206,10 @@ public class EventGrantService {
                 .collect(Collectors.toMap(row -> (Long) row[0], row -> (Long) row[1]));
         Map<Long, String> workspaceIds = workspaceRepository.findAllById(candidates.values().stream().map(Event::getWorkspaceId).distinct().toList())
                 .stream().collect(Collectors.toMap(Workspace::getId, Workspace::getPublicId));
+        Map<Long, EventAccessPolicy.Access> accesses = policy.accessOf(candidates.values(), actor.getId());
         return candidates.values().stream()
                 .sorted(Comparator.comparing(Event::getCreatedAt).reversed())
-                .map(e -> Map.entry(e, policy.accessOf(e, actor.getId())))
+                .map(e -> Map.entry(e, accesses.get(e.getId())))
                 .filter(entry -> entry.getValue().canSee())
                 .map(entry -> {
                     EventAccessPolicy.Access access = entry.getValue();
@@ -225,10 +230,6 @@ public class EventGrantService {
         if (!enterprise && !access.admin() && !access.permissions().containsAll(permissions)) {
             throw new BusinessException(GlobalErrorCode.FORBIDDEN, "자기가 가진 사진 권한 안에서만 줄 수 있습니다.");
         }
-    }
-
-    private boolean enterprise(Event event) {
-        return workspaceRepository.findById(event.getWorkspaceId()).map(Workspace::isEnterprise).orElse(false);
     }
 
     // OPERATOR 는 고객의 행만 바꾸거나 지운다 — 대상이 이 행사를 운영할 수 있으면(행사·프로젝트에서 받은 운영 권한, 공간 OWNER·ADMIN)
@@ -252,9 +253,5 @@ public class EventGrantService {
 
     private static List<String> sorted(Set<PhotoPermission> permissions) {
         return permissions.stream().map(Enum::name).sorted().toList();
-    }
-
-    private static String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value.strip();
     }
 }

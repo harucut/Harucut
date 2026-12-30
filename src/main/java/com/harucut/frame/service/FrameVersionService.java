@@ -23,7 +23,6 @@ import com.harucut.frame.repository.FrameRepository;
 import com.harucut.frame.repository.FrameVersionAssetRepository;
 import com.harucut.frame.repository.FrameVersionRepository;
 import com.harucut.frame.version.FrameSpecV2;
-import com.harucut.storage.config.StorageProperties;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.user.entity.User;
@@ -33,6 +32,7 @@ import com.harucut.workspace.service.WorkspaceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
@@ -45,9 +45,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
@@ -58,7 +59,6 @@ import java.util.stream.Stream;
  * 생겼으므로 이후 프레임 정리에서 지워지지 않는다(FrameComponentAssembler.scheduleDeletion).
  */
 @Service
-@Transactional
 @RequiredArgsConstructor
 public class FrameVersionService {
 
@@ -74,34 +74,75 @@ public class FrameVersionService {
     private final WorkspaceService workspaceService;
     private final UserRepository userRepository;
     private final FileStorageService fileStorageService;
-    private final StorageProperties storageProperties;
     private final ObjectMapper objectMapper;
     private final AuditLogService auditLogService;
     private final Clock clock;
+    private final TransactionTemplate transactions;
 
     public FrameVersionResponse publish(String publicId, Long frameId) {
-        User user = userRepository.getByPublicId(publicId);
-        frameService.getEditableFrame(user, frameId);
-        Frame frame = lock(frameId);
-        if (workspaceService.organization(frame.getWorkspaceId()).isPresent()) {
-            // 조직 공간 프레임은 여러 멤버의 이미지가 섞인다 — 발행하는 사람 폴더로 다시 묻지 않는다.
-            // 조직 프레임은 저장 소유권 검사가 생긴 뒤에 생겼으므로 들어 있는 key 는 전부 저장 때 검사를 통과했다
-            return doPublish(frame, new Publisher(user.getId(), null, frame.getWorkspaceId()));
-        }
-        Long workspaceId = frame.getWorkspaceId() != null
-                ? frame.getWorkspaceId()
-                : workspaceService.personalWorkspaceOf(user.getId()).getId();
-        return doPublish(frame, new Publisher(user.getId(), user.getPublicId(), workspaceId));
+        return publish(() -> {
+            User user = userRepository.getByPublicId(publicId);
+            frameService.getEditableFrame(user, frameId);
+            return user;
+        }, frameId, this::publisherOf);
     }
 
     // 시스템 프레임: 소유자·공간이 없다. 편입 자산은 SYSTEM 범위(workspace NULL)
     public FrameVersionResponse publishSystem(String adminPublicId, Long frameId) {
-        User admin = userRepository.getByPublicId(adminPublicId);
-        Frame frame = lock(frameId);
-        if (!frame.isSystem()) {
-            throw new BusinessException(FrameErrorCode.SYSTEM_FRAME_NOT_FOUND);
+        return publish(() -> userRepository.getByPublicId(adminPublicId), frameId, (admin, frame) -> {
+            if (!frame.isSystem()) {
+                throw new BusinessException(FrameErrorCode.SYSTEM_FRAME_NOT_FOUND);
+            }
+            return new Publisher(admin.getId(), null, null);
+        });
+    }
+
+    // 예전 key 의 편입은 S3 에서 내려받아 디코드한다 — 프레임 행을 잠그기 전에 끝내, 그동안 다른 저장·발행과 DB 커넥션이 기다리지 않게 한다.
+    // 잠근 뒤에는 이미 편입된 자산을 DB 에서 찾기만 한다(그사이 프레임이 바뀌어 새 key 가 생겼을 때만 그 자리에서 편입한다)
+    private FrameVersionResponse publish(Supplier<User> authorizedActor, Long frameId, BiFunction<User, Frame, Publisher> publisherOf) {
+        List<Runnable> adoptions = transactions.execute(status -> {
+            User user = authorizedActor.get();
+            Frame frame = frameRepository.findById(frameId).orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+            Publisher publisher = publisherOf.apply(user, frame);
+            frameComponentAssembler.assertComposable(frame);
+            return adoptions(frame, publisher);
+        });
+        adoptions.forEach(Runnable::run);
+        return transactions.execute(status -> {
+            // 편입하는 동안 공간에서 빠졌거나 역할이 내려갔을 수 있다 — 편집 권한부터 다시 본다
+            User user = authorizedActor.get();
+            Frame frame = lock(frameId);
+            return doPublish(frame, publisherOf.apply(user, frame));
+        });
+    }
+
+    private Publisher publisherOf(User user, Frame frame) {
+        if (workspaceService.organization(frame.getWorkspaceId()).isPresent()) {
+            // 조직 공간 프레임은 여러 멤버의 이미지가 섞인다 — 발행하는 사람 폴더로 다시 묻지 않는다.
+            // 조직 프레임은 저장 소유권 검사가 생긴 뒤에 생겼으므로 들어 있는 key 는 전부 저장 때 검사를 통과했다
+            return new Publisher(user.getId(), null, frame.getWorkspaceId());
         }
-        return doPublish(frame, new Publisher(admin.getId(), null, null));
+        Long workspaceId = frame.getWorkspaceId() != null
+                ? frame.getWorkspaceId()
+                : workspaceService.personalWorkspaceOf(user.getId()).getId();
+        return new Publisher(user.getId(), user.getPublicId(), workspaceId);
+    }
+
+    // 자산 참조 없이 key 로만 저장된 이미지들. 발행할 수 없는 컴포넌트(굽지 않은 글자·S3 밖 이미지)는 doPublish 가 거절한다
+    private List<Runnable> adoptions(Frame frame, Publisher publisher) {
+        List<Runnable> adoptions = new ArrayList<>();
+        if (frame.getBackground() instanceof BackgroundAttributes.Image image && image.assetId() == null) {
+            adoptions.add(() -> adopt(image.key(), AssetPurpose.FRAME_ASSET, publisher));
+        }
+        for (FrameComponent component : frame.getComponents()) {
+            boolean text = component.getType() == ComponentType.TEXT;
+            Long assetId = text ? component.getRenderedAssetId() : component.getAssetId();
+            String key = text ? component.getRenderedKey() : component.getSource();
+            if (assetId == null && S3Keys.isManagedKey(key)) {
+                adoptions.add(() -> adopt(key, text ? AssetPurpose.TEXT_RENDER : AssetPurpose.FRAME_ASSET, publisher));
+            }
+        }
+        return adoptions;
     }
 
     @Transactional(readOnly = true)
@@ -128,12 +169,14 @@ public class FrameVersionService {
      * 긴급 회수 — 공개 목록·고르기·게시·합성 접수에서 막는다. 이미 접수한 작업과 결과는 그대로 두고, 다른 프레임으로 대체하지 않는다(R5 L302, F32).
      * 프레임을 고칠 수 있는 사람만(조직 공간이면 OWNER·ADMIN·DESIGNER). 이미 회수했으면 처음 사유가 남는다
      */
+    @Transactional
     public FrameVersionResponse revoke(String publicId, Long frameId, int versionNo, String reason) {
         User user = userRepository.getByPublicId(publicId);
         Frame frame = frameService.getEditableFrame(user, frameId);
         return revoke(user.getId(), frame, versionOf(frameId, versionNo), reason);
     }
 
+    @Transactional
     public FrameVersionResponse restore(String publicId, Long frameId, int versionNo) {
         User user = userRepository.getByPublicId(publicId);
         Frame frame = frameService.getEditableFrame(user, frameId);
@@ -141,11 +184,13 @@ public class FrameVersionService {
     }
 
     /** 플랫폼 관리자 — 시스템 프레임과 어느 공간의 프레임이든 발행본 id 로 */
+    @Transactional
     public FrameVersionResponse revokeByAdmin(String adminPublicId, Long frameVersionId, String reason) {
         FrameVersion version = versionById(frameVersionId);
         return revoke(userRepository.getByPublicId(adminPublicId).getId(), frameOf(version), version, reason);
     }
 
+    @Transactional
     public FrameVersionResponse restoreByAdmin(String adminPublicId, Long frameVersionId) {
         FrameVersion version = versionById(frameVersionId);
         return restore(userRepository.getByPublicId(adminPublicId).getId(), frameOf(version), version);
@@ -212,15 +257,6 @@ public class FrameVersionService {
                 .toList();
     }
 
-    /**
-     * 행사 참가자용 — 소유권을 묻지 않는다. 호출자가 "이 회차의 경험 버전이 이 발행본을 제공하는가"를 이미 확인했다.
-     */
-    @Transactional(readOnly = true)
-    public FrameVersionResponse view(Long frameVersionId) {
-        FrameVersion version = versionById(frameVersionId);
-        return FrameVersionResponse.full(version, withUrls(objectMapper.readValue(version.getSpecJson(), FrameSpecV2.class)));
-    }
-
     private FrameVersionResponse doPublish(Frame frame, Publisher publisher) {
         frameComponentAssembler.assertComposable(frame);
         Map<Long, Asset> referenced = new LinkedHashMap<>();
@@ -228,8 +264,7 @@ public class FrameVersionService {
         BackgroundAttributes background = frame.getBackground();
         if (background instanceof BackgroundAttributes.Image image) {
             Asset asset = image.assetId() != null
-                    ? requireStored(assetRepository.findAllByPublicIdIn(List.of(image.assetId())).stream()
-                            .findFirst().orElse(null), AssetPurpose.FRAME_ASSET)
+                    ? requireStored(assetRepository.findByPublicId(image.assetId()).orElse(null), AssetPurpose.FRAME_ASSET)
                     : adopt(image.key(), AssetPurpose.FRAME_ASSET, publisher);
             referenced.put(asset.getId(), asset);
             background = image.withKey(asset.getS3Key(), asset.getPublicId()).withUrl(null);
@@ -261,23 +296,27 @@ public class FrameVersionService {
         // 자유 칸이면 slots 는 각 칸의 회전 전 사각형, 입력 순서는 칸마다의 shotIndex(ADR-0012). 아니면 고정 레이아웃 그대로
         List<PhotoCell> photoCells = frame.getPhotoCells();
         List<FrameLayout.Slot> rects = photoCells != null ? PhotoCells.slots(photoCells) : layout.slots();
-        List<FrameSpecV2.Slot> slots = IntStream.range(0, rects.size()).mapToObj(i -> {
+        List<FrameSpecV2.Slot> slots = new ArrayList<>();
+        List<FrameSpecV2.Cell> cells = photoCells == null ? null : new ArrayList<>();
+        List<FrameSpecV2.SlotBinding> bindings = new ArrayList<>();
+        for (int i = 0; i < rects.size(); i++) {
+            String slotId = "s" + (i + 1);
             FrameLayout.Slot slot = rects.get(i);
-            return new FrameSpecV2.Slot("s" + (i + 1), slot.x(), slot.y(), slot.width(), slot.height());
-        }).toList();
-        List<FrameSpecV2.Cell> cells = photoCells == null ? null : IntStream.range(0, photoCells.size()).mapToObj(i -> {
-            PhotoCell cell = photoCells.get(i);
-            return new FrameSpecV2.Cell("s" + (i + 1), cell.x(), cell.y(), cell.width(), cell.height(), cell.rotation(),
-                    cell.shape(), cell.shotIndex());
-        }).toList();
+            slots.add(new FrameSpecV2.Slot(slotId, slot.x(), slot.y(), slot.width(), slot.height()));
+            if (photoCells != null) {
+                PhotoCell cell = photoCells.get(i);
+                cells.add(new FrameSpecV2.Cell(slotId, cell.x(), cell.y(), cell.width(), cell.height(), cell.rotation(),
+                        cell.shape(), cell.shotIndex()));
+            }
+            bindings.add(new FrameSpecV2.SlotBinding(slotId, photoCells == null ? i : photoCells.get(i).shotIndex()));
+        }
         FrameSpecV2 spec = new FrameSpecV2(
                 FrameSpecV2.SCHEMA_VERSION,
                 new FrameSpecV2.Canvas(layout.canvasWidth(), layout.canvasHeight()),
                 background,
                 new FrameSpecV2.Layout(frame.getFrameType(), slots, cells),
                 frame.getCellCutouts(),
-                IntStream.range(0, slots.size()).mapToObj(i -> new FrameSpecV2.SlotBinding(slots.get(i).slotId(),
-                        photoCells == null ? i : photoCells.get(i).shotIndex())).toList(),
+                bindings,
                 layers,
                 FrameSpecV2.EditPolicy.FIXED);
 
@@ -331,18 +370,9 @@ public class FrameVersionService {
         return asset;
     }
 
-    private FrameSpecV2 withUrls(FrameSpecV2 spec) {
-        List<String> publicIds = new ArrayList<>();
-        if (spec.background() instanceof BackgroundAttributes.Image image && image.assetId() != null) {
-            publicIds.add(image.assetId());
-        }
-        spec.layers().forEach(layer -> publicIds.add(layer.assetId()));
-        return withUrls(spec, assetRepository.findAllByPublicIdIn(publicIds));
-    }
-
     private FrameSpecV2 withUrls(FrameSpecV2 spec, Collection<Asset> assets) {
         Map<String, String> keyByPublicId = assets.stream()
-                .collect(Collectors.toMap(Asset::getPublicId, Asset::getS3Key, (a, b) -> a));
+                .collect(Collectors.toMap(Asset::getPublicId, Asset::getS3Key));
         BackgroundAttributes background = spec.background() instanceof BackgroundAttributes.Image image
                 ? image.withUrl(presign(image.key()))
                 : spec.background();
@@ -353,7 +383,7 @@ public class FrameVersionService {
     }
 
     private String presign(String key) {
-        return key == null ? null : fileStorageService.generatePresignedGetUrl(key, storageProperties.download().getTtl());
+        return key == null ? null : fileStorageService.shortGetUrl(key);
     }
 
     // 프레임 행의 카운터를 +1 한 값. 카운터가 생기기 전(배포 전후)에 매긴 번호가 더 크면 그 다음 번호로 카운터를 올린다

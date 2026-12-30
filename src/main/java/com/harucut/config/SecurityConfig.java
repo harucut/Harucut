@@ -4,6 +4,7 @@ import com.harucut.auth.oauth2.CustomOAuth2FailureHandler;
 import com.harucut.auth.oauth2.CustomOAuth2SuccessHandler;
 import com.harucut.auth.oauth2.CustomOAuth2UserService;
 import com.harucut.auth.oauth2.CustomOidcUserService;
+import com.harucut.auth.oauth2.SocialLoginHttp;
 import com.harucut.auth.oauth2.app.AppAwareAuthorizationRequestResolver;
 import com.harucut.auth.oauth2.app.RememberingAuthorizationRequestRepository;
 import com.harucut.auth.security.AccountStateGuard;
@@ -71,6 +72,7 @@ public class SecurityConfig {
                         .authorizationEndpoint(authorization -> authorization
                                 .authorizationRequestResolver(new AppAwareAuthorizationRequestResolver(clientRegistrationRepository))
                                 .authorizationRequestRepository(new RememberingAuthorizationRequestRepository()))
+                        .tokenEndpoint(token -> token.accessTokenResponseClient(SocialLoginHttp.tokenClient()))
                         .userInfoEndpoint(userInfo -> userInfo
                                 .userService(oAuth2UserService)
                                 .oidcUserService(oidcUserService))

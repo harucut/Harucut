@@ -12,17 +12,19 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Duration;
-import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.inOrder;
-import static org.mockito.BDDMockito.never;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.BDDMockito.willDoNothing;
 import static org.mockito.BDDMockito.willThrow;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.after;
 
 // 워커의 계약이 비동기 전환으로 바뀌었다: 이제 Job을 끝내지 않는다.
 // 선점하고 Lambda에 접수시키는 데까지가 전부고, DONE/FAILED는 ComposeResultConsumer가 찍는다.
@@ -32,10 +34,6 @@ import static org.mockito.BDDMockito.willThrow;
 class ComposeWorkerTest {
 
     private static final Long JOB_ID = 5L;
-    private static final List<String> SOURCE_KEYS = List.of(
-            "uploads/u/1.jpg", "uploads/u/2.jpg", "uploads/u/3.jpg", "uploads/u/4.jpg");
-    private static final String RESULT_KEY = "uploads/u/fourcuts/job-5.png";
-    private static final String THUMB_KEY = "uploads/u/fourcuts/job-5-thumb.jpg";
     private static final Duration STALE_AFTER = Duration.ofMinutes(10);
 
     @Mock
@@ -70,8 +68,7 @@ class ComposeWorkerTest {
         order.verify(composeExecutor).execute(event().withAttempt(1));
         // 여기서 completeJob을 부르면 아직 그리지도 않은 Job이 DONE이 된다 —
         // 비동기 invoke는 "접수했다"는 뜻일 뿐이다
-        then(composeService).should(never()).completeJob(any(), any(), any());
-        then(composeService).should(never()).failJob(any(), anyString(), any());
+        then(composeService).shouldHaveNoMoreInteractions();   // 선점 말고는 부르지 않는다 — completeJob·failJob 의 어느 오버로드도
     }
 
     @Test
@@ -81,11 +78,10 @@ class ComposeWorkerTest {
         willThrow(new IllegalStateException("Lambda 접수 실패 (status=500)"))
                 .given(composeExecutor).execute(any());
 
-        // 예외가 밖으로 새면 @Async 스레드나 스케줄러 루프가 그걸 뒤집어쓴다
+        // 예외가 밖으로 새면 전용 스레드나 스케줄러 루프가 그걸 뒤집어쓴다
         assertThatCode(() -> worker.handle(event())).doesNotThrowAnyException();
 
-        then(composeService).should(never()).failJob(any(), anyString(), any());
-        then(composeService).should(never()).completeJob(any(), any(), any());
+        then(composeService).shouldHaveNoMoreInteractions();   // 선점 말고는 부르지 않는다 — completeJob·failJob 의 어느 오버로드도
     }
 
     @Test
@@ -96,8 +92,7 @@ class ComposeWorkerTest {
         worker.handle(event());
 
         then(composeExecutor).shouldHaveNoInteractions();
-        then(composeService).should(never()).completeJob(any(), any(), any());
-        then(composeService).should(never()).failJob(any(), anyString(), any());
+        then(composeService).shouldHaveNoMoreInteractions();   // 선점 말고는 부르지 않는다 — completeJob·failJob 의 어느 오버로드도
     }
 
     @Test
@@ -131,13 +126,70 @@ class ComposeWorkerTest {
                 .isZero();
     }
 
+    // 운영 구성(스레드 4·대기열 1,000)을 그대로 쓴다. 커밋한 요청 스레드가 선점·Lambda 호출을 기다리지 않는다
+    @Test
+    @DisplayName("접수 스레드 4개가 모두 막히고 대기열(1,000)이 차면 그 뒤 접수는 버린다 — 예외 없이, 재실행 배치 몫으로. 정지 뒤 이벤트도 버린다")
+    void dropsWhenDispatchQueueIsFull() throws Exception {
+        CountDownLatch busy = new CountDownLatch(4);
+        CountDownLatch release = new CountDownLatch(1);
+        given(composeService.claim(JOB_ID, STALE_AFTER)).willAnswer(invocation -> {
+            busy.countDown();
+            release.await(10, TimeUnit.SECONDS);
+            return null;
+        });
+        ComposeWorker real = new ComposeWorker(composeExecutor, composeService, new ComposeMetrics(registry), STALE_AFTER);
+        try {
+            for (int i = 0; i < 4; i++) {
+                real.handle(event());
+            }
+            assertThat(busy.await(5, TimeUnit.SECONDS)).as("스레드 4개가 동시에 선점 중").isTrue();
+            for (int i = 0; i < 1_000; i++) {
+                real.handle(event());
+            }
+            for (int i = 0; i < 3; i++) {
+                assertThatCode(() -> real.handle(event())).as("넘친 접수").doesNotThrowAnyException();
+            }
+        } finally {
+            release.countDown();
+        }
+        await().atMost(Duration.ofSeconds(10))
+                .until(() -> counter("harucut.compose.dispatch", "result", "skipped") == 1_004);
+
+        real.stop();
+        assertThatCode(() -> real.handle(event())).as("정지 뒤 접수").doesNotThrowAnyException();
+        then(composeService).should(after(200).times(1_004)).claim(JOB_ID, STALE_AFTER);
+    }
+
+    @Test
+    @DisplayName("주입한 실행기가 ExecutorService 가 아니면 정지는 아무것도 하지 않는다")
+    void stopWithPlainExecutorIsNoop() {
+        given(composeService.claim(JOB_ID, STALE_AFTER)).willReturn(null);
+
+        assertThatCode(worker::stop).doesNotThrowAnyException();
+
+        worker.handle(event());
+        assertThat(counter("harucut.compose.dispatch", "result", "skipped")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("접수 시간은 성공·실패 모두 잰다 — 건너뛴 것은 재지 않는다")
+    void recordsDispatchDuration() {
+        given(composeService.claim(JOB_ID, STALE_AFTER)).willReturn(1, 2, null);
+        willDoNothing().willThrow(new IllegalStateException("접수 실패")).given(composeExecutor).execute(any());
+
+        worker.handle(event());
+        worker.handle(event());
+        worker.handle(event());
+
+        assertThat(registry.get("harucut.compose.dispatch.duration").timer().count()).isEqualTo(2);
+        assertThat(counter("harucut.compose.dispatch", "result", "claimed")).isEqualTo(1);
+    }
+
     private double counter(String name, String tagKey, String tagValue) {
         return registry.get(name).tag(tagKey, tagValue).counter().count();
     }
 
     private static ComposeRequestedEvent event() {
-        return new ComposeRequestedEvent(JOB_ID,
-                ComposeFixtures.spec(),
-                SOURCE_KEYS, RESULT_KEY, THUMB_KEY, ImageFormat.PNG, null, null, null);
+        return ComposeFixtures.requested(JOB_ID);
     }
 }

@@ -1,35 +1,28 @@
 package com.harucut.participant;
 
-import com.harucut.support.Images;
+import com.harucut.frame.dto.FrameVersionResponse;
+import com.harucut.support.EventSetup;
+import com.harucut.support.UploadStubs;
+import com.harucut.support.ParticipantClient;
 import static com.harucut.support.Images.png;
-import com.harucut.support.FrameFixtures;
 import com.harucut.support.EventFixtures;
 import static com.harucut.support.ApiAssertions.assertCode;
 import static com.harucut.support.ApiAssertions.body;
 import static com.harucut.support.ApiAssertions.data;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.entitlement.enums.Feature;
-import com.harucut.event.service.EventFeatures;
 import com.harucut.participant.config.ParticipationProperties;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import com.harucut.config.RateLimiter;
+import com.harucut.entitlement.service.EntitlementService;
 import com.harucut.event.batch.EventRetentionService;
 import com.harucut.event.dto.EventPatchRequest;
-import com.harucut.event.dto.EventResponse;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.media.service.ComposeService;
-import com.harucut.storage.dto.PresignedPut;
 import com.harucut.storage.service.FileStorageService;
-import com.harucut.storage.util.S3Keys;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
-import com.harucut.workspace.dto.WorkspaceResponse;
-import com.harucut.workspace.service.WorkspaceService;
-import com.harucut.entitlement.repository.EntitlementRepository;
-import com.harucut.support.TestEntitlements;
-import com.harucut.workspace.repository.WorkspaceRepository;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -50,24 +43,25 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import com.harucut.media.compose.ComposeFailureCode;
+import java.util.Collections;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.times;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.BDDMockito.willReturn;
 
 /*
  * 로그인 없는 개인 휴대폰 참가 흐름을 실제 행사 보안 체인 + 컨트롤러 + JPA 로 끝까지 본다(ADR-0007 §5).
@@ -80,19 +74,14 @@ import static org.mockito.Mockito.times;
 @DisplayName("행사 참가 — 통합")
 class ParticipantFlowIntegrationTest {
 
-    private static final String TOKEN_HEADER = "X-Participant-Token";
+    private static final String TOKEN_HEADER = ParticipantClient.TOKEN_HEADER;
 
+    @Autowired private EventSetup eventSetup;
     @Autowired private MockMvcTester mvc;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private EventService eventService;
-    @Autowired private WorkspaceService workspaceService;
-    @Autowired private FrameService frameService;
     @Autowired private FrameVersionService frameVersionService;
     @Autowired private UserRepository userRepository;
-
-    @Autowired private EntitlementRepository entitlementRepository;
-
-    @Autowired private WorkspaceRepository workspaceRepository;
     @Autowired private ComposeService composeService;
     @Autowired private EventRetentionService retentionService;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -101,7 +90,7 @@ class ParticipantFlowIntegrationTest {
     @MockitoBean private FileStorageService fileStorageService;
     @MockitoBean private RateLimiter rateLimiter;
     @MockitoSpyBean private ParticipationProperties participationProperties;
-    @MockitoSpyBean private EventFeatures eventFeatures;
+    @MockitoSpyBean private EntitlementService entitlementService;
 
     private String operatorPublicId;
     private Long frameId;
@@ -109,31 +98,25 @@ class ParticipantFlowIntegrationTest {
     private String eventId;
     private Long frameVersionId;
     private byte[] png;
+    private ParticipantClient participant;
 
     @BeforeEach
     void liveEvent() throws IOException {
         given(rateLimiter.tryAcquire(anyString(), anyString(), anyInt(), any())).willReturn(true);
-        given(fileStorageService.presignPut(anyString(), anyString(), anyLong(), any(), anyBoolean()))
-                .willReturn(new PresignedPut("https://s3/put", Map.of(), Instant.now().plusSeconds(600)));
-        given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
-        given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/get-short");
         png = png();
-        Images.stubStored(fileStorageService, png);
+        UploadStubs.participantUploads(fileStorageService, png);
+        participant = new ParticipantClient(mvc, objectMapper, png.length);
 
         User operator = userRepository.save(User.localUser("op@harucut.com", "encoded", "운영자"));
         operatorPublicId = operator.getPublicId();
-        WorkspaceResponse org = workspaceService.createOrganization(operator.getPublicId(), "웨딩팀");
-        TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId());
-        frameId = frameService.createFrame(operator.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(operator.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
-        frameVersionId = frameVersionService.publish(operator.getPublicId(), frameId).frameVersionId();
+        String workspaceId = eventSetup.organization(operator, "웨딩팀").workspaceId();
+        FrameVersionResponse frame = eventSetup.publishedFrame(operator, workspaceId);
+        frameId = frame.frameId();
+        frameVersionId = frame.frameVersionId();
 
         slug = "wedding-" + UUID.randomUUID().toString().substring(0, 8);
-        EventResponse created = eventService.create(operator.getPublicId(), org.workspaceId(),
-                EventFixtures.settings("민지 ♥ 준호", slug));
-        eventService.patch(operator.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
-                objectMapper.valueToTree(EventFixtures.publishable(frameVersionId, "photo-collection", "사진 수집 동의", "신랑신부가 사진을 받습니다."))));
-        eventService.publish(operator.getPublicId(), created.eventId());
-        eventId = created.eventId();
+        eventId = eventSetup.publishedEvent(operator, workspaceId, EventFixtures.settings("민지 ♥ 준호", slug),
+                EventFixtures.publishable(frameVersionId, "photo-collection", "사진 수집 동의", "신랑신부가 사진을 받습니다.")).eventId();
     }
 
     @Test
@@ -167,9 +150,6 @@ class ParticipantFlowIntegrationTest {
         String runId = data(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId)
                 .header(TOKEN_HEADER, token).exchange(), 201).path("captureRunId").asString();
 
-        ok(mvc.get().uri("/api/participant/events/{id}/frame-versions/{fv}?captureRunId={run}", eventId, frameVersionId, runId)
-                .header(TOKEN_HEADER, token).exchange());
-
         List<String> assetIds = new ArrayList<>();
         for (int slot = 0; slot < 4; slot++) {
             String assetId = data(post("/api/participant/events/" + eventId + "/upload-intents", token,
@@ -181,8 +161,7 @@ class ParticipantFlowIntegrationTest {
             assetIds.add(assetId);
         }
 
-        Map<String, Object> compose = Map.of("captureRunId", runId, "frameVersionId", frameVersionId,
-                "sourceAssetIds", assetIds, "idempotencyKey", "key-1");
+        Map<String, Object> compose = compose(runId, assetIds, "key-1");
         JsonNode accepted = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, compose), 202);
         long jobId = accepted.path("jobId").asLong();
         String resultToken = accepted.path("resultToken").asString();
@@ -195,10 +174,9 @@ class ParticipantFlowIntegrationTest {
 
         // 같은 키에 다른 입력 순서는 MEDIA-001
         List<String> reordered = new ArrayList<>(assetIds);
-        java.util.Collections.reverse(reordered);
+        Collections.reverse(reordered);
         assertCode(post("/api/participant/events/" + eventId + "/compose-jobs", token,
-                Map.of("captureRunId", runId, "frameVersionId", frameVersionId,
-                        "sourceAssetIds", reordered, "idempotencyKey", "key-1")), 409, "MEDIA-001");
+                compose(runId, reordered, "key-1")), 409, "MEDIA-001");
 
         JsonNode result = ok(mvc.get().uri("/api/public/results")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + resultToken).exchange());
@@ -216,19 +194,16 @@ class ParticipantFlowIntegrationTest {
 
         // 쓴 입력은 다른 작업에 다시 못 쓴다
         assertCode(post("/api/participant/events/" + eventId + "/compose-jobs", token,
-                Map.of("captureRunId", runId, "frameVersionId", frameVersionId,
-                        "sourceAssetIds", assetIds, "idempotencyKey", "key-2")), 409, "PART-005");
+                compose(runId, assetIds, "key-2")), 409, "PART-005");
     }
 
     @Test
     @DisplayName("작업이 확정되고 보관 배치가 돈 뒤에도 같은 합성 요청을 다시 보내면 같은 작업이다(입력 행은 재생 기간 동안 남는다)")
     void replayAfterRetentionRun() throws Exception {
         String token = activeParticipant();
-        String runId = data(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId)
-                .header(TOKEN_HEADER, token).exchange(), 201).path("captureRunId").asString();
+        String runId = run(token);
         List<String> assetIds = uploadFour(token, runId);
-        Map<String, Object> compose = Map.of("captureRunId", runId, "frameVersionId", frameVersionId,
-                "sourceAssetIds", assetIds, "idempotencyKey", "key-replay");
+        Map<String, Object> compose = compose(runId, assetIds, "key-replay");
         long jobId = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, compose), 202).path("jobId").asLong();
         assertThat(composeService.completeJob(jobId, "uploads/r/replay.jpg", "uploads/r/replay_thumb.jpg")).isTrue();
 
@@ -241,15 +216,13 @@ class ParticipantFlowIntegrationTest {
     @Test
     @DisplayName("결과 저장은 파일로 내려받는 URL(attachment)이고, 화면에는 결과 원본의 바로 보기 URL 을 준다 — 준비 전에는 둘 다 없다")
     void resultDeliveryUrls() throws Exception {
-        given(fileStorageService.generatePresignedGetUrl(eq("uploads/r/delivery.jpg"), any())).willReturn("https://s3/image");
-        given(fileStorageService.generatePresignedDownloadUrl(eq("uploads/r/delivery.jpg"), anyString(), any())).willReturn("https://s3/attachment");
+        given(fileStorageService.shortGetUrl("uploads/r/delivery.jpg")).willReturn("https://s3/image");
+        given(fileStorageService.shortDownloadUrl(eq("uploads/r/delivery.jpg"), anyString())).willReturn("https://s3/attachment");
 
         String token = activeParticipant();
-        String runId = data(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId)
-                .header(TOKEN_HEADER, token).exchange(), 201).path("captureRunId").asString();
+        String runId = run(token);
         List<String> assetIds = uploadFour(token, runId);
-        JsonNode accepted = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, Map.of("captureRunId", runId,
-                "frameVersionId", frameVersionId, "sourceAssetIds", assetIds, "idempotencyKey", "key-delivery")), 202);
+        JsonNode accepted = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, compose(runId, assetIds, "key-delivery")), 202);
         long jobId = accepted.path("jobId").asLong();
         String bearer = "Bearer " + accepted.path("resultToken").asString();
 
@@ -273,7 +246,7 @@ class ParticipantFlowIntegrationTest {
 
         ArgumentCaptor<String> filename = ArgumentCaptor.forClass(String.class);
         then(fileStorageService).should(times(2))
-                .generatePresignedDownloadUrl(eq("uploads/r/delivery.jpg"), filename.capture(), any());
+                .shortDownloadUrl(eq("uploads/r/delivery.jpg"), filename.capture());
         assertThat(filename.getAllValues()).allSatisfy(name -> assertThat(name).matches("민지 ♥ 준호-\\d{8}-\\d{6}\\.jpg"));
     }
 
@@ -364,7 +337,7 @@ class ParticipantFlowIntegrationTest {
     @Test
     @DisplayName("이용권의 디자인 기능이 회수되면 새 회차를 막는다(R5 L781, O32) — ENT-004")
     void revokedFeatureBlocksNewRun() throws Exception {
-        org.mockito.BDDMockito.willReturn(true).given(eventFeatures).allows(any(), eq(Feature.CUSTOM_THEME));
+        willReturn(true).given(entitlementService).allows(any(), eq(Feature.CUSTOM_THEME));
         entityManager.flush();
         Integer version = jdbcTemplate.queryForObject("select settings_version from event where public_id = ?", Integer.class, eventId);
         eventService.patch(operatorPublicId, eventId, new EventPatchRequest(version, objectMapper.valueToTree(Map.of(
@@ -373,20 +346,31 @@ class ParticipantFlowIntegrationTest {
         String token = activeParticipant();
         run(token);
 
-        org.mockito.BDDMockito.willReturn(false).given(eventFeatures).allows(any(), eq(Feature.CUSTOM_THEME));
+        willReturn(false).given(entitlementService).allows(any(), eq(Feature.CUSTOM_THEME));
 
         assertCode(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId).header(TOKEN_HEADER, token).exchange(), 403, "ENT-004");
     }
 
     @Test
-    @DisplayName("발행본에 촬영 입력 정책(CAMERA_ONLY)이 남는다(R5 L545, F46)")
-    void publishedDocumentRecordsInputPolicy() {
+    @DisplayName("이용권의 화이트라벨 기능이 회수돼도 새 회차를 막는다(ENT-004) — 디자인을 바꾸지 않은 행사여도, 기능이 돌아오면 다시 열린다")
+    void revokedWhiteLabelBlocksNewRun() throws Exception {
+        willReturn(true).given(entitlementService).allows(any(), eq(Feature.WHITE_LABEL));
         entityManager.flush();
-        String json = jdbcTemplate.queryForObject("""
-                select v.settings_json from event_experience_version v
-                join event e on e.current_experience_version_id = v.event_experience_version_id
-                where e.public_id = ?""", String.class, eventId);
-        assertThat(json).contains("\"inputPolicy\":\"CAMERA_ONLY\"");
+        Integer version = jdbcTemplate.queryForObject("select settings_version from event where public_id = ?", Integer.class, eventId);
+        eventService.patch(operatorPublicId, eventId, new EventPatchRequest(version, objectMapper.valueToTree(Map.of(
+                "theme", Map.of("branding", Map.of("hideHarucutBranding", true))))));
+        eventService.publish(operatorPublicId, eventId);
+        String token = activeParticipant();
+        run(token);
+
+        // 디자인 기능(CUSTOM_THEME)이 없어도 이 행사는 색·글꼴을 바꾸지 않아 상관없다 — 화이트라벨만 본다
+        willReturn(false).given(entitlementService).allows(any(), eq(Feature.CUSTOM_THEME));
+        run(token);
+        willReturn(false).given(entitlementService).allows(any(), eq(Feature.WHITE_LABEL));
+        assertCode(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId).header(TOKEN_HEADER, token).exchange(), 403, "ENT-004");
+
+        willReturn(true).given(entitlementService).allows(any(), eq(Feature.WHITE_LABEL));
+        run(token);
     }
 
     @Test
@@ -397,22 +381,7 @@ class ParticipantFlowIntegrationTest {
         List<String> assetIds = uploadFour(token, runId);
         given(fileStorageService.head(anyString())).willReturn(Optional.empty());
 
-        assertCode(post("/api/participant/events/" + eventId + "/compose-jobs", token, Map.of("captureRunId", runId,
-                "frameVersionId", frameVersionId, "sourceAssetIds", assetIds, "idempotencyKey", "key-missing")), 409, "PART-005");
-    }
-
-    @Test
-    @DisplayName("설정 응답의 hasUnpublishedChanges — 게시 직후 false, 저장하면 true, 다시 게시하면 false")
-    void unpublishedChangesFlag() {
-        assertThat(eventService.get(operatorPublicId, eventId).hasUnpublishedChanges()).isFalse();
-
-        int version = eventService.get(operatorPublicId, eventId).settingsVersion();
-        eventService.patch(operatorPublicId, eventId, new EventPatchRequest(version, objectMapper.valueToTree(Map.of(
-                "consentItems", List.of(Map.of("code", "photo-collection", "version", 2, "title", "사진 수집 동의", "required", true, "body", "문구를 고쳤습니다."))))));
-        assertThat(eventService.get(operatorPublicId, eventId).hasUnpublishedChanges()).isTrue();
-
-        eventService.publish(operatorPublicId, eventId);
-        assertThat(eventService.get(operatorPublicId, eventId).hasUnpublishedChanges()).isFalse();
+        assertCode(post("/api/participant/events/" + eventId + "/compose-jobs", token, compose(runId, assetIds, "key-missing")), 409, "PART-005");
     }
 
     @Test
@@ -421,8 +390,7 @@ class ParticipantFlowIntegrationTest {
         String token = activeParticipant();
         String runId = run(token);
         List<String> assetIds = uploadFour(token, runId);
-        long jobId = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, Map.of("captureRunId", runId,
-                "frameVersionId", frameVersionId, "sourceAssetIds", assetIds, "idempotencyKey", "key-thumb")), 202).path("jobId").asLong();
+        long jobId = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, compose(runId, assetIds, "key-thumb")), 202).path("jobId").asLong();
 
         assertThat(ok(mvc.get().uri("/api/participant/events/{id}/results", eventId).header(TOKEN_HEADER, token).exchange()).get(0).has("thumbnailUrl")).isFalse();
 
@@ -443,19 +411,18 @@ class ParticipantFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("프레임 긴급 회수(R5 L297·L302, F32) — 공개 목록에서 빠지고 발행본 조회·합성 접수는 PART-004, 대체 프레임 없음. 접수한 작업은 그대로 끝나고, 해제하면 다시 된다")
+    @DisplayName("프레임 긴급 회수(R5 L297·L302, F32) — 공개 목록에서 빠지고 합성 접수는 PART-004, 대체 프레임 없음. 접수한 작업은 그대로 끝나고, 해제하면 다시 된다")
     void revokedFrameVersion() throws Exception {
         String token = activeParticipant();
         String runId = run(token);
-        Map<String, Object> accepted = composeRequest(token, runId, 0, "key-before-revoke");
+        Map<String, Object> accepted = compose(runId, uploadFour(token, runId), "key-before-revoke");
         JsonNode first = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, accepted), 202);
-        Map<String, Object> blocked = composeRequest(token, runId, 4, "key-after-revoke");
+        String nextRunId = run(token);   // 회차 하나는 결과 하나다 — 회수 뒤의 접수는 새 회차로
+        Map<String, Object> blocked = compose(nextRunId, uploadFour(token, nextRunId), "key-after-revoke");
 
         assertThat(frameVersionService.revoke(operatorPublicId, frameId, 1, "저작권 문의").revokedReason()).isEqualTo("저작권 문의");
 
         assertThat(ok(mvc.get().uri("/api/public/events/{slug}", slug).exchange()).path("frames")).isEmpty();
-        assertCode(mvc.get().uri("/api/participant/events/{id}/frame-versions/{fv}?captureRunId={run}", eventId, frameVersionId, runId)
-                .header(TOKEN_HEADER, token).exchange(), 403, "PART-004");
         assertCode(post("/api/participant/events/" + eventId + "/compose-jobs", token, blocked), 403, "PART-004");
 
         // 이미 접수한 작업: 같은 요청을 다시 보내도 같은 작업이고, 끝까지 간다
@@ -466,7 +433,7 @@ class ParticipantFlowIntegrationTest {
                 .path("status").asString()).isEqualTo("DONE");
 
         // 다시 게시해도 회수된 발행본은 쓰지 못한다 — EVENT-003 위반 목록
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> eventService.publish(operatorPublicId, eventId))
+        assertThatThrownBy(() -> eventService.publish(operatorPublicId, eventId))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
                     assertThat(e.getErrorCode().getCode()).isEqualTo("EVENT-003");
                     assertThat(String.valueOf(e.getData())).contains("frames[0]").contains("긴급 회수");
@@ -484,8 +451,7 @@ class ParticipantFlowIntegrationTest {
         String token = activeParticipant();
         String runId = run(token);
         List<String> assetIds = uploadFour(token, runId);
-        JsonNode accepted = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, Map.of("captureRunId", runId,
-                "frameVersionId", frameVersionId, "sourceAssetIds", assetIds, "idempotencyKey", "key-revoke")), 202);
+        JsonNode accepted = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, compose(runId, assetIds, "key-revoke")), 202);
         long jobId = accepted.path("jobId").asLong();
         String firstLink = accepted.path("resultToken").asString();
         String secondLink = data(mvc.post().uri("/api/participant/compose-jobs/{id}/result-access", jobId)
@@ -521,10 +487,9 @@ class ParticipantFlowIntegrationTest {
         String token = activeParticipant();
         String runId = run(token);
         List<String> assetIds = uploadFour(token, runId);
-        long jobId = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, Map.of("captureRunId", runId,
-                "frameVersionId", frameVersionId, "sourceAssetIds", assetIds, "idempotencyKey", "key-failed")), 202).path("jobId").asLong();
+        long jobId = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, compose(runId, assetIds, "key-failed")), 202).path("jobId").asLong();
 
-        assertThat(composeService.failJob(jobId, "렌더 실패", com.harucut.media.compose.ComposeFailureCode.RENDER_FAILED)).isTrue();
+        assertThat(composeService.failJob(jobId, "렌더 실패", ComposeFailureCode.RENDER_FAILED)).isTrue();
 
         JsonNode row = ok(mvc.get().uri("/api/participant/events/{id}/results", eventId).header(TOKEN_HEADER, token).exchange()).get(0);
         assertThat(row.path("failureCode").asString()).isEqualTo("RENDER_FAILED");
@@ -535,15 +500,13 @@ class ParticipantFlowIntegrationTest {
     @DisplayName("보관 종료된 행사에는 합성을 접수하지 않는다 — 촬영 열림을 잠금으로 다시 읽은 값으로 본다")
     void composeRejectedAfterArchive() throws Exception {
         String token = activeParticipant();
-        String runId = data(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId)
-                .header(TOKEN_HEADER, token).exchange(), 201).path("captureRunId").asString();
+        String runId = run(token);
         List<String> assetIds = uploadFour(token, runId);
         // 다른 트랜잭션의 보관 종료가 커밋된 상황 — 영속성 컨텍스트를 거치지 않고 행만 바꾼다
         entityManager.flush();
         jdbcTemplate.update("update event set status = 'ARCHIVED', archived_at = ? where public_id = ?", LocalDateTime.now(), eventId);
 
-        assertCode(post("/api/participant/events/" + eventId + "/compose-jobs", token, Map.of("captureRunId", runId,
-                "frameVersionId", frameVersionId, "sourceAssetIds", assetIds, "idempotencyKey", "key-archived")), 409, "EVENT-001");
+        assertCode(post("/api/participant/events/" + eventId + "/compose-jobs", token, compose(runId, assetIds, "key-archived")), 409, "EVENT-001");
     }
 
     @Test
@@ -581,64 +544,39 @@ class ParticipantFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("게시 전·없는 slug 는 404, BOOTH 채널은 세션 발급 경로에서 받지 않는다")
+    @DisplayName("없는 slug 는 404, BOOTH 채널은 세션 발급 경로에서 받지 않는다(403 EVENT-002)")
     void publicEventGuards() {
         assertThat(mvc.get().uri("/api/public/events/{slug}", "no-such-event").exchange()).hasStatus(404);
-        assertThat(mvc.post().uri("/api/public/events/{slug}/sessions", slug)
-                .contentType(MediaType.APPLICATION_JSON).content("{\"channel\":\"BOOTH\"}").exchange())
-                .hasStatus4xxClientError();
+        assertCode(mvc.post().uri("/api/public/events/{slug}/sessions", slug)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"channel\":\"BOOTH\"}").exchange(), 403, "EVENT-002");
     }
 
     // ── helpers ──────────────────────────────
 
-    // from 번 칸부터 입력 4장을 올리고 합성 요청을 만든다
-    private Map<String, Object> composeRequest(String token, String runId, int from, String key) {
-        List<String> assetIds = new ArrayList<>();
-        for (int slot = from; slot < from + 4; slot++) {
-            String assetId = data(post("/api/participant/events/" + eventId + "/upload-intents", token,
-                    Map.of("captureRunId", runId, "slotIndex", slot % 4, "contentType", "PNG", "fileSize", png.length)), 201)
-                    .path("assetId").asString();
-            ok(mvc.post().uri("/api/participant/assets/{id}/complete", assetId).header(TOKEN_HEADER, token).exchange());
-            assetIds.add(assetId);
-        }
-        return Map.of("captureRunId", runId, "frameVersionId", frameVersionId, "sourceAssetIds", assetIds, "idempotencyKey", key);
+    private Map<String, Object> compose(String runId, List<String> assetIds, String key) {
+        return ParticipantClient.composeBody(runId, frameVersionId, assetIds, key);
     }
 
     private String run(String token) {
-        return data(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId)
-                .header(TOKEN_HEADER, token).exchange(), 201).path("captureRunId").asString();
+        return participant.startRun(token, eventId);
     }
 
     // 입력 4장을 올리고 검증까지 끝낸다
     private List<String> uploadFour(String token, String runId) {
-        List<String> assetIds = new ArrayList<>();
-        for (int slot = 0; slot < 4; slot++) {
-            String assetId = intent(token, runId, slot);
-            ok(mvc.post().uri("/api/participant/assets/{id}/complete", assetId).header(TOKEN_HEADER, token).exchange());
-            assetIds.add(assetId);
-        }
-        return assetIds;
+        return participant.uploadFour(token, eventId, runId);
     }
 
     private String intent(String token, String runId, int slot) {
-        return data(post("/api/participant/events/" + eventId + "/upload-intents", token,
-                Map.of("captureRunId", runId, "slotIndex", slot, "contentType", "PNG", "fileSize", png.length)), 201)
-                .path("assetId").asString();
+        return participant.uploadIntent(token, eventId, runId, slot);
     }
 
     // 세션 발급 + 필수 동의 → ACTIVE 참가자 토큰
     private String activeParticipant() {
-        String token = data(mvc.post().uri("/api/public/events/{slug}/sessions", slug)
-                .contentType(MediaType.APPLICATION_JSON).content("{\"channel\":\"BYOD\"}").exchange(), 201)
-                .path("participantToken").asString();
-        ok(post("/api/participant/events/" + eventId + "/consents", token,
-                Map.of("items", List.of(Map.of("code", "photo-collection", "version", 1, "decision", "AGREED")))));
-        return token;
+        return participant.activeByodSession(slug, eventId, "photo-collection");
     }
 
     private MvcTestResult post(String uri, String token, Object body) {
-        return mvc.post().uri(uri).header(TOKEN_HEADER, token)
-                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)).exchange();
+        return participant.post(uri, token, body);
     }
 
     private JsonNode ok(MvcTestResult result) {

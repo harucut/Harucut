@@ -31,7 +31,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -70,12 +69,15 @@ public class ContractService {
         User admin = userRepository.getByPublicId(adminPublicId);
         Workspace workspace = organization(request.workspaceId());
         List<Long> eventIds = request.scope() == EntitlementScope.EVENT ? events(workspace, request.eventIds()) : List.of();
+        if (!Contract.fitsLegacyColumn(eventIds)) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "한 계약에 담을 수 있는 행사 수를 넘었습니다. 계약을 나눠 주세요.");
+        }
         if (request.paymentEvidence() != null && request.paymentEvidence().kind() == EvidenceKind.PORTONE
                 && contractRepository.existsByEvidenceKindAndEvidenceReference(EvidenceKind.PORTONE, request.paymentEvidence().reference())) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "이미 다른 계약에 연결된 결제입니다.");
         }
-        LocalDateTime starts = local(request.startsAt());
-        LocalDateTime ends = local(request.endsAt());
+        LocalDateTime starts = Times.local(request.startsAt(), clock);
+        LocalDateTime ends = Times.local(request.endsAt(), clock);
         if (!ends.isAfter(starts)) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "계약 종료는 시작보다 뒤여야 합니다.");
         }
@@ -108,6 +110,12 @@ public class ContractService {
             throw new BusinessException(EntitlementErrorCode.INVALID_TRANSITION, contract.getStatus() + " → " + to);
         }
         ContractStatus from = contract.getStatus();
+        // 아래 전이 UPDATE 가 영속성 컨텍스트를 비우므로 먼저 읽는다
+        List<Long> eventIds = contract.eventIdList();
+        if (to == ContractStatus.ACTIVE && contract.getScope() == EntitlementScope.EVENT && eventIds.isEmpty()) {
+            // 이용권이 하나도 없는 계약을 조용히 켜지 않는다 — 이전 이미지로 되돌린 동안 만든 계약은 contract_event 에 행이 없다(V42)
+            throw new IllegalStateException("행사 범위 계약에 행사가 없다: " + contract.getPublicId());
+        }
         if (contractRepository.transition(contract.getId(), from, to) != 1) {
             throw new BusinessException(EntitlementErrorCode.INVALID_TRANSITION, "다른 변경이 먼저 반영됐다");
         }
@@ -115,7 +123,7 @@ public class ContractService {
             if (contract.getScope() == EntitlementScope.WORKSPACE) {
                 entitlementRepository.save(Entitlement.fromContract(contract, null));
             } else {
-                contract.eventIdList().forEach(eventId -> entitlementRepository.save(Entitlement.fromContract(contract, eventId)));
+                eventIds.forEach(eventId -> entitlementRepository.save(Entitlement.fromContract(contract, eventId)));
             }
         } else if (from == ContractStatus.ACTIVE) {
             // 계약 행은 위 전이 UPDATE 로 잡혀 있다 — 배분 만들기도 계약 행을 먼저 잡으므로 둘이 줄을 선다.
@@ -133,8 +141,8 @@ public class ContractService {
         User admin = userRepository.getByPublicId(adminPublicId);
         Workspace workspace = organization(request.workspaceId());
         Long eventId = request.eventId() == null ? null : events(workspace, List.of(request.eventId())).getFirst();
-        LocalDateTime from = local(request.validFrom());
-        LocalDateTime to = local(request.validTo());
+        LocalDateTime from = Times.local(request.validFrom(), clock);
+        LocalDateTime to = Times.local(request.validTo(), clock);
         if (!to.isAfter(from)) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "유효기간 끝은 시작보다 뒤여야 합니다.");
         }
@@ -191,6 +199,8 @@ public class ContractService {
             String derived = truncate("부모 이용권 회수: " + why, 500);
             entitlementRepository.lockActiveChildIds(entitlement.getId())
                     .forEach(childId -> entitlementRepository.revokeIfActive(childId, now, derived));
+            // 활성 배분이 하나도 남지 않았다 — 「활성 자식 배분량 합」 칸도 0 이다
+            entitlementRepository.clearAllocated(entitlement.getId());
         }
         Entitlement revoked = entitlement(entitlementPublicId);
         auditLogService.record(admin.getId(), revoked.getWorkspaceId(), revoked.getEventId(), "ENTITLEMENT_REVOKED",
@@ -349,16 +359,11 @@ public class ContractService {
         Optional<Workspace> workspace = workspaceRepository.findById(e.getWorkspaceId());
         return new EntitlementDtos.Entitlement(e.getPublicId(), e.getScope(), workspace.map(Workspace::getPublicId).orElse(null),
                 workspace.map(Workspace::getName).orElse(null), eventId,
-                e.getSource(), contractId, new EntitlementDtos.Terms(e.getComposeQuota(), e.getRetentionDays(),
-                e.getMaxBoothDevices(), e.getMaxLiveEvents(), e.getFeatures()), e.getUsed(), e.getReserved(),
+                e.getSource(), contractId, terms(e.terms()), e.getUsed(), e.getReserved(),
                 Times.offset(e.getValidFrom(), clock), Times.offset(e.getValidTo(), clock), e.getStatus(), e.getGrantorNote(), e.getRevokeReason(),
                 e.getParentEntitlementId() == null ? null
                         : entitlementRepository.findById(e.getParentEntitlementId()).map(Entitlement::getPublicId).orElse(null),
                 e.getAllocatedQuota());
-    }
-
-    private LocalDateTime local(OffsetDateTime value) {
-        return value.atZoneSameInstant(clock.getZone()).toLocalDateTime();
     }
 
     private static String truncate(String value, int max) {

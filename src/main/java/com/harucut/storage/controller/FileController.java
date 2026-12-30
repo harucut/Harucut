@@ -1,8 +1,6 @@
 package com.harucut.storage.controller;
 
 import com.harucut.auth.security.AuthenticatedUser;
-import com.harucut.common.exception.BusinessException;
-import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.common.response.Response;
 import com.harucut.config.openapi.ApiErrors;
 import io.swagger.v3.oas.annotations.Operation;
@@ -82,14 +80,8 @@ public class FileController {
                     example = "uploads/users/AbCdEf12Gh/profile/550e8400-e29b-41d4-a716-446655440000.png")
             @RequestParam("key") String key
     ) {
-        verifyOwnership(key, principal.publicId());
+        S3Keys.requireOwnKey(key, principal.publicId());
 
         return Response.ok(fileStorageService.generatePresignedGetUrl(key));
-    }
-
-    private void verifyOwnership(String key, String publicId) {
-        if (!key.startsWith(S3Keys.userRoot(publicId))) {
-            throw new BusinessException(GlobalErrorCode.FORBIDDEN);
-        }
     }
 }

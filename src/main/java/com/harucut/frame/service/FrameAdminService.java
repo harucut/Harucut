@@ -28,8 +28,6 @@ public class FrameAdminService {
 
     @Transactional(readOnly = true)
     public List<FrameResponse> listSystemFrames() {
-        return frameRepository.findAllWithComponentsBySystem().stream()
-                .map(frameComponentAssembler::toFrameResponse)
-                .toList();
+        return frameComponentAssembler.toFrameResponses(frameRepository.findAllWithComponentsBySystem());
     }
 }

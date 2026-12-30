@@ -1,15 +1,13 @@
 package com.harucut.auth.service;
 
-import com.harucut.auth.cookie.CookieManager;
-import com.harucut.auth.cookie.CookieProperties;
 import com.harucut.auth.dto.LoginRequest;
 import com.harucut.auth.dto.LoginResult;
 import com.harucut.auth.exception.AuthErrorCode;
 import com.harucut.auth.jwt.IssuedToken;
-import com.harucut.auth.jwt.JwtProperties;
 import com.harucut.auth.jwt.TokenType;
 import com.harucut.auth.security.CustomUserDetailsService;
 import com.harucut.common.exception.BusinessException;
+import com.harucut.support.AuthTestObjects;
 import com.harucut.support.FixedClockConfig;
 import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
@@ -31,10 +29,8 @@ import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
-import java.time.Duration;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,29 +44,25 @@ class LoginServiceTest {
 
     private static final String EMAIL = "user@harucut.com";
     private static final String RAW_PASSWORD = "password123";
-    private static final String SECRET =
-            "test-secret-key-must-be-at-least-256-bits-for-hs256-algorithm-aa";
 
     @Mock
     private UserRepository userRepository;
 
-    private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder(4);
-
-    private JwtTokenService jwtTokenService;
-    private LoginService loginService;
+    private final PasswordEncoder passwordEncoder = AuthTestObjects.passwordEncoder();
 
     @Mock
     private RefreshTokenService refreshTokenService;
 
+    private final JwtTokenService jwtTokenService =
+            AuthTestObjects.jwtTokenService(FixedClockConfig.at(FixedClockConfig.FIXED_NOW));
+    private AuthTokenIssuer authTokenIssuer;
+    private LoginService loginService;
+
     @BeforeEach
     void setUp() {
-        jwtTokenService = jwtTokenService();
-        loginService = new LoginService(
-                authenticationManager(new CustomUserDetailsService(userRepository)),
-                jwtTokenService,
-                cookieManager(),
-                refreshTokenService
-        );
+        // 발급은 진짜로 한다 — 쿠키에 실린 토큰을 다시 읽어 확인한다
+        authTokenIssuer = new AuthTokenIssuer(jwtTokenService, refreshTokenService, AuthTestObjects.cookieManager());
+        loginService = new LoginService(authenticationManager(new CustomUserDetailsService(userRepository)), authTokenIssuer);
     }
 
     @Nested
@@ -78,30 +70,25 @@ class LoginServiceTest {
     class Success {
 
         @Test
-        @DisplayName("access/refresh 쿠키 2개와 userStatus를 돌려준다")
+        @DisplayName("ACCESS·REFRESH 토큰을 실은 쿠키 2개와 userStatus를 돌려주고, 쿠키로 내려준 refresh를 저장한다")
         void issuesTwoCookies() {
             User user = givenLocalUser(UserStatus.ACTIVE);
 
             LoginResult result = loginService.login(new LoginRequest(EMAIL, RAW_PASSWORD));
 
-            assertThat(result.accessTokenCookie().getName()).isEqualTo("accessToken");
-            assertThat(result.refreshTokenCookie().getName()).isEqualTo("refreshToken");
+            assertThat(result.cookies().accessTokenCookie().getName()).isEqualTo("accessToken");
+            assertThat(result.cookies().refreshTokenCookie().getName()).isEqualTo("refreshToken");
             assertThat(result.userStatus()).isEqualTo(UserStatus.ACTIVE);
-            assertThat(jwtTokenService.parse(result.accessTokenCookie().getValue()).publicId())
+            assertThat(jwtTokenService.parse(result.cookies().accessTokenCookie().getValue()).publicId())
                     .isEqualTo(user.getPublicId());
-        }
-
-        @Test
-        @DisplayName("두 쿠키의 타입이 각각 ACCESS, REFRESH다")
-        void issuesDistinctTokenTypes() {
-            givenLocalUser(UserStatus.ACTIVE);
-
-            LoginResult result = loginService.login(new LoginRequest(EMAIL, RAW_PASSWORD));
-
-            assertThat(jwtTokenService.parse(result.accessTokenCookie().getValue()).type())
+            assertThat(jwtTokenService.parse(result.cookies().accessTokenCookie().getValue()).type())
                     .isEqualTo(TokenType.ACCESS);
-            assertThat(jwtTokenService.parse(result.refreshTokenCookie().getValue()).type())
+            assertThat(jwtTokenService.parse(result.cookies().refreshTokenCookie().getValue()).type())
                     .isEqualTo(TokenType.REFRESH);
+
+            ArgumentCaptor<IssuedToken> saved = ArgumentCaptor.forClass(IssuedToken.class);
+            then(refreshTokenService).should().save(eq(user.getPublicId()), saved.capture());
+            assertThat(saved.getValue().value()).isEqualTo(result.cookies().refreshTokenCookie().getValue());
         }
 
         @Test
@@ -112,19 +99,6 @@ class LoginServiceTest {
             LoginResult result = loginService.login(new LoginRequest(EMAIL, RAW_PASSWORD));
 
             assertThat(result.userStatus()).isEqualTo(UserStatus.BLOCKED);
-        }
-
-        @Test
-        @DisplayName("발급한 refresh를 Redis에 저장하고, 쿠키로 내려준 값과 같다")
-        void savesRefreshToken() {
-            User user = givenLocalUser(UserStatus.ACTIVE);
-
-            LoginResult result = loginService.login(new LoginRequest(EMAIL, RAW_PASSWORD));
-
-            ArgumentCaptor<IssuedToken> saved = ArgumentCaptor.forClass(IssuedToken.class);
-            then(refreshTokenService).should().save(eq(user.getPublicId()), saved.capture());
-
-            assertThat(saved.getValue().value()).isEqualTo(result.refreshTokenCookie().getValue());
         }
     }
 
@@ -162,9 +136,7 @@ class LoginServiceTest {
                     authenticationManager(email -> {
                         throw new UsernameNotFoundException(email);
                     }),
-                    jwtTokenService, cookieManager(),
-                    refreshTokenService
-            );
+                    authTokenIssuer);
 
             assertThatThrownBy(() -> service.login(new LoginRequest(EMAIL, RAW_PASSWORD)))
                     .isInstanceOf(BusinessException.class)
@@ -179,9 +151,7 @@ class LoginServiceTest {
                     authenticationManager(email -> {
                         throw new LockedException(email);
                     }),
-                    jwtTokenService, cookieManager(),
-                    refreshTokenService
-            );
+                    authTokenIssuer);
 
             assertThatThrownBy(() -> service.login(new LoginRequest(EMAIL, RAW_PASSWORD)))
                     .isInstanceOf(BusinessException.class)
@@ -200,15 +170,5 @@ class LoginServiceTest {
         DaoAuthenticationProvider provider = new DaoAuthenticationProvider(userDetailsService);
         provider.setPasswordEncoder(passwordEncoder);
         return new ProviderManager(provider);
-    }
-
-    private JwtTokenService jwtTokenService() {
-        return new JwtTokenService(
-                new JwtProperties(SECRET, Duration.ofMinutes(30), Duration.ofDays(14)),
-                FixedClockConfig.at(FixedClockConfig.FIXED_NOW));
-    }
-
-    private CookieManager cookieManager() {
-        return new CookieManager(new CookieProperties("localhost", false, "Lax"));
     }
 }

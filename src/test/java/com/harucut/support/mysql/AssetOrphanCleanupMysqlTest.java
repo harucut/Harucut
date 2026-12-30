@@ -4,8 +4,7 @@ import com.harucut.asset.batch.AssetOrphanCleaner;
 import com.harucut.asset.entity.Asset;
 import com.harucut.asset.enums.AssetPurpose;
 import com.harucut.asset.repository.AssetRepository;
-import com.harucut.frame.attributes.BackgroundAttributes;
-import com.harucut.frame.enums.FrameType;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.media.compose.ComposeSpec;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.repository.ComposeJobRepository;
@@ -93,7 +92,6 @@ class AssetOrphanCleanupMysqlTest {
     }
 
     private static ComposeSpec specWithLayer(String key) {
-        return new ComposeSpec(2000, 6000, new BackgroundAttributes.Color("#FFFFFF"), FrameType.CLASSIC.getLayout().slots(),
-                List.of(false, false, false, false), List.of(new ComposeSpec.Layer(key, 0, 0, 10, 10, 1, 0, 1, 1)));
+        return ComposeFixtures.spec("#FFFFFF", List.of(new ComposeSpec.Layer(key, 0, 0, 10, 10, 1, 0, 1, 1)));
     }
 }

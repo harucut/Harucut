@@ -77,7 +77,7 @@ public class StoreSubscriptionService {
             // 이미 환불·만료로 기록된 구매의 옛 증빙 — 저장된 상태가 이긴다
             throw new BusinessException(SubscriptionErrorCode.STORE_VERIFICATION_FAILED, "환불·만료로 기록된 구매의 옛 증빙");
         }
-        sync(subscription, subscription.getUserId(), request.platform(), now);
+        sync(subscription, request.platform(), now);
         cancelPendingWebRenewals(subscription.getUserId());
         return SubscriptionResponse.of(subscription, subscription.effectiveTier(now), userPublicId);
     }
@@ -117,7 +117,7 @@ public class StoreSubscriptionService {
             throw new BusinessException(SubscriptionErrorCode.STORE_PURCHASE_OWNED_BY_OTHER, "복원할 구매가 모두 다른 계정 것");
         }
         if (restored > 0) {
-            sync(subscription, subscription.getUserId(), request.platform(), now);
+            sync(subscription, request.platform(), now);
             cancelPendingWebRenewals(subscription.getUserId());
         }
         return SubscriptionResponse.of(subscription, subscription.effectiveTier(now), userPublicId);
@@ -134,7 +134,7 @@ public class StoreSubscriptionService {
             throw new BusinessException(PaymentErrorCode.WEBHOOK_SIGNATURE_INVALID);
         }
         if (notification.transaction() == null) {
-            record("APP_STORE", notification.notificationId(), notification.type());
+            record(StorePlatform.APP_STORE.name(), notification.notificationId(), notification.type());
             return;
         }
         applyFromStore(notification.transaction(), notification.notificationId(), notification.type());
@@ -178,10 +178,11 @@ public class StoreSubscriptionService {
         for (int attempt = 0; attempt < 2; attempt++) {
             Long owner = purchaseRepository.findByPlatformAndStoreKeyHash(verified.platform(), StorePurchase.hash(verified.storeKey()))
                     .map(StorePurchase::getUserId).orElse(null);
-            Boolean done = owner != null
-                    ? transaction.execute(status -> applyOwned(verified, owner, notificationId, type))
-                    : transaction.execute(status -> applyUnowned(verified, notificationId, type));
-            if (Boolean.TRUE.equals(done)) {
+            if (owner != null) {
+                transaction.executeWithoutResult(status -> applyOwned(verified, owner, notificationId, type));
+                return;
+            }
+            if (Boolean.TRUE.equals(transaction.execute(status -> applyUnowned(verified, notificationId, type)))) {
                 return;
             }
             // 그사이 앱이 등록해 주인이 생겼다 — 주인 있는 경로로 다시(구독 행부터 잠근다)
@@ -193,45 +194,40 @@ public class StoreSubscriptionService {
         transaction.executeWithoutResult(status -> receiptRepository.recordOnce(now(), provider, notificationId, type));
     }
 
-    private boolean applyOwned(VerifiedPurchase verified, Long userId, String notificationId, String type) {
+    private void applyOwned(VerifiedPurchase verified, Long userId, String notificationId, String type) {
         LocalDateTime now = now();
         // 탈퇴로 구독 행이 없는 주인이면 구매 상태와 수신 기록만 남긴다(동기화할 구독이 없다) — 재전송이 같은 실패를 되풀이하지 않게
         Optional<UserSubscription> locked = subscriptionRepository.lockByUserId(userId);
         if (notificationId != null && receiptRepository.recordOnce(now, verified.platform().name(), notificationId, type) == 0) {
-            return true;   // 이미 처리한 알림
+            return;   // 이미 처리한 알림
         }
         StorePurchase purchase = purchaseRepository.lockByKey(verified.platform(), StorePurchase.hash(verified.storeKey())).orElseThrow();
         if (!purchase.applyIfNewer(verified, properties.products().getOrDefault(verified.productId(), purchase.getPlanTier()), now)
                 || locked.isEmpty()) {
-            return true;   // 이미 반영한 소식이거나, 동기화할 구독이 없다
+            return;   // 이미 반영한 소식이거나, 동기화할 구독이 없다
         }
         UserSubscription subscription = locked.get();
         // 이 스토어가 구독의 출처면 늘 맞추고(연장·강등), 지금 무료면 유효한 구매로 다시 올린다. 웹·다른 스토어로 구독 중이면 구매만 갱신
-        SubscriptionSource active = activeSource(subscription, now);
+        SubscriptionSource active = subscription.activeSourceAt(now);
         boolean drivenByThis = subscription.getSource() == verified.platform().source();
         boolean free = active == null;
         if (drivenByThis || free && purchase.grantsAt(now)) {
-            sync(subscription, userId, verified.platform(), now);
+            sync(subscription, verified.platform(), now);
         }
-        return true;
     }
 
     // 주인 없는 구매 — 구독은 건드리지 않는다(sync 대상은 주인 있는 구매뿐). false 면 그사이 주인이 생겼다
     private boolean applyUnowned(VerifiedPurchase verified, String notificationId, String type) {
         LocalDateTime now = now();
-        String hash = StorePurchase.hash(verified.storeKey());
-        PlanTier tier = properties.products().getOrDefault(verified.productId(), PlanTier.BASIC);
-        int inserted = purchaseRepository.insertIfAbsent(null, verified.platform().name(), verified.storeKey(), hash,
-                verified.productId(), tier.name(), verified.statusAt(now).name(), verified.autoRenew(), verified.expiresAt(),
-                verified.environment().name(), verified.signedAt(), now);
-        StorePurchase purchase = purchaseRepository.lockByKey(verified.platform(), hash).orElseThrow();
+        Upserted upserted = insertOrLock(null, verified, properties.products().getOrDefault(verified.productId(), PlanTier.BASIC), now);
+        StorePurchase purchase = upserted.purchase();
         if (purchase.getUserId() != null) {
             return false;
         }
         if (notificationId != null && receiptRepository.recordOnce(now, verified.platform().name(), notificationId, type) == 0) {
             return true;
         }
-        if (inserted == 0) {
+        if (!upserted.inserted()) {
             purchase.applyIfNewer(verified, properties.products().getOrDefault(verified.productId(), purchase.getPlanTier()), now);
         }
         log.info("[스토어] 등록되지 않은 구매의 알림 — 주인 없는 행으로 남긴다(등록할 때 이어받는다)");
@@ -247,19 +243,29 @@ public class StoreSubscriptionService {
         if (verified.accountToken() != null && !verified.accountToken().equalsIgnoreCase(StoreAccountTokens.of(userPublicId))) {
             throw new BusinessException(SubscriptionErrorCode.STORE_PURCHASE_OWNED_BY_OTHER, "다른 계정 표시가 실린 구매");
         }
-        String hash = StorePurchase.hash(verified.storeKey());
-        // 넣어 보고(없는 키를 잠금 읽기하면 빈 구간 gap lock 끼리 교착한다) 그 행을 잠금 읽기로 다시 본다 — 먼저 묶은 계정이 이긴다
-        int inserted = purchaseRepository.insertIfAbsent(userId, verified.platform().name(), verified.storeKey(), hash,
-                verified.productId(), tier.name(), verified.statusAt(now).name(), verified.autoRenew(), verified.expiresAt(),
-                verified.environment().name(), verified.signedAt(), now);
-        StorePurchase purchase = purchaseRepository.lockByKey(verified.platform(), hash).orElseThrow();
+        // 먼저 묶은 계정이 이긴다
+        Upserted upserted = insertOrLock(userId, verified, tier, now);
+        StorePurchase purchase = upserted.purchase();
         if (!purchase.claim(userId)) {
             throw new BusinessException(SubscriptionErrorCode.STORE_PURCHASE_OWNED_BY_OTHER, "다른 계정에 묶인 구매");
         }
-        if (inserted == 0) {
+        if (!upserted.inserted()) {
             purchase.applyIfNewer(verified, tier, now);
         }
         return purchase;
+    }
+
+    // 넣어 보고(없는 키를 잠금 읽기하면 빈 구간 gap lock 끼리 교착한다) 그 행을 잠금 읽기로 다시 본다.
+    // inserted 가 false 면 이미 있던 행이다 — 호출자가 이벤트 시각 규칙(applyIfNewer)으로 반영한다. userId 가 null 이면 주인 없는 행
+    private Upserted insertOrLock(Long userId, VerifiedPurchase verified, PlanTier tier, LocalDateTime now) {
+        String hash = StorePurchase.hash(verified.storeKey());
+        int inserted = purchaseRepository.insertIfAbsent(userId, verified.platform().name(), verified.storeKey(), hash,
+                verified.productId(), tier.name(), verified.statusAt(now).name(), verified.autoRenew(), verified.expiresAt(),
+                verified.environment().name(), verified.signedAt(), now);
+        return new Upserted(purchaseRepository.lockByKey(verified.platform(), hash).orElseThrow(), inserted == 1);
+    }
+
+    private record Upserted(StorePurchase purchase, boolean inserted) {
     }
 
     // 스토어로 옮겼으면 아직 청구하지 않은 웹 갱신 주문(CREATED)을 지운다 — 구독 행을 잡은 채 주문 행을 잠근다(구독 행 → 주문 행).
@@ -272,8 +278,8 @@ public class StoreSubscriptionService {
     }
 
     // 이 플랫폼에서 이 계정이 가진 구매 중 지금 등급을 주는 것(가장 늦게 끝나는 것)으로 구독을 맞춘다. 없으면 이 플랫폼이 출처였을 때만 강등
-    private void sync(UserSubscription subscription, Long userId, StorePlatform platform, LocalDateTime now) {
-        Optional<StorePurchase> best = purchaseRepository.findAllByUserIdAndPlatform(userId, platform).stream()
+    private void sync(UserSubscription subscription, StorePlatform platform, LocalDateTime now) {
+        Optional<StorePurchase> best = purchaseRepository.findAllByUserIdAndPlatform(subscription.getUserId(), platform).stream()
                 .filter(purchase -> purchase.grantsAt(now))
                 .max(Comparator.comparing(StorePurchase::getExpiresAt));
         if (best.isPresent()) {
@@ -291,18 +297,10 @@ public class StoreSubscriptionService {
 
     // 웹·다른 스토어로 지금 유료 등급을 받고 있으면 SUBS-009
     private static void requireNoOtherSource(UserSubscription subscription, StorePlatform platform, LocalDateTime now) {
-        SubscriptionSource active = activeSource(subscription, now);
+        SubscriptionSource active = subscription.activeSourceAt(now);
         if (active != null && active != platform.source()) {
             throw new BusinessException(SubscriptionErrorCode.SUBSCRIBED_ELSEWHERE, "다른 출처로 구독 중", Map.of("source", active));
         }
-    }
-
-    // 지금 유료 등급을 주는 출처 — 출처가 비어 있는 옛 유료 행은 웹 결제다(V24 이전)
-    private static SubscriptionSource activeSource(UserSubscription subscription, LocalDateTime now) {
-        if (subscription.effectiveTier(now) == PlanTier.BASIC) {
-            return null;
-        }
-        return subscription.getSource() != null ? subscription.getSource() : SubscriptionSource.WEB;
     }
 
     private VerifiedPurchase verify(StorePlatform platform, String productId, String proof) {

@@ -1,6 +1,5 @@
 package com.harucut.export.service;
 
-import com.harucut.audit.service.AuditLogService;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.entitlement.enums.Feature;
@@ -14,7 +13,6 @@ import com.harucut.event.service.EventAccessPolicy;
 import com.harucut.export.dto.ExportDtos;
 import com.harucut.export.entity.ExportJob;
 import com.harucut.export.enums.ExportScope;
-import com.harucut.export.exception.ExportErrorCode;
 import com.harucut.export.repository.ExportJobItemRepository;
 import com.harucut.export.repository.ExportJobRepository;
 import com.harucut.media.entity.ComposeJob;
@@ -22,21 +20,15 @@ import com.harucut.project.entity.Project;
 import com.harucut.project.repository.ProjectMembershipRepository;
 import com.harucut.project.repository.ProjectRepository;
 import com.harucut.result.dto.DownloadUrlResponse;
-import com.harucut.storage.config.StorageProperties;
-import com.harucut.storage.service.FileStorageService;
 import com.harucut.user.repository.UserRepository;
 import com.harucut.workspace.entity.Workspace;
 import com.harucut.workspace.enums.WorkspaceRole;
 import com.harucut.workspace.service.WorkspaceService;
-import com.harucut.common.utils.Times;
 import lombok.RequiredArgsConstructor;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Clock;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -55,7 +47,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class MultiExportService {
 
-
     private final ExportService exportService;
     private final ExportJobRepository exportJobRepository;
     private final ExportJobItemRepository itemRepository;
@@ -65,12 +56,7 @@ public class MultiExportService {
     private final WorkspaceService workspaceService;
     private final EventAccessPolicy policy;
     private final EntitlementService entitlementService;
-    private final FileStorageService fileStorageService;
-    private final StorageProperties storageProperties;
     private final UserRepository userRepository;
-    private final AuditLogService auditLogService;
-    private final ApplicationEventPublisher eventPublisher;
-    private final Clock clock;
 
     // 묶음의 범위 — 공간(필수)과 프로젝트(PROJECT 일 때)
     private record Scope(ExportScope kind, Workspace workspace, Project project) {
@@ -96,18 +82,13 @@ public class MultiExportService {
         List<ComposeJob> targets = new ArrayList<>();
         for (Event event : events) {
             targets.addAll(exportService.visiblePhotos(event));
-            if (targets.size() > exportService.maxPhotos()) {
+            if (targets.size() > ExportService.MAX_PHOTOS) {
                 break;
             }
         }
-        exportService.requireCount(targets);
-        ExportJob export = exportJobRepository.save(ExportJob.pendingMulti(kind, scope.workspace().getId(), scope.workspace().getPublicId(),
-                scope.projectId(), actorId, targets.size()));
-        exportService.saveItems(export, targets);
-        auditLogService.record(actorId, scope.workspace().getId(), null, "EXPORT_CREATED", "EXPORT", export.getPublicId(),
-                Map.of("scope", kind.name(), "events", events.size(), "photoCount", targets.size()));
-        eventPublisher.publishEvent(new ExportRequestedEvent(export.getId()));
-        return view(export);
+        return view(exportService.accept(ExportJob.pendingMulti(kind, scope.workspace().getId(), scope.workspace().getPublicId(),
+                        scope.projectId(), actorId, targets.size()),
+                targets, Map.of("scope", kind.name(), "events", events.size(), "photoCount", targets.size())));
     }
 
     @Transactional(readOnly = true)
@@ -130,15 +111,7 @@ public class MultiExportService {
         ExportJob export = own(scope, actorId, exportPublicId);
         ExportService.requireDone(export);
         requirePermissions(actorId, eventRepository.findAllById(countByEvent(export).keySet()));
-        LocalDateTime now = LocalDateTime.now(clock);
-        if (!now.isBefore(export.getExpiresAt()) || itemRepository.containsUnavailable(export.getId(), now)) {
-            exportService.expire(export);
-            throw new BusinessException(ExportErrorCode.GONE);
-        }
-        String filename = exportService.zipFilename(scope.name(), export);
-        String url = fileStorageService.generatePresignedDownloadUrl(export.getS3Key(), filename, storageProperties.download().getTtl());
-        auditLogService.record(actorId, scope.workspace().getId(), null, "EXPORT_DOWNLOADED", "EXPORT", export.getPublicId(), null);
-        return new DownloadUrlResponse(url, Times.offset(LocalDateTime.now(clock).plus(storageProperties.download().getTtl()), clock));
+        return exportService.receive(export, scope.name());
     }
 
     // 범위 관문 — 프로젝트: 공간 OWNER·ADMIN 또는 그 프로젝트 멤버(OPERATOR), 공간: OWNER·ADMIN. 멤버가 아니면 404, 역할이 모자라면 403

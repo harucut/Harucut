@@ -1,13 +1,11 @@
 package com.harucut.event.theme;
 
-import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventSetup;
 import com.harucut.support.EventFixtures;
 import static com.harucut.support.ApiAssertions.assertCode;
 import com.harucut.support.AccessCookies;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.common.exception.GlobalErrorCode;
-import com.harucut.entitlement.repository.EntitlementRepository;
-import com.harucut.support.TestEntitlements;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
 import com.harucut.event.enums.OperationPermission;
@@ -16,22 +14,16 @@ import com.harucut.event.exception.PhotoErrorCode;
 import com.harucut.event.service.EventGrantService;
 import com.harucut.event.service.EventService;
 import com.harucut.event.service.PhotoService;
-import com.harucut.frame.service.FrameService;
-import com.harucut.frame.service.FrameVersionService;
 import com.harucut.storage.service.FileStorageService;
-import com.harucut.storage.util.S3Keys;
 import com.harucut.user.entity.User;
 import com.harucut.user.enums.UserRole;
 import com.harucut.user.enums.UserStatus;
 import com.harucut.user.repository.UserRepository;
 import com.harucut.workspace.dto.MemberDtos;
-import com.harucut.workspace.dto.WorkspaceResponse;
 import com.harucut.workspace.entity.WorkspaceMembership;
 import com.harucut.workspace.enums.WorkspaceRole;
 import com.harucut.workspace.repository.WorkspaceMembershipRepository;
-import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.InvitationService;
-import com.harucut.workspace.service.WorkspaceService;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -64,19 +56,15 @@ import static org.mockito.BDDMockito.given;
 @DisplayName("디자이너 테마 — 통합")
 class DesignerThemeIntegrationTest {
 
+    @Autowired private EventSetup eventSetup;
     @Autowired private MockMvcTester mvc;
     @Autowired private JwtTokenService jwtTokenService;
     @Autowired private EventService eventService;
     @Autowired private EventGrantService eventGrantService;
     @Autowired private InvitationService invitationService;
     @Autowired private PhotoService photoService;
-    @Autowired private WorkspaceService workspaceService;
-    @Autowired private WorkspaceRepository workspaceRepository;
     @Autowired private WorkspaceMembershipRepository membershipRepository;
-    @Autowired private FrameService frameService;
-    @Autowired private FrameVersionService frameVersionService;
     @Autowired private UserRepository userRepository;
-    @Autowired private EntitlementRepository entitlementRepository;
     @Autowired private ObjectMapper objectMapper;
 
     @MockitoBean private FileStorageService fileStorageService;
@@ -86,7 +74,7 @@ class DesignerThemeIntegrationTest {
     private User viewer;
     private User operator;
     private User stranger;
-    private WorkspaceResponse org;
+    private EventSetup.Org org;
     private EventResponse event;
     private Long frameVersionId;
 
@@ -98,14 +86,12 @@ class DesignerThemeIntegrationTest {
         viewer = userRepository.save(User.localUser("viewer@harucut.com", "e", "뷰어"));
         operator = userRepository.save(User.localUser("operator@harucut.com", "e", "운영자"));
         stranger = userRepository.save(User.localUser("stranger@harucut.com", "e", "남"));
-        org = workspaceService.createOrganization(owner.getPublicId(), "웨딩홀");
-        Long workspaceId = workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId();
-        TestEntitlements.grant(entitlementRepository, workspaceId);
+        org = eventSetup.organization(owner, "웨딩홀");
+        Long workspaceId = org.id();
         membershipRepository.save(WorkspaceMembership.member(workspaceId, designer.getId(), WorkspaceRole.DESIGNER));
         membershipRepository.save(WorkspaceMembership.member(workspaceId, viewer.getId(), WorkspaceRole.VIEWER));
         membershipRepository.save(WorkspaceMembership.member(workspaceId, operator.getId(), WorkspaceRole.OPERATOR));
-        Long frameId = frameService.createFrame(owner.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
-        frameVersionId = frameVersionService.publish(owner.getPublicId(), frameId).frameVersionId();
+        frameVersionId = eventSetup.publishedFrame(owner, org.workspaceId()).frameVersionId();
         event = eventService.create(owner.getPublicId(), org.workspaceId(),
                 EventFixtures.settings("민지 ♥ 준호", "designer-event"));
     }

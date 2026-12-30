@@ -3,9 +3,7 @@ package com.harucut.media.batch;
 import com.harucut.support.ComposeFixtures;
 import com.harucut.media.compose.ComposeMetrics;
 import com.harucut.media.compose.ComposeRequestedEvent;
-import com.harucut.media.compose.ComposeSpec;
 import com.harucut.media.compose.ComposeWorker;
-import com.harucut.media.compose.ImageFormat;
 import com.harucut.media.service.ComposeService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,13 +15,17 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Duration;
 import java.util.List;
+import com.harucut.media.compose.ComposeFailureCode;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 
 // 재실행 배치는 "통지가 끝내 오지 않은 Job"의 마지막 방어선이다.
 // 여기가 멈추면 유실이 조용히 쌓이므로, 한 건이 터져도 나머지가 계속 도는지가 핵심이다
@@ -42,10 +44,12 @@ class ComposeRerunSchedulerTest {
 
     private ComposeRerunScheduler scheduler;
     private ComposeMetrics metrics;
+    private SimpleMeterRegistry registry;
 
     @BeforeEach
     void setUp() {
-        metrics = new ComposeMetrics(new SimpleMeterRegistry());
+        registry = new SimpleMeterRegistry();
+        metrics = new ComposeMetrics(registry);
         scheduler = new ComposeRerunScheduler(composeService, composeWorker, metrics, STALE_AFTER, BATCH_SIZE);
     }
 
@@ -92,13 +96,11 @@ class ComposeRerunSchedulerTest {
                 .willReturn(List.of(event(1L), event(2L)));
         willThrow(new RuntimeException("접수 실패")).given(composeWorker).rerun(event(1L));
 
-        try {
-            scheduler.run();
-        } catch (RuntimeException expected) {
-            // 계약 위반 시의 실제 동작을 고정한다
-        }
+        // 계약 위반 시의 실제 동작을 고정한다 — 예외가 스케줄러 밖으로 나가고, 뒤 작업과 재투입 집계는 건너뛴다
+        assertThatThrownBy(scheduler::run).isInstanceOf(RuntimeException.class).hasMessage("접수 실패");
 
         then(composeWorker).should(never()).rerun(event(2L));
+        assertThat(counter("harucut.compose.rerun", "result", "submitted")).isZero();
     }
 
     @Test
@@ -107,11 +109,8 @@ class ComposeRerunSchedulerTest {
         given(composeService.findStalled(any(), anyInt()))
                 .willThrow(new RuntimeException("DB 연결 끊김"));
 
-        try {
-            scheduler.run();
-        } catch (RuntimeException expected) {
-            // 다음 주기에 다시 시도된다
-        }
+        // 예외는 스케줄러 밖으로 나간다 — 다음 주기에 다시 시도된다
+        assertThatThrownBy(scheduler::run).isInstanceOf(RuntimeException.class).hasMessage("DB 연결 끊김");
 
         then(composeWorker).shouldHaveNoInteractions();
     }
@@ -119,18 +118,7 @@ class ComposeRerunSchedulerTest {
     // ── fixtures ──────────────────────────────
 
     private static ComposeRequestedEvent event(Long jobId) {
-        return new ComposeRequestedEvent(jobId, spec(),
-                List.of("uploads/users/abc/fourcuts/sources/1.png",
-                        "uploads/users/abc/fourcuts/sources/2.png",
-                        "uploads/users/abc/fourcuts/sources/3.png",
-                        "uploads/users/abc/fourcuts/sources/4.png"),
-                "uploads/users/abc/fourcuts/job-" + jobId + ".png",
-                "uploads/users/abc/fourcuts/job-" + jobId + "-thumb.jpg",
-                ImageFormat.PNG, null, null, null);
-    }
-
-    private static ComposeSpec spec() {
-        return ComposeFixtures.spec("#FFE4E1");
+        return ComposeFixtures.requested(jobId);
     }
 
     @Test
@@ -138,15 +126,50 @@ class ComposeRerunSchedulerTest {
     void failsExpiredJobs() {
         given(composeService.findDispatchExpired(STALE_AFTER, BATCH_SIZE)).willReturn(List.of(
                 new ComposeService.ExpiredDispatch(1L, 4), new ComposeService.ExpiredDispatch(2L, 0)));
-        given(composeService.failJob(1L, "앱 재접수 상한 초과(횟수·총 기한)", com.harucut.media.compose.ComposeFailureCode.DISPATCH_EXHAUSTED, 4))
+        given(composeService.failJob(1L, "앱 재접수 상한 초과(횟수·총 기한)", ComposeFailureCode.DISPATCH_EXHAUSTED, 4))
                 .willThrow(new RuntimeException("DB"));
-        given(composeService.failJob(2L, "앱 재접수 상한 초과(횟수·총 기한)", com.harucut.media.compose.ComposeFailureCode.DISPATCH_EXHAUSTED, 0))
+        given(composeService.failJob(2L, "앱 재접수 상한 초과(횟수·총 기한)", ComposeFailureCode.DISPATCH_EXHAUSTED, 0))
                 .willReturn(true);
         given(composeService.findStalled(STALE_AFTER, BATCH_SIZE)).willReturn(List.of(event(3L)));
 
         scheduler.run();
 
-        then(composeService).should().failJob(2L, "앱 재접수 상한 초과(횟수·총 기한)", com.harucut.media.compose.ComposeFailureCode.DISPATCH_EXHAUSTED, 0);
+        then(composeService).should().failJob(2L, "앱 재접수 상한 초과(횟수·총 기한)", ComposeFailureCode.DISPATCH_EXHAUSTED, 0);
         then(composeWorker).should().rerun(event(3L));
+        // 세는 것은 실제로 끝낸 한 건뿐이다
+        assertThat(counter("harucut.compose.rerun", "result", "exhausted")).isEqualTo(1);
+        assertThat(counter("harucut.compose.rerun", "result", "submitted")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("예산을 다 쓴 작업이 그사이 끝났거나 다시 던져졌으면(failJob false) 최종 실패로 세지 않는다")
+    void expiredJobAlreadySettledIsNotCounted() {
+        given(composeService.findDispatchExpired(STALE_AFTER, BATCH_SIZE))
+                .willReturn(List.of(new ComposeService.ExpiredDispatch(1L, 4)));
+        given(composeService.failJob(1L, "앱 재접수 상한 초과(횟수·총 기한)", ComposeFailureCode.DISPATCH_EXHAUSTED, 4))
+                .willReturn(false);
+
+        scheduler.run();
+
+        assertThat(counter("harucut.compose.rerun", "result", "exhausted")).isZero();
+    }
+
+    @Test
+    @DisplayName("적체 수를 게이지에 적는다 — 그 조회가 실패해도 게이지만 낡고 재실행은 계속 간다")
+    void backlogGaugeFailureDoesNotStopRerun() {
+        given(composeService.countPending()).willReturn(7L).willThrow(new RuntimeException("DB 연결 끊김"));
+        given(composeService.findStalled(STALE_AFTER, BATCH_SIZE)).willReturn(List.of(event(1L)));
+
+        scheduler.run();
+        assertThat(registry.get("harucut.compose.pending").gauge().value()).isEqualTo(7);
+
+        scheduler.run();
+        assertThat(registry.get("harucut.compose.pending").gauge().value()).as("낡은 값 그대로").isEqualTo(7);
+        then(composeWorker).should(times(2)).rerun(event(1L));
+        assertThat(counter("harucut.compose.rerun", "result", "submitted")).isEqualTo(2);
+    }
+
+    private double counter(String name, String tagKey, String tagValue) {
+        return registry.get(name).tag(tagKey, tagValue).counter().count();
     }
 }

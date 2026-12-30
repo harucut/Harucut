@@ -47,14 +47,14 @@ public interface AssetRepository extends JpaRepository<Asset, Long> {
     void deleteByWorkspaceId(Long workspaceId);
 
     // 결과가 확정된(DONE·FAILED) 작업에 묶였던 촬영 입력·서버 생성 문구 행 — S3 객체는 확정 때 이미 지웠다(ADR-0008 §7, ComposeJob.inputKeys).
-    // 같은 합성 요청의 재생(멱등)이 보낸 입력 id 를 이 행으로 대조하므로, 재생 기간(cutoff 전에 만든 작업)이 지난 것만 지운다
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("delete from Asset a where (a.purpose = com.harucut.asset.enums.AssetPurpose.CAPTURE_INPUT "
+    // 같은 합성 요청의 재생(멱등)이 보낸 입력 id 를 이 행으로 대조하므로, 재생 기간(cutoff 전에 만든 작업)이 지난 것만 고른다.
+    // 조건으로 바로 지우지 않는다 — MySQL 의 DELETE 는 훑은 행을 전부 잠가 진행 중인 촬영의 입력까지 막는다. 읽기는 잠그지 않는다
+    @Query("select a.id from Asset a where (a.purpose = com.harucut.asset.enums.AssetPurpose.CAPTURE_INPUT "
             + "or (a.purpose = com.harucut.asset.enums.AssetPurpose.TEXT_RENDER and a.origin = com.harucut.asset.enums.AssetOrigin.SERVER)) "
             + "and a.boundComposeJobId in (select j.id from ComposeJob j where j.status in "
             + "(com.harucut.media.enums.ComposeStatus.DONE, com.harucut.media.enums.ComposeStatus.FAILED) "
-            + "and j.createdAt < :cutoff)")
-    int deleteSettledCaptureInputs(@Param("cutoff") LocalDateTime cutoff);
+            + "and j.createdAt < :cutoff) order by a.id")
+    List<Long> findSettledCaptureInputIds(@Param("cutoff") LocalDateTime cutoff, Pageable pageable);
 
     @Query("select coalesce(sum(1L * a.width * a.height), 0) from Asset a where a.s3Key in :keys and a.width is not null")
     long sumPixelsByKeys(@Param("keys") Collection<String> keys);
@@ -82,6 +82,7 @@ public interface AssetRepository extends JpaRepository<Asset, Long> {
      * 프레임 자산·제작자가 구운 글자, 그리고 어느 합성에도 묶이지 않은 촬영 입력. 서버가 구운 참가자 문구는 작업에 묶여
      * 작업 확정 때 지워지므로(ComposeJob.inputKeys) 여기서 고르지 않는다 — 진행 중인 작업의 레이어를 지우지 않게. 프로필·페이지 테마는 참조 규칙이 생길 때까지 두지 않는다.
      * key 문자열 참조(배경 JSON·예전 컴포넌트 key)는 FK 가 없어 호출자가 따로 거른다.
+     * 컴포넌트의 두 칸은 하위 질의를 나눈다 — or 로 묶으면 MySQL 이 인덱스를 못 타 자산마다 컴포넌트 전체를 훑는다.
      */
     @Query("""
             select a from Asset a
@@ -90,7 +91,8 @@ public interface AssetRepository extends JpaRepository<Asset, Long> {
                    or a.purpose = com.harucut.asset.enums.AssetPurpose.FRAME_ASSET
                    or (a.purpose = com.harucut.asset.enums.AssetPurpose.TEXT_RENDER and a.origin <> com.harucut.asset.enums.AssetOrigin.SERVER)
                    or (a.purpose = com.harucut.asset.enums.AssetPurpose.CAPTURE_INPUT and a.boundComposeJobId is null))
-              and not exists (select 1 from FrameComponent c where c.assetId = a.id or c.renderedAssetId = a.id)
+              and not exists (select 1 from FrameComponent c where c.assetId = a.id)
+              and not exists (select 1 from FrameComponent c where c.renderedAssetId = a.id)
               and not exists (select 1 from FrameVersionAsset v where v.assetId = a.id)
               and not exists (select 1 from FrameDraftAsset d where d.assetId = a.id)
             order by a.id

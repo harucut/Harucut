@@ -8,6 +8,7 @@ import com.harucut.event.service.EffectiveSettingsResolver.Source;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
+import com.harucut.common.exception.GlobalErrorCode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -92,11 +93,12 @@ class EffectiveSettingsResolverTest {
     @DisplayName("검사: 글꼴 \"\"·모르는 시간대·보관 일수 범위 밖은 GEN-002")
     void validation() {
         assertThatThrownBy(() -> EffectiveSettingsResolver.validate(new InheritableSettings(null, null, null, null, null, null, null,
-                new PageTheme(null, null, "", null, null, null, null)))).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> EffectiveSettingsResolver.validate(new InheritableSettings("Mars/Base", null, null, null, null, null, null, null)))
-                .isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> EffectiveSettingsResolver.validate(new InheritableSettings(null, null, null, 0, null, null, null, null)))
-                .isInstanceOf(BusinessException.class);
+                new PageTheme(null, null, "", null, null, null, null), null)))
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertThatThrownBy(() -> EffectiveSettingsResolver.validate(new InheritableSettings("Mars/Base", null, null, null, null, null, null, null, null)))
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertThatThrownBy(() -> EffectiveSettingsResolver.validate(new InheritableSettings(null, null, null, 0, null, null, null, null, null)))
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
     }
 
     @Test
@@ -126,11 +128,63 @@ class EffectiveSettingsResolverTest {
                 "{\"freeText\":{\"enabled\":true,\"box\":{\"x\":0,\"y\":0,\"width\":1,\"height\":0.1},\"styleIds\":[\"pretendard-bold-dark\"],\"maxLines\":4}}")) {
             assertThatThrownBy(() -> resolver.merge(null, JsonMapper.builder().build().readTree(bad), true))
                     .as(bad)
-                    .isInstanceOf(com.harucut.common.exception.BusinessException.class)
-                    .satisfies(e -> assertThat(((com.harucut.common.exception.BusinessException) e).getErrorCode())
-                            .isEqualTo(com.harucut.common.exception.GlobalErrorCode.INVALID_INPUT_VALUE));
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                            .isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE));
         }
         // 끈 정책은 다른 키를 보지 않는다
         resolver.merge(null, JsonMapper.builder().build().readTree("{\"freeText\":{\"enabled\":false}}"), true);
+    }
+
+    @Test
+    @DisplayName("검사 경계: 없는 설정·아는 시간대·보관 일수 1 과 3650 은 통과, 3651 은 GEN-002")
+    void validationBoundaries() {
+        EffectiveSettingsResolver.validate(null);
+        EffectiveSettingsResolver.validate(InheritableSettings.empty());
+        EffectiveSettingsResolver.validate(new InheritableSettings("America/New_York", null, null, 1, null, null, null,
+                new PageTheme(null, null, "SYSTEM", null, null, null, null), null));
+        EffectiveSettingsResolver.validate(new InheritableSettings(null, null, null, EffectiveSettingsResolver.MAX_RETENTION_DAYS,
+                null, null, null, new PageTheme(null, null, null, null, null, null, null), null));
+        assertThatThrownBy(() -> EffectiveSettingsResolver.validate(new InheritableSettings(null, null, null,
+                EffectiveSettingsResolver.MAX_RETENTION_DAYS + 1, null, null, null, null, null)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE));
+    }
+
+    @Test
+    @DisplayName("직접 값이 있으면 서버 기본값 대신 그 값 — 시간대·참가 방식·보관 일수. 빈 문자열 JSON 은 값 없음과 같다")
+    void directValuesBeatServerDefaults() {
+        EffectiveSettingsResolver.Effective effective = resolver.resolve("  ", "",
+                "{\"timezone\":\"Europe/Paris\",\"byodEnabled\":false,\"boothEnabled\":true,\"resultRetentionDays\":7}");
+
+        assertThat(effective.timezone()).isEqualTo("Europe/Paris");
+        assertThat(effective.byodEnabled()).isFalse();
+        assertThat(effective.boothEnabled()).isTrue();
+        assertThat(effective.resultRetentionDays()).isEqualTo(7);
+        assertThat(effective.sources()).containsOnlyKeys("timezone", "byodEnabled", "boothEnabled", "resultRetentionDays")
+                .containsValue(Source.EVENT).doesNotContainValue(Source.WORKSPACE);
+        assertThat(resolver.resolve(null, null, null).boothEnabled()).isFalse();
+    }
+
+    @Test
+    @DisplayName("머지 패치: null 은 그 키를 지워 상속으로 돌리고, 값은 덮고, 상속할 수 없는 키는 행사에서는 건너뛰고 기본값에서는 GEN-002. 타입이 틀리면 GEN-002")
+    void mergePatch() throws Exception {
+        JsonMapper mapper = JsonMapper.builder().build();
+        String current = "{\"timezone\":\"Asia/Tokyo\",\"resultRetentionDays\":60}";
+
+        String merged = resolver.merge(current, mapper.readTree("{\"timezone\":null,\"boothEnabled\":true,\"name\":\"행사 이름\"}"), false);
+
+        assertThat(mapper.readTree(merged)).isEqualTo(mapper.readTree("{\"resultRetentionDays\":60,\"boothEnabled\":true}"));
+        assertThat(resolver.merge(null, mapper.readTree("{}"), true)).isEqualTo("{}");
+        assertThat(resolver.read(merged).resultRetentionDays()).isEqualTo(60);
+        assertThat(resolver.read(null)).isEqualTo(InheritableSettings.empty());
+        assertThatThrownBy(() -> resolver.merge(current, mapper.readTree("{\"name\":\"행사 이름\"}"), true))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+                    assertThat(e.getMessage()).contains("name");
+                });
+        assertThatThrownBy(() -> resolver.merge(current, mapper.readTree("{\"resultRetentionDays\":\"invalid\"}"), false))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE));
     }
 }

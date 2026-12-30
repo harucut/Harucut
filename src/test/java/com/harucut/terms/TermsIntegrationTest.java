@@ -1,6 +1,7 @@
 package com.harucut.terms;
 
 import com.harucut.common.exception.BusinessException;
+import com.harucut.support.CommitsRows;
 import com.harucut.support.UserFixtures;
 import com.harucut.terms.dto.AgreementItem;
 import com.harucut.terms.dto.TermsAgreementStatusResponse;
@@ -30,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 // 트랜잭션 경계와 DB 제약이 실제로 동작하는지 본다. 테스트 자체는 트랜잭션을 열지 않는다 -
 // 열면 롤백 검증(서비스 트랜잭션이 실제로 롤백되는가)이 테스트 트랜잭션에 가려 무의미해진다
+@CommitsRows
 @SpringBootTest
 @ActiveProfiles("test")
 @DisplayName("약관 통합")

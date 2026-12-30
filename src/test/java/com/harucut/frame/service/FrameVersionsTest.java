@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.assertj.core.api.Assertions.assertThat;
 
 @DisplayName("FrameVersions — 프레임 낙관적 잠금 (FRAME-002)")
 class FrameVersionsTest {
@@ -29,8 +30,8 @@ class FrameVersionsTest {
 
         assertThatThrownBy(() -> FrameVersions.assertExpected(frame, 2L))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
-                    org.assertj.core.api.Assertions.assertThat(e.getErrorCode()).isEqualTo(FrameErrorCode.VERSION_CONFLICT);
-                    org.assertj.core.api.Assertions.assertThat(e.getData()).isEqualTo(Map.of("currentVersion", 3L));
+                    assertThat(e.getErrorCode()).isEqualTo(FrameErrorCode.VERSION_CONFLICT);
+                    assertThat(e.getData()).isEqualTo(Map.of("currentVersion", 3L));
                 });
     }
 

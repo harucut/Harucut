@@ -8,13 +8,14 @@ import com.harucut.entitlement.enums.EntitlementScope;
 import com.harucut.entitlement.enums.EvidenceKind;
 import com.harucut.entitlement.enums.Feature;
 import jakarta.persistence.*;
+import org.hibernate.annotations.BatchSize;
 import org.hibernate.annotations.DynamicUpdate;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -29,6 +30,8 @@ import java.util.stream.Collectors;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Contract extends BaseEntity {
+
+    private static final int LEGACY_EVENT_IDS_MAX = 500;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -48,8 +51,17 @@ public class Contract extends BaseEntity {
     @Column(nullable = false)
     private EntitlementScope scope;
 
-    @Column(name = "event_ids", length = 500)
-    private String eventIds;
+    // EVENT 범위일 때 적용 행사의 내부 id, 계약에 적은 순서. 목록 화면이 계약마다 읽지 않게 한 번에 불러온다
+    @ElementCollection
+    @CollectionTable(name = "contract_event", joinColumns = @JoinColumn(name = "contract_id"))
+    @OrderColumn(name = "sort_order")
+    @Column(name = "event_id", nullable = false)
+    @BatchSize(size = 200)
+    private List<Long> eventIds = new ArrayList<>();
+
+    // V42 이전의 쉼표 목록 — 읽지 않는다. 이전 이미지로 되돌렸을 때 읽을 수 있게 함께 쓸 뿐이고, 다음 마이그레이션에서 지운다
+    @Column(name = "event_ids", length = LEGACY_EVENT_IDS_MAX)
+    private String legacyEventIds;
 
     private Long amount;
 
@@ -103,8 +115,10 @@ public class Contract extends BaseEntity {
         this.workspaceId = workspaceId;
         this.contractorName = contractorName;
         this.scope = scope;
-        this.eventIds = eventIds == null || eventIds.isEmpty() ? null
-                : eventIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+        if (eventIds != null && !eventIds.isEmpty()) {
+            this.eventIds.addAll(eventIds);
+            this.legacyEventIds = legacy(eventIds);
+        }
         this.amount = amount;
         this.currency = currency;
         this.startsAt = startsAt;
@@ -115,22 +129,34 @@ public class Contract extends BaseEntity {
         this.retentionDays = terms.retentionDays();
         this.maxBoothDevices = terms.maxBoothDevices();
         this.maxLiveEvents = terms.maxLiveEvents();
-        this.features = terms.features() == null || terms.features().isEmpty()
-                ? EnumSet.noneOf(Feature.class) : EnumSet.copyOf(terms.features());
+        this.features = terms.features();
         this.status = ContractStatus.DRAFT;
         this.createdByUserId = createdByUserId;
     }
 
+    /** 옛 칸에 들어가는 행사 수인가 — 넘치면 받지 않는다. 비워 두면 이전 이미지로 되돌렸을 때 이용권 없는 계약이 켜진다. 옛 칸과 함께 지운다 */
+    public static boolean fitsLegacyColumn(List<Long> eventIds) {
+        return legacy(eventIds).length() <= LEGACY_EVENT_IDS_MAX;
+    }
+
+    private static String legacy(List<Long> eventIds) {
+        return eventIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+    }
+
     public List<Long> eventIdList() {
-        return eventIds == null ? List.of() : Arrays.stream(eventIds.split(",")).map(Long::valueOf).toList();
+        return List.copyOf(eventIds);
     }
 
     public Terms terms() {
         return new Terms(composeQuota, retentionDays, maxBoothDevices, maxLiveEvents, features);
     }
 
-    /** 이용권 조건 묶음 — 계약과 수동 부여가 같은 모양을 쓴다 */
+    /** 이용권 조건 묶음 — 계약과 수동 부여가 같은 모양을 쓴다. features 는 늘 제 사본(없으면 빈 집합)이라 엔티티가 그대로 갖는다 */
     public record Terms(int composeQuota, Integer retentionDays, Integer maxBoothDevices, Integer maxLiveEvents,
                         Set<Feature> features) {
+
+        public Terms {
+            features = features == null || features.isEmpty() ? EnumSet.noneOf(Feature.class) : EnumSet.copyOf(features);
+        }
     }
 }

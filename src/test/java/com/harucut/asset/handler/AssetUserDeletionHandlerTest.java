@@ -22,6 +22,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.any;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("AssetUserDeletionHandler — 탈퇴할 때 개인 공간 밖에서 쓰는 자산")
@@ -50,7 +51,7 @@ class AssetUserDeletionHandlerTest {
 
         then(assetRepository).should().moveToWorkspace(1L, 20L);
         then(assetRepository).should().moveToWorkspace(2L, null);
-        then(assetRepository).should(never()).moveToWorkspace(eq(3L), org.mockito.ArgumentMatchers.any());
+        then(assetRepository).should(never()).moveToWorkspace(eq(3L), any());
     }
 
     private void givenPersonalWorkspace() {

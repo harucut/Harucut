@@ -108,6 +108,6 @@ public class S3DeletionAttempt {
     }
 
     private static String truncate(String value) {
-        return value == null || value.length() <= 500 ? value : value.substring(0, 500);
+        return value.length() <= 500 ? value : value.substring(0, 500);
     }
 }

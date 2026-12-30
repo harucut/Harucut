@@ -15,4 +15,10 @@ class DisabledPaymentWebhookVerifierTest {
     void rejectsEverything() {
         assertThat(new DisabledPaymentWebhookVerifier().verify("{}", Map.of())).isFalse();
     }
+
+    @Test
+    @DisplayName("제공자 이름은 disabled")
+    void providerName() {
+        assertThat(new DisabledPaymentWebhookVerifier().provider()).isEqualTo("disabled");
+    }
 }

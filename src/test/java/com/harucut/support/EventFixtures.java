@@ -17,7 +17,7 @@ public final class EventFixtures {
 
     /** 프로젝트에 속한 행사 */
     public static EventSettings settings(String name, String slug, String projectId) {
-        return new EventSettings(name, slug, null, null, null, null, null, null, null, null, null, null, projectId, null);
+        return new EventSettings(name, slug, null, null, null, null, null, null, null, null, null, null, projectId, null, null);
     }
 
     /** 게시에 필요한 최소 설정 PATCH — CLASSIC 한 가지, 그 발행본 하나(기본), 필수 동의 항목 하나("c") */

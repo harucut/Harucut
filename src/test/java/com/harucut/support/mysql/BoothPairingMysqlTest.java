@@ -163,10 +163,10 @@ class BoothPairingMysqlTest {
     }
 
     private int lockAudits(String code) {
-        Long deviceId = jdbcTemplate.queryForObject("select booth_device_id from booth_pairing where lookup = ?", Long.class,
-                code.substring(0, 4));
+        String deviceId = jdbcTemplate.queryForObject("select d.public_id from booth_pairing p join booth_device d "
+                + "on d.booth_device_id = p.booth_device_id where p.lookup = ?", String.class, code.substring(0, 4));
         return jdbcTemplate.queryForObject("select count(*) from audit_log where action = 'BOOTH_PAIRING_LOCKED' and target_id = ?",
-                Integer.class, String.valueOf(deviceId));
+                Integer.class, deviceId);
     }
 
     // 비밀 4자의 첫 글자만 바꾼다 — 형식은 맞고 비밀만 틀린 코드

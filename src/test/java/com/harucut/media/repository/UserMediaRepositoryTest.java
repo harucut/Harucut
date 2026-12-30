@@ -77,7 +77,7 @@ class UserMediaRepositoryTest {
         em.flush();
 
         assertThatThrownBy(() -> {
-            userMediaRepository.save(UserMedia.of(user, "uploads/dup.png", "다른이름.png"));
+            userMediaRepository.save(UserMedia.of(user, "uploads/dup.png", null, "다른이름.png"));
             userMediaRepository.flush();
         }).isInstanceOf(DataIntegrityViolationException.class);
     }
@@ -255,7 +255,7 @@ class UserMediaRepositoryTest {
     }
 
     private UserMedia persistMedia(User user, String s3Key) {
-        return em.persist(UserMedia.of(user, s3Key, "이름.png"));
+        return em.persist(UserMedia.of(user, s3Key, null, "이름.png"));
     }
 
     private void setCreatedAt(Long mediaId, LocalDateTime at) {

@@ -4,6 +4,44 @@
 **대상:** `compose` 파이프라인 전체 (서버 + compose-core + compose-lambda + 인프라 문서)
 **날짜:** 2026-08-23
 
+> **본문은 2026-08-23 시점의 기록이다.** 줄 번호와 코드 인용은 그때 것이라 지금과 다르다.
+> 지금 상태는 아래 표만 본다(2026-12-30 코드 대조). «남음»은 코드에 그대로 있다는 뜻이고, 지금 규모에서 급하다는 뜻은 아니다.
+
+| 항목 | 지금 | 근거 |
+|---|---|---|
+| C-1 즉시 접수 불능 | 해소 | `ComposeService.claim` 이 `REQUIRES_NEW`, 회귀 시험 `ComposeClaimTransactionTest` |
+| C-2 소유권 검사 누락 | 해소 | `S3Keys.assertOwnedBy` 를 프레임 저장·합성 조립이 쓰고, 원본은 `fourcuts/sources/` 폴더까지 본다 |
+| C-3 픽셀 상한 없음 | **일부 남음** | 자산은 4천만 화소(`AssetImageInspector`), 레이어 합 1.5억(`FrameLimitsProperties`). `presigned-upload` 로 올리는 **개인 합성 원본**은 서버도 Lambda 도 화소 수를 보지 않는다 |
+| C-4 `compose_job` 정리 없음 | **남음** | 삭제는 탈퇴 때뿐. 행사 결과는 `purged_at` 표시만 한다 |
+| C-5 Lambda 클라이언트 타임아웃 | 해소 | `ComposeConfig` 시도 2초 · 전체 5초 |
+| H-1 소비자 처리량 | 해소 | 소비자 스레드 2(설정), S3 삭제는 전용 스레드로 분리 |
+| H-2 재시도 상한 | 해소 | `ComposeRetryPolicy` 4회 · 90분 → `DISPATCH_EXHAUSTED` |
+| H-3 PNG 저장 | 일부 남음 | JPEG q0.90 으로 전환. 행사 결과는 보관 기한 뒤 지운다. 개인 결과는 회원이 지우거나 탈퇴할 때만 지운다(지금은 모든 요금제가 무제한 보관이다) |
+| H-4 `ImageIO` 디스크 캐시 | **남음** | `setUseCache(false)` 가 코드에 없다 |
+| H-5 로컬 소비자 기본 켬 | **남음** | `compose.result-consumer.enabled` 의 기본이 켬이고 로컬 프로파일이 끄지 않는다 |
+| H-6 완료 경로 시험 없음 | 해소 | `ComposeServiceTest` · `ComposeResultConsumerTest` |
+| H-7 종료 순서 | **남음** | 소비자가 최대 30초를 기다린다(25+5). 다른 종료 대기까지 더하면 `stop_grace_period` 60초를 넘을 수 있다 — 실제 앱의 종료 시간은 재지 않았다 |
+| H-8 WEBP | **남음** | 업로드는 `WEBP` 를 받는데 렌더러에 디코더가 없다. 실패는 `SOURCE_UNREADABLE` 로 분류된다 |
+| H-9 문서가 저장소에 없음 | 해소 | `docs/`·`monitoring/` 추적 |
+| H-10 실행기 주석 | 해소 | `LambdaComposeExecutor` 주석이 비동기 접수를 설명한다 |
+| H-11 지표 없음 | 해소 | `ComposeMetrics`, `/actuator/prometheus` |
+| M-1 재실행 배치 상한 | 남음 | 30초에 20건 그대로 |
+| M-2 접수 실패 뒤 10분 동결 | 남음 | 선점을 되돌리지 않는다. 첫 백오프(10분) 뒤 다시 던진다 |
+| M-3 `spec_json` 초과 500 | 해소 | 레이어 40개 · 7000자 상한, 초과는 4xx |
+| M-4 Lambda 순차 입출력 | 남음 | `ComposeHandler` |
+| M-5 멱등키 | 해소 | 다른 요청이면 409, 동시 요청의 패자는 승자를 재생 |
+| M-6 요청 제한 없음 | 해소 | `ComposeRateLimit` 10분 30건 |
+| M-7 원본·결과 잔존 | 해소 | 업로드 때 24시간 삭제 예약, 최종 실패·탈퇴가 원본과 결과 자리를 지운다 |
+| M-8 Lambda 설정 | 남음 | Netty 포함 · arm64 아님 · SnapStart 아님 |
+| M-9 CI·IaC | 일부 남음 | CI·배포 워크플로는 있다. IaC 는 없다 |
+| L-1 폴링 조회 2회 | 남음 | `getJob` |
+| L-2 완료 전이 경합 | 해소 | `markDone`·`markFailed` 조건부 UPDATE |
+| L-3 PENDING 만료 | 일부 해소 | 90분 뒤 `FAILED`. 응답에 남은 시간은 없다 |
+| L-4 통지의 key 를 믿음 | 남음 | `completeJob` 이 통지의 key 를 그대로 쓴다(계약 2는 체크섬을 대조한다) |
+| L-5 예측 가능한 key | 남음 | 의도한 설계(재실행이 같은 객체를 덮어쓴다) |
+| L-6 옛 payload 관용 | 남음 | 롤백용 |
+| L-7 렌더 최적화 | 남음 | 같은 스티커를 레이어마다 디코드 |
+
 ---
 
 ## 1. 한 줄 결론

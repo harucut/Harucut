@@ -83,7 +83,7 @@ public class EventRetentionService {
             purged += isolated("결과 정리", event, () -> purge(event.getId()), 0);
         }
         // 재생 기간이 지난 작업의 입력 행만 — 그 안에서는 같은 합성 요청을 다시 보내면 기존 작업을 돌려줘야 한다
-        Integer inputs = transaction.execute(status -> assetRepository.deleteSettledCaptureInputs(LocalDateTime.now(clock).minus(CAPTURE_INPUT_REPLAY)));
+        int inputs = deleteSettledInputs(LocalDateTime.now(clock).minus(CAPTURE_INPUT_REPLAY));
         int archived = 0;
         for (Event event : eventRepository.findAllByStatusIn(EnumSet.of(EventStatus.LIVE, EventStatus.CAPTURE_CLOSED))) {
             if (isolated("보관 종료", event, () -> archiveIfDone(event.getId()), false)) {
@@ -91,7 +91,7 @@ public class EventRetentionService {
             }
         }
         int cleaned = 0;
-        for (Event event : eventRepository.findAllByStatusAndArchivedAtBefore(EventStatus.ARCHIVED, LocalDateTime.now(clock).minus(CLEANUP_AFTER_ARCHIVE))) {
+        for (Event event : eventRepository.findAllByStatusAndCleanedAtIsNullAndArchivedAtBefore(EventStatus.ARCHIVED, LocalDateTime.now(clock).minus(CLEANUP_AFTER_ARCHIVE))) {
             if (isolated("부가 행 정리", event, () -> {
                 cleanupArchived(event.getId());
                 return true;
@@ -99,7 +99,7 @@ public class EventRetentionService {
                 cleaned++;
             }
         }
-        return new Result(purged, inputs == null ? 0 : inputs, archived, cleaned);
+        return new Result(purged, inputs, archived, cleaned);
     }
 
     // 한 행사의 실패가 다른 행사를 막지 않게 — 실패는 남기고 다음 실행이 다시 본다.
@@ -113,11 +113,27 @@ public class EventRetentionService {
         }
     }
 
+    // 고른 행만 기본 키로 — 배치 크기씩 트랜잭션을 나눠 끝까지
+    private int deleteSettledInputs(LocalDateTime cutoff) {
+        int total = 0;
+        while (true) {
+            List<Long> ids = assetRepository.findSettledCaptureInputIds(cutoff, PageRequest.of(0, batchSize));
+            if (!ids.isEmpty()) {
+                transaction.executeWithoutResult(status -> assetRepository.deleteAllByIdInBatch(ids));
+            }
+            total += ids.size();
+            if (ids.size() < batchSize) {
+                return total;
+            }
+        }
+    }
+
     // 한 행사의 기한 지난 결과 — 배치 크기씩 끝까지. 영구 삭제라 기준 시각은 배치마다 트랜잭션 안에서 지금 설정으로 다시 계산한다
     private int purge(Long eventId) {
         int total = 0;
         while (true) {
-            Integer done = transaction.execute(status -> {
+            // 콜백은 늘 건수를 돌려준다(null 없음)
+            int done = transaction.execute(status -> {
                 // 잠금 읽기 — 이 배치가 커밋할 때까지 보관 일수 저장(약정 연장)이 기다리고, 먼저 커밋된 연장은 여기서 보인다
                 Integer retentionDays = eventRepository.lockRetentionDays(eventId).stream().findFirst().orElse(null);
                 if (retentionDays == null) {
@@ -134,8 +150,8 @@ public class EventRetentionService {
                 }
                 return jobs.size();
             });
-            total += done == null ? 0 : done;
-            if (done == null || done < batchSize) {
+            total += done;
+            if (done < batchSize) {
                 return total;
             }
         }
@@ -168,6 +184,8 @@ public class EventRetentionService {
             boothDeviceRepository.findAllByEventIdOrderByIdAsc(eventId).stream()
                     .filter(device -> !device.isRevoked())
                     .forEach(BoothDevice::revoke);
+            // 보관 종료는 되돌아가지 않고 새 참가·결과도 생기지 않는다 — 한 번 치운 행사는 다시 훑지 않는다
+            eventRepository.markCleaned(eventId, LocalDateTime.now(clock));
         });
     }
 

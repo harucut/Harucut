@@ -1,8 +1,8 @@
 package com.harucut.payment.batch;
 
-import com.harucut.payment.entity.BillingKey;
+import com.harucut.support.PaymentFixtures;
+import com.harucut.support.SubscriptionFixtures;
 import com.harucut.payment.enums.BillingKeyStatus;
-import com.harucut.payment.gateway.PgProvider;
 import com.harucut.payment.repository.BillingKeyRepository;
 import com.harucut.payment.repository.PaymentOrderRepository;
 import com.harucut.payment.repository.PaymentRepository;
@@ -11,6 +11,7 @@ import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.enums.SubscriptionSource;
 import com.harucut.subscription.enums.SubscriptionStatus;
 import com.harucut.subscription.repository.UserSubscriptionRepository;
+import com.harucut.support.CommitsRows;
 import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
@@ -32,6 +33,7 @@ import static org.mockito.Mockito.doThrow;
  * 만료 통합 검증 — 외부 의존이 없어 실제 빈으로 돈다. 실패 주입만 빌링키 저장소 스파이로 한다.
  * 유예 일수는 test 프로파일에 별도 설정이 없으므로 기본값 3일이 기준이다.
  */
+@CommitsRows
 @SpringBootTest
 @ActiveProfiles("test")
 @DisplayName("구독 만료 — 통합")
@@ -160,12 +162,11 @@ class SubscriptionExpirationSchedulerIntegrationTest {
     }
 
     private void saveBillingKey(User user, String billingKeyValue) {
-        billingKeyRepository.save(BillingKey.issue(user.getId(), PgProvider.MOCK, billingKeyValue, "1234-****"));
+        billingKeyRepository.save(PaymentFixtures.billingKey(user.getId(), billingKeyValue));
     }
 
     private UserSubscription buildCanceled(User user, LocalDateTime periodEnd) {
-        UserSubscription subscription = UserSubscription.createBasic(user.getId());
-        subscription.activatePaid(PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd);
+        UserSubscription subscription = SubscriptionFixtures.paid(user.getId(), PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd);
         subscription.cancelAutoRenew();
         return subscription;
     }
@@ -175,22 +176,17 @@ class SubscriptionExpirationSchedulerIntegrationTest {
     }
 
     private void savePastDue(User user, LocalDateTime periodEnd) {
-        UserSubscription subscription = UserSubscription.createBasic(user.getId());
-        subscription.activatePaid(PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd);
+        UserSubscription subscription = SubscriptionFixtures.paid(user.getId(), PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd);
         subscription.markPastDue();
         userSubscriptionRepository.save(subscription);
     }
 
     private void saveStore(User user, SubscriptionStatus status, LocalDateTime periodEnd) {
-        UserSubscription subscription = UserSubscription.createBasic(user.getId());
-        subscription.activateStore(SubscriptionSource.PLAY_STORE, PlanTier.PLUS, status, periodEnd.minusMonths(1), periodEnd,
-                status != SubscriptionStatus.CANCELED);
-        userSubscriptionRepository.save(subscription);
+        userSubscriptionRepository.save(SubscriptionFixtures.store(user.getId(), SubscriptionSource.PLAY_STORE, PlanTier.PLUS,
+                status, periodEnd.minusMonths(1), periodEnd, status != SubscriptionStatus.CANCELED));
     }
 
     private void saveActive(User user, LocalDateTime periodEnd) {
-        UserSubscription subscription = UserSubscription.createBasic(user.getId());
-        subscription.activatePaid(PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd);
-        userSubscriptionRepository.save(subscription);
+        userSubscriptionRepository.save(SubscriptionFixtures.paid(user.getId(), PlanTier.PLUS, periodEnd.minusMonths(1), periodEnd));
     }
 }

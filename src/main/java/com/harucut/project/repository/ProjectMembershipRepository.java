@@ -15,9 +15,15 @@ public interface ProjectMembershipRepository extends JpaRepository<ProjectMember
 
     List<ProjectMembership> findAllByProjectIdOrderByIdAsc(Long projectId);
 
+    List<ProjectMembership> findAllByUserId(Long userId);
+
     // 공간에서 내보낸 사람의 그 공간 프로젝트 권한 — 멤버 회수와 함께 지운다
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("delete from ProjectMembership m where m.userId = :userId and m.projectId in "
             + "(select p.id from Project p where p.workspaceId = :workspaceId)")
     int deleteByUserIdInWorkspace(@Param("userId") Long userId, @Param("workspaceId") Long workspaceId);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("delete from ProjectMembership m where m.userId = :userId")
+    void deleteByUserId(@Param("userId") Long userId);
 }

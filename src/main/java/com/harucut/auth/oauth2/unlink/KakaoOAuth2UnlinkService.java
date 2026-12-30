@@ -22,6 +22,8 @@ public class KakaoOAuth2UnlinkService implements OAuth2UnlinkService {
 
     // 카카오 에러 코드 -101: 이 앱에 연결되지 않은 사용자 — 이미 카카오 쪽에서 끊었다는 뜻
     private static final int NOT_REGISTERED_USER = -101;
+    // 끊을 대상을 회원 번호로 가리킨다 — 카카오가 받는 값은 이것 하나다
+    private static final String TARGET_ID_TYPE = "user_id";
 
     private final RestClient restClient;
     private final KakaoAuthProperties properties;
@@ -51,7 +53,7 @@ public class KakaoOAuth2UnlinkService implements OAuth2UnlinkService {
         }
 
         MultiValueMap<String, String> body = new LinkedMultiValueMap<>();
-        body.add("target_id_type", properties.unlinkTargetIdType());
+        body.add("target_id_type", TARGET_ID_TYPE);
         body.add("target_id", targetId);
 
         try {

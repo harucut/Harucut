@@ -73,10 +73,7 @@ public class S3MultipartOutputStream extends OutputStream {
         if (closed) {
             return;
         }
-        closed = true;
-        if (aborted) {
-            return;
-        }
+        closed = true;   // 취소(abort)는 closed 도 함께 세우므로 취소된 업로드는 위에서 이미 돌아갔다
         try {
             if (position > 0 || parts.isEmpty()) {
                 flushPart();   // 빈 묶음이라도 파트 하나는 있어야 완료할 수 있다

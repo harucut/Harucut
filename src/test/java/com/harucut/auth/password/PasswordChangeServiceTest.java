@@ -1,5 +1,6 @@
 package com.harucut.auth.password;
 
+import com.harucut.support.AuthTestObjects;
 import com.harucut.auth.exception.AuthErrorCode;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.support.UserFixtures;
@@ -13,7 +14,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.Optional;
@@ -37,7 +37,7 @@ class PasswordChangeServiceTest {
     @Mock
     private RefreshTokenService refreshTokenService;
 
-    private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder(4);
+    private final PasswordEncoder passwordEncoder = AuthTestObjects.passwordEncoder();
 
     private PasswordChangeService service;
 
@@ -51,7 +51,7 @@ class PasswordChangeServiceTest {
     class ChangePassword {
 
         @Test
-        @DisplayName("기존 비밀번호가 맞으면 새 비밀번호를 인코딩해서 교체한다")
+        @DisplayName("기존 비밀번호가 맞으면 새 비밀번호를 인코딩해서 교체하고 모든 기기 세션을 끊는다")
         void changesPassword() {
             User user = givenLocalUser();
 
@@ -59,10 +59,11 @@ class PasswordChangeServiceTest {
 
             assertThat(passwordEncoder.matches(NEW_PASSWORD, user.getPassword())).isTrue();
             assertThat(passwordEncoder.matches(OLD_PASSWORD, user.getPassword())).isFalse();
+            then(refreshTokenService).should().revokeAll(PUBLIC_ID);
         }
 
         @Test
-        @DisplayName("기존 비밀번호가 틀리면 AUTH-002를 던지고 비밀번호를 바꾸지 않는다")
+        @DisplayName("기존 비밀번호가 틀리면 AUTH-002를 던지고 비밀번호도 세션도 건드리지 않는다")
         void rejectsWrongOldPassword() {
             User user = givenLocalUser();
             String before = user.getPassword();
@@ -73,6 +74,7 @@ class PasswordChangeServiceTest {
                     .isEqualTo(AuthErrorCode.INCORRECT_PASSWORD);
 
             assertThat(user.getPassword()).isEqualTo(before);
+            then(refreshTokenService).shouldHaveNoInteractions();
         }
 
         @Test
@@ -101,31 +103,9 @@ class PasswordChangeServiceTest {
         }
     }
 
-
     private User givenLocalUser() {
         User user = UserFixtures.localUser("user@harucut.com", passwordEncoder.encode(OLD_PASSWORD));
         given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
         return user;
-    }
-
-    @Test
-    @DisplayName("비밀번호를 바꾸면 모든 기기 세션을 끊는다")
-    void revokesAllSessions() {
-        givenLocalUser();
-
-        service.changePassword(PUBLIC_ID, OLD_PASSWORD, NEW_PASSWORD);
-
-        then(refreshTokenService).should().revokeAll(PUBLIC_ID);
-    }
-
-    @Test
-    @DisplayName("옛 비밀번호가 틀리면 세션을 건드리지 않는다")
-    void wrongOldPasswordKeepsSessions() {
-        givenLocalUser();
-
-        assertThatThrownBy(() -> service.changePassword(PUBLIC_ID, "wrong-password", NEW_PASSWORD))
-                .isInstanceOf(BusinessException.class);
-
-        then(refreshTokenService).shouldHaveNoInteractions();
     }
 }

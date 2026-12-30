@@ -15,6 +15,7 @@ import com.harucut.push.service.PushType;
 import com.harucut.subscription.entity.UserSubscription;
 import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.enums.SubscriptionSource;
+import com.harucut.subscription.enums.SubscriptionStatus;
 import com.harucut.subscription.repository.UserSubscriptionRepository;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
@@ -61,7 +62,9 @@ public class RenewalChargeTransactionService {
         if (order == null || order.getStatus() != OrderStatus.CREATED) {
             return null;
         }
-        if (subscription.map(UserSubscription::getSource).filter(SubscriptionSource::isStore).isPresent()) {
+        // 준비 커밋 뒤 본인이 해지했어도 같다 — 해지한 구독은 청구하지 않는다
+        if (subscription.filter(s -> SubscriptionSource.isStore(s.getSource()) || s.getSubscriptionStatus() == SubscriptionStatus.CANCELED)
+                .isPresent()) {
             paymentOrderRepository.delete(order);
             return null;
         }

@@ -1,6 +1,7 @@
 package com.harucut.auth.controller;
 
 import com.harucut.auth.dto.LoginRequest;
+import com.harucut.auth.dto.AuthTokenCookies;
 import com.harucut.auth.dto.LoginResult;
 import com.harucut.auth.dto.RegisterRequest;
 import com.harucut.auth.security.CustomAccessDeniedHandler;
@@ -14,7 +15,6 @@ import com.harucut.user.enums.UserStatus;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -172,8 +172,9 @@ class AuthControllerTest extends SecurityBeansMockSupport {
 
         private LoginResult loginResult() {
             return new LoginResult(
-                    ResponseCookie.from("accessToken", "access-value").httpOnly(true).path("/").build(),
-                    ResponseCookie.from("refreshToken", "refresh-value").httpOnly(true).path("/").build(),
+                    new AuthTokenCookies(
+                            ResponseCookie.from("accessToken", "access-value").httpOnly(true).path("/").build(),
+                            ResponseCookie.from("refreshToken", "refresh-value").httpOnly(true).path("/").build()),
                     UserStatus.ACTIVE
             );
         }

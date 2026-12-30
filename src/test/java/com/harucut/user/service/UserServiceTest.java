@@ -20,15 +20,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 
 @ExtendWith(MockitoExtension.class)
@@ -37,7 +37,6 @@ class UserServiceTest {
 
     private static final String UNKNOWN_PUBLIC_ID = "NoSuchUser1";
     private static final Long USER_ID = 1L;
-    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 16, 12, 0);
 
     @Mock
@@ -53,6 +52,8 @@ class UserServiceTest {
 
     @BeforeEach
     void setUp() {
+        // getByPublicId 는 findByPublicId 위의 기본 메서드다 — 목이 null 을 돌려주지 않게 실제 구현을 쓴다
+        lenient().when(userRepository.getByPublicId(any())).thenCallRealMethod();
         Clock fixedClock = FixedClockConfig.at(NOW);
         userService = new UserService(userRepository, fileStorageService, userSubscriptionRepository,
                 new PlanPricingProperties(0, 3900, 9900), fixedClock);
@@ -98,8 +99,7 @@ class UserServiceTest {
         @Test
         @DisplayName("PLUS 구독자는 PLUS / 3,900원이다")
         void returnsPlusPlanWithPrice() {
-            User user = stubFound(localUser());
-            ReflectionTestUtils.setField(user, "id", USER_ID);
+            User user = stubFound(UserFixtures.withId(localUser(), USER_ID));
             UserSubscription subscription = UserSubscription.createBasic(USER_ID);
             subscription.activatePaid(PlanTier.PLUS,
                     LocalDateTime.of(2026, 8, 1, 0, 0), LocalDateTime.of(2026, 9, 1, 0, 0));
@@ -114,8 +114,7 @@ class UserServiceTest {
         @Test
         @DisplayName("공백기 — 주기가 끝난 PLUS는 user/info에서도 BASIC / 0원이다")
         void gapPeriodShowsBasic() {
-            User user = stubFound(localUser());
-            ReflectionTestUtils.setField(user, "id", USER_ID);
+            User user = stubFound(UserFixtures.withId(localUser(), USER_ID));
             UserSubscription subscription = UserSubscription.createBasic(USER_ID);
             subscription.activatePaid(PlanTier.PLUS,
                     LocalDateTime.of(2026, 7, 1, 0, 0), LocalDateTime.of(2026, 8, 1, 0, 0));

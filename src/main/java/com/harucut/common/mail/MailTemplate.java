@@ -9,8 +9,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 메일 본문 — classpath 의 HTML 한 장에서 {@code {{이름}}} 자리만 값으로 바꾼다. 자리가 코드 하나뿐이라 템플릿 엔진을 두지 않는다.
- * 값은 서버가 만든 인증 코드처럼 믿을 수 있는 것만 넣는다 — 이스케이프하지 않는다
+ * 메일 본문 — classpath 의 HTML 한 장에서 {@code {{이름}}} 자리만 값으로 바꾼다. 자리가 고정 문구 몇 개와 코드뿐이라 템플릿 엔진을 두지 않는다.
+ * 값은 서버가 만든 인증 코드나 코드에 적어 둔 문구처럼 믿을 수 있는 것만 넣는다 — 이스케이프하지 않는다
  */
 public final class MailTemplate {
 

@@ -175,7 +175,7 @@ public class EffectiveSettingsResolver {
     private Optional<Map.Entry<Source, JsonNode>> pick(List<Map.Entry<Source, JsonNode>> levels, String path) {
         for (Map.Entry<Source, JsonNode> level : levels) {
             JsonNode value = at(level.getValue(), path);
-            if (value != null && !value.isNull() && !value.isMissingNode()) {
+            if (!value.isNull() && !value.isMissingNode()) {
                 return Optional.of(Map.entry(level.getKey(), value));
             }
         }

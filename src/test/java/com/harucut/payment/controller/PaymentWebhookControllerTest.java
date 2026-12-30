@@ -1,5 +1,7 @@
 package com.harucut.payment.controller;
 
+import java.util.List;
+import org.springframework.http.HttpHeaders;
 import com.harucut.support.SecuredWebMvcTest;
 import com.harucut.payment.webhook.PaymentWebhookVerifier;
 import com.harucut.payment.webhook.WebhookService;
@@ -99,5 +101,24 @@ class PaymentWebhookControllerTest extends SecurityBeansMockSupport {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body)
                 .exchange();
+    }
+
+    @Autowired
+    private PaymentWebhookController controller;
+
+    @Test
+    @DisplayName("헤더 이름은 소문자로, 값이 여럿이면 첫 값만, 값이 없는 헤더는 null 로 검증기에 넘긴다")
+    void headerNormalization() {
+        given(webhookVerifier.verify(any(), any())).willReturn(true);
+        given(webhookVerifier.provider()).willReturn("portone");
+        HttpHeaders headers = new HttpHeaders();
+        headers.put("Webhook-Id", List.of("msg_9", "msg_10"));
+        headers.put("X-Empty", List.of());
+
+        controller.webhook(headers, RAW_BODY);
+
+        then(webhookVerifier).should().verify(eq(RAW_BODY), argThat(lowered -> "msg_9".equals(lowered.get("webhook-id"))
+                && lowered.containsKey("x-empty") && lowered.get("x-empty") == null && !lowered.containsKey("Webhook-Id")));
+        then(webhookService).should().handle("portone", "msg_9", RAW_BODY);
     }
 }

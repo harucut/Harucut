@@ -3,6 +3,7 @@ package com.harucut.auth.batch;
 import com.harucut.auth.service.RefreshTokenService;
 import com.harucut.subscription.entity.UserSubscription;
 import com.harucut.subscription.repository.UserSubscriptionRepository;
+import com.harucut.support.CommitsRows;
 import com.harucut.support.UserFixtures;
 import com.harucut.terms.handler.TermsAgreementDeletionHandler;
 import com.harucut.user.entity.User;
@@ -27,6 +28,7 @@ import static org.mockito.BDDMockito.willThrow;
  * RefreshTokenService는 Redis가 필요하므로 대역. terms 핸들러는 실패 주입용 대역
  * (대역은 기본이 no-op이라 다른 테스트에 영향 없음 — terms 데이터는 여기서 검증하지 않는다)
  */
+@CommitsRows
 @SpringBootTest
 @ActiveProfiles("test")
 @DisplayName("탈퇴 하드삭제 — 통합")

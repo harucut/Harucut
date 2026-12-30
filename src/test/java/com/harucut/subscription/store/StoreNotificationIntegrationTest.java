@@ -1,5 +1,7 @@
 package com.harucut.subscription.store;
 
+import static com.harucut.support.ApiAssertions.assertCode;
+import com.harucut.subscription.store.entity.StorePurchase;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.payment.enums.OrderStatus;
 import com.harucut.payment.gateway.PgProvider;
@@ -128,17 +130,111 @@ class StoreNotificationIntegrationTest extends StoreIntegrationTestSupport {
     @Test
     @DisplayName("구글 RTDN: 푸시 토큰이 맞아야 하고(아니면 PAY-008), 알림이 오면 Play 로 다시 조회한 상태를 반영한다")
     void googlePlayNotifications() {
-        String token = proof("play-token-1", PLUS, later, Map.of());
+        // 구글은 purchaseToken 자체가 구매의 열쇠다 — 목 증빙에 storeKey 를 싣지 않아야 알림의 토큰으로 그 구매를 찾는다.
+        // 서명 시각도 싣지 않는다: 목 검증기가 「다시 조회한 지금」으로 채우므로 재조회가 반영되면 마지막 이벤트 시각이 뒤로 간다
+        String token = playToken(PLUS, later);
         assertThat(purchase(user, "PLAY_STORE", PLUS, token)).hasStatusOk();
+        LocalDateTime registeredAt = playPurchase(token).getLastEventAt();
 
-        assertThat(postWebhook("/api/payments/webhooks/google-play?token=wrong", rtdn(token))).hasStatus(400);
-        assertThat(postWebhook("/api/payments/webhooks/google-play", rtdn(token))).hasStatus(400);
-        // 목 검증기는 토큰 문자열의 JSON 을 「Play 가 돌려준 상태」로 읽는다 — 같은 토큰이라 상태는 그대로 ACTIVE
+        assertCode(postWebhook("/api/payments/webhooks/google-play?token=wrong", rtdn(token)), 400, "PAY-008");
+        assertCode(postWebhook("/api/payments/webhooks/google-play", rtdn(token)), 400, "PAY-008");
+        assertThat(playPurchase(token).getLastEventAt()).isEqualTo(registeredAt);
+
         assertThat(postWebhook("/api/payments/webhooks/google-play?token=test-push-token", rtdn(token))).hasStatusOk();
+        assertThat(playPurchase(token).getLastEventAt()).isAfter(registeredAt);
         assertThat(subscription(user).getSource()).isEqualTo(SubscriptionSource.PLAY_STORE);
         assertThat(subscription(user).getSubscriptionStatus()).isEqualTo(SubscriptionStatus.ACTIVE);
+        assertThat(subscription(user).getCurrentPeriodEnd()).isEqualTo(later);
         // 모르는 토큰은 건너뛴다
         assertThat(postWebhook("/api/payments/webhooks/google-play?token=test-push-token", rtdn("mock:{}"))).hasStatusOk();
+        assertThat(jdbcTemplate.queryForObject("select count(*) from webhook_receipt where provider = 'PLAY_STORE'", Integer.class)).isZero();
+    }
+
+    @Test
+    @DisplayName("구글 RTDN: 환불(voidedPurchaseNotification)도 그 토큰으로 다시 조회한다, 다른 패키지·구매 토큰 없는 알림은 200 으로 받고 아무것도 바꾸지 않는다")
+    void googlePlayNotificationShapes() {
+        String token = playToken(PLUS, later);
+        assertThat(purchase(user, "PLAY_STORE", PLUS, token)).hasStatusOk();
+        LocalDateTime registeredAt = playPurchase(token).getLastEventAt();
+        String uri = "/api/payments/webhooks/google-play?token=test-push-token";
+
+        assertThat(postWebhook(uri, rtdnData(Map.of("packageName", "com.other.app",
+                "subscriptionNotification", Map.of("purchaseToken", token, "subscriptionId", PLUS))))).hasStatusOk();
+        assertThat(postWebhook(uri, rtdnData(Map.of("packageName", "com.harucut.app", "testNotification", Map.of("version", "1.0"))))).hasStatusOk();
+        assertThat(playPurchase(token).getLastEventAt()).isEqualTo(registeredAt);
+        // 다른 패키지 알림도 푸시 토큰은 확인한다
+        assertCode(postWebhook("/api/payments/webhooks/google-play?token=wrong", rtdnData(Map.of("packageName", "com.other.app"))), 400, "PAY-008");
+
+        // 패키지 이름이 없는 알림은 그대로 처리한다 — 상품 id 가 없으면 저장된 상품으로 다시 조회한다
+        assertThat(postWebhook(uri, rtdnData(Map.of("voidedPurchaseNotification", Map.of("purchaseToken", token))))).hasStatusOk();
+        assertThat(playPurchase(token).getLastEventAt()).isAfter(registeredAt);
+        assertThat(subscription(user).getPlanTier()).isEqualTo(PlanTier.PLUS);
+    }
+
+    @Test
+    @DisplayName("웹훅 본문이 JSON 이 아니거나 RTDN data 가 base64·JSON 이 아니면 400 PAY-008")
+    void unreadableWebhookBodies() {
+        assertCode(postWebhook("/api/payments/webhooks/app-store", "not json"), 400, "PAY-008");
+        assertCode(postWebhook("/api/payments/webhooks/google-play?token=test-push-token", "not json"), 400, "PAY-008");
+        assertCode(postWebhook("/api/payments/webhooks/google-play?token=test-push-token",
+                "{\"message\":{\"data\":\"***not-base64***\"}}"), 400, "PAY-008");
+        assertCode(postWebhook("/api/payments/webhooks/google-play?token=test-push-token",
+                "{\"message\":{\"data\":\"" + Base64.getEncoder().encodeToString("{broken".getBytes()) + "\"}}"), 400, "PAY-008");
+        // signedPayload 가 없는 앱스토어 본문도 서명 실패다
+        assertCode(postWebhook("/api/payments/webhooks/app-store", "{}"), 400, "PAY-008");
+    }
+
+    @Test
+    @DisplayName("앱스토어 알림: 거래가 없는 알림(TEST 등)은 수신 기록만 한 번 남기고 200 — 재전송해도 한 행")
+    void notificationWithoutTransaction() {
+        String body = objectMapper.writeValueAsString(Map.of("signedPayload",
+                "mock:" + objectMapper.writeValueAsString(Map.of("notificationId", "n-90", "type", "TEST"))));
+
+        assertThat(postWebhook("/api/payments/webhooks/app-store", body)).hasStatusOk();
+        assertThat(postWebhook("/api/payments/webhooks/app-store", body)).hasStatusOk();
+
+        assertThat(jdbcTemplate.queryForList("select event_type from webhook_receipt where provider = 'APP_STORE' and webhook_id = 'n-90'",
+                String.class)).containsExactly("TEST");
+        assertThat(subscription(user).getPlanTier()).isEqualTo(PlanTier.BASIC);
+    }
+
+    @Test
+    @DisplayName("등록 전 구매의 알림: 같은 알림 재전송은 한 번만 반영하고, 새 알림은 주인 없는 행에 이벤트 시각 규칙으로 반영한다 — 구독은 누구 것도 바꾸지 않는다")
+    void unownedPurchaseNotifications() {
+        Map<String, Object> first = transaction("tx-91", later, Map.of());
+        notify("n-91", "SUBSCRIBED", first);
+        notify("n-91", "SUBSCRIBED", transaction("tx-91", later.plusMonths(2), Map.of()));   // 같은 알림 id 의 재전송 — 내용이 달라도 버린다
+        assertThat(unowned("tx-91").getExpiresAt()).isEqualTo(later);
+
+        notify("n-92", "DID_RENEW", transaction("tx-91", later.plusMonths(1), Map.of()));
+        assertThat(unowned("tx-91").getExpiresAt()).isEqualTo(later.plusMonths(1));
+        assertThat(unowned("tx-91").getUserId()).isNull();
+        assertThat(jdbcTemplate.queryForObject("select count(*) from webhook_receipt where provider = 'APP_STORE' and webhook_id in ('n-91', 'n-92')",
+                Integer.class)).isEqualTo(2);
+        assertThat(subscription(user).getPlanTier()).isEqualTo(PlanTier.BASIC);
+    }
+
+    @Test
+    @DisplayName("만료 배치가 무료로 내린 뒤: 늦게 온 갱신 알림은 유효한 구매로 다시 올리고, 환불 알림은 무료를 그대로 둔다")
+    void notificationsAfterExpiredToFree() {
+        assertThat(purchase(user, "APP_STORE", PLUS, proof("tx-93", PLUS, later, Map.of()))).hasStatusOk();
+        UserSubscription expired = subscription(user);
+        expired.expireToFree();
+        subscriptionRepository.save(expired);
+
+        notify("n-93", "DID_RENEW", transaction("tx-93", later.plusMonths(1), Map.of()));
+        UserSubscription restored = subscription(user);
+        assertThat(restored.getPlanTier()).isEqualTo(PlanTier.PLUS);
+        assertThat(restored.getSource()).isEqualTo(SubscriptionSource.APP_STORE);
+        assertThat(restored.getCurrentPeriodEnd()).isEqualTo(later.plusMonths(1));
+
+        restored.expireToFree();
+        subscriptionRepository.save(restored);
+        notify("n-94", "REFUND", transaction("tx-93", later.plusMonths(1), Map.of("revoked", true)));
+        assertThat(subscription(user).getPlanTier()).isEqualTo(PlanTier.BASIC);
+        assertThat(subscription(user).getSource()).isNull();
+        assertThat(purchaseRepository.findAllByUserIdAndPlatform(user.getId(), StorePlatform.APP_STORE)).singleElement()
+                .satisfies(row -> assertThat(row.getStatus()).isEqualTo(StorePurchaseStatus.REVOKED));
     }
 
     @Test
@@ -330,10 +426,27 @@ class StoreNotificationIntegrationTest extends StoreIntegrationTestSupport {
     }
 
     private String rtdn(String purchaseToken) {
-        String data = objectMapper.writeValueAsString(Map.of("packageName", "com.harucut.app",
+        return rtdnData(Map.of("packageName", "com.harucut.app",
                 "subscriptionNotification", Map.of("notificationType", 2, "purchaseToken", purchaseToken, "subscriptionId", PLUS)));
-        return objectMapper.writeValueAsString(Map.of("message", Map.of("data", Base64.getEncoder().encodeToString(data.getBytes()),
-                "messageId", "m-1")));
+    }
+
+    // Pub/Sub 푸시 봉투 — message.data 가 base64 로 싼 RTDN JSON
+    private String rtdnData(Map<String, Object> data) {
+        return objectMapper.writeValueAsString(Map.of("message", Map.of("data",
+                Base64.getEncoder().encodeToString(objectMapper.writeValueAsString(data).getBytes()), "messageId", "m-1")));
+    }
+
+    // 구글 구매 토큰 — storeKey·signedAt 이 없는 목 증빙(토큰 문자열이 열쇠, 서명 시각은 조회한 지금)
+    private String playToken(String productId, LocalDateTime expiresAt) {
+        return "mock:" + objectMapper.writeValueAsString(Map.of("productId", productId, "expiresAt", expiresAt.toString()));
+    }
+
+    private StorePurchase playPurchase(String token) {
+        return purchaseRepository.findByPlatformAndStoreKeyHash(StorePlatform.PLAY_STORE, StorePurchase.hash(token)).orElseThrow();
+    }
+
+    private StorePurchase unowned(String storeKey) {
+        return purchaseRepository.findByPlatformAndStoreKeyHash(StorePlatform.APP_STORE, StorePurchase.hash(storeKey)).orElseThrow();
     }
 
     private MvcTestResult postWebhook(String uri, String body) {

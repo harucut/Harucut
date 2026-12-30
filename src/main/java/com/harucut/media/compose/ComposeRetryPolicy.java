@@ -24,7 +24,7 @@ public class ComposeRetryPolicy {
 
     private final Duration baseBackoff;
 
-    public ComposeRetryPolicy(@Value("${compose.stale-after:10m}") Duration baseBackoff) {
+    public ComposeRetryPolicy(@Value("${compose.stale-after}") Duration baseBackoff) {
         this.baseBackoff = baseBackoff;
     }
 

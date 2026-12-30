@@ -3,6 +3,7 @@ package com.harucut.result.service;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.common.utils.OpaqueTokens;
+import com.harucut.common.utils.Times;
 import com.harucut.event.dto.EventExperienceDocument;
 import com.harucut.event.dto.PageTheme;
 import com.harucut.event.dto.ResolvedPageTheme;
@@ -21,6 +22,7 @@ import com.harucut.result.entity.ResultAccess;
 import com.harucut.result.exception.ResultErrorCode;
 import com.harucut.result.repository.ResultAccessRepository;
 import com.harucut.storage.service.FileStorageService;
+import com.harucut.storage.util.ContentDispositions;
 import com.harucut.storage.util.S3Keys;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -57,7 +59,7 @@ public class ResultService {
     public ResultTokenResponse issue(ComposeJob job, Event event) {
         String token = OpaqueTokens.generate();
         resultAccessRepository.save(new ResultAccess(OpaqueTokens.hash(token), job.getId()));
-        return new ResultTokenResponse(token, offset(retentionEnd(job, event)));
+        return new ResultTokenResponse(token, Times.offset(retentionEnd(job, event), clock));
     }
 
     /** 그 작업의 결과 링크를 전부 회수한다 — 서버가 토큰 원문을 모르니 링크마다 고르지 않는다. 사진은 지우지 않는다. 회수한 개수를 준다 */
@@ -78,12 +80,12 @@ public class ResultService {
         String thumbnailUrl = ready ? fileStorageService.shortGetUrl(ComposeService.thumbnailKeyFor(job)) : null;
         // 썸네일은 긴 변 512px 라 세로 4컷이면 폭이 170px 이다 — 처음 보는 화면은 원본으로 그린다
         String imageUrl = ready && job.getResultKey() != null ? fileStorageService.shortGetUrl(job.getResultKey()) : null;
-        return new ResultStatusResponse(status, event.getName(), thumbnailUrl, imageUrl, offset(retainUntil), theme(job));
+        return new ResultStatusResponse(status, event.getName(), thumbnailUrl, imageUrl, Times.offset(retainUntil, clock), theme(job));
     }
 
     /** 이 결과의 보관 기한 */
     public OffsetDateTime expiresAt(ComposeJob job, Event event) {
-        return offset(retentionEnd(job, event));
+        return Times.offset(retentionEnd(job, event), clock);
     }
 
     /**
@@ -117,13 +119,13 @@ public class ResultService {
         }
         String url = fileStorageService.shortDownloadUrl(job.getResultKey(),
                 downloadName(event.getName(), job.getCreatedAt(), job.getResultKey()));
-        return new DownloadUrlResponse(url, offset(LocalDateTime.now(clock).plus(fileStorageService.shortTtl())));
+        return new DownloadUrlResponse(url, Times.offset(LocalDateTime.now(clock).plus(fileStorageService.shortTtl()), clock));
     }
 
     // 「행사 이름 일부-찍은 시각.jpg」. 결과 링크는 여러 사람에게 전달되므로 내부 작업 번호는 싣지 않는다.
     // 행사 이름은 주최자 입력이다 — 보이지 않는 제어·서식 문자(방향 바꾸기 등)를 빼고 URL 이 길어지지 않게 자른다
     static String downloadName(String eventName, LocalDateTime takenAt, String resultKey) {
-        String name = eventName.replaceAll("[\\p{Cc}\\p{Cf}]", "").strip();
+        String name = ContentDispositions.visible(eventName).strip();
         String part = name.codePointCount(0, name.length()) <= DOWNLOAD_NAME_LENGTH ? name
                 : name.substring(0, name.offsetByCodePoints(0, DOWNLOAD_NAME_LENGTH)).strip();
         return (part.isEmpty() ? "harucut" : part) + "-" + takenAt.format(DOWNLOAD_TIME) + S3Keys.extensionOf(resultKey);
@@ -142,7 +144,7 @@ public class ResultService {
     private ResolvedPageTheme theme(ComposeJob job) {
         PageTheme theme = job.getExperienceVersionId() == null ? null
                 : experienceVersionRepository.findById(job.getExperienceVersionId())
-                .map(version -> objectMapper.readValue(version.getSettingsJson(), EventExperienceDocument.class).theme())
+                .map(version -> EventExperienceDocument.of(version, objectMapper).theme())
                 .orElse(null);
         return themeResolver.resolve(theme);
     }
@@ -164,9 +166,5 @@ public class ResultService {
         }
         return eventRepository.findById(job.getEventId())
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-    }
-
-    private OffsetDateTime offset(LocalDateTime value) {
-        return value.atZone(clock.getZone()).toOffsetDateTime();
     }
 }

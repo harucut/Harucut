@@ -52,6 +52,11 @@ public interface EntitlementRepository extends JpaRepository<Entitlement, Long> 
     @Query("update Entitlement e set e.allocatedQuota = e.allocatedQuota - :amount where e.id = :id and e.allocatedQuota >= :amount")
     int deallocate(@Param("id") Long id, @Param("amount") int amount);
 
+    // 부모 회수 — 활성 배분을 모두 회수한 뒤
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update Entitlement e set e.allocatedQuota = 0 where e.id = :id")
+    void clearAllocated(@Param("id") Long id);
+
     // 배분량 바꾸기 — 이미 사용·예약한 양 아래로는 0(ENT-006)
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update Entitlement e set e.composeQuota = :quota where e.id = :id and e.used + e.reserved <= :quota")

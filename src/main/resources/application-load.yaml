@@ -24,10 +24,6 @@ spring:
 # 스레드 풀은 없어졌다 (2026-08-21 비동기 전환) — 거부될 큐가 없으니 조절할 손잡이도 없다.
 # stale-after 도 여기서 덮지 않는다: Lambda 이벤트 수명(5분)에서 파생된 값이라
 # 부하 테스트라고 짧게 잡으면 아직 살아 있는 이벤트를 다시 던지게 된다.
-compose:
-  rerun:
-    interval: 30s
-    batch-size: 20
 
 # 관리 포트·노출 엔드포인트·태그는 application.yaml 로 옮겼다. 평소에도 필요한 설정이고,
 # docker-compose.yml 과 prometheus.yml 이 이미 8081 을 전제하고 있었다 —

@@ -21,16 +21,15 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.ArgumentMatchers.any;
 
 /*
- * 프로필 이미지의 소유 검사 — 지금 동작을 고정한다(동작을 바꾸지 않는 정리라 운영 코드는 그대로다).
- * UserService.changeProfileImage 는 정규화(S3Keys.normalizeToKey) 뒤 「내 폴더로 시작하는가」만 본다. S3Keys.assertOwnedBy 와 달리
- * .. · // · \\ 를 막지 않는다. S3 는 key 를 불투명 문자열로 다뤄 오늘은 .. 가 해석되지 않는다.
- * 검사를 assertOwnedBy 로 바꾸면 「그대로 저장한다」 시험이 깨진다 — 그때 기대값을 GEN-021 로 고친다.
+ * 프로필 이미지의 소유 검사.
+ * UserService.changeProfileImage 는 정규화(S3Keys.normalizeToKey)한 key 를 S3Keys.requireOwnKey 로 본다 — 내 폴더 아래이고 .. · // · \ 가 없어야 한다.
  */
 @ExtendWith(MockitoExtension.class)
-@DisplayName("UserService.changeProfileImage — 소유 검사의 현재 동작")
+@DisplayName("UserService.changeProfileImage — 소유 검사")
 class UserProfileImageOwnershipTest {
 
     @Mock private UserRepository userRepository;
@@ -43,39 +42,24 @@ class UserProfileImageOwnershipTest {
 
     @BeforeEach
     void setUp() {
+        // getByPublicId 는 findByPublicId 위의 기본 메서드다 — 목이 null 을 돌려주지 않게 실제 구현을 쓴다
+        lenient().when(userRepository.getByPublicId(any())).thenCallRealMethod();
         userService = new UserService(userRepository, fileStorageService, userSubscriptionRepository,
                 new PlanPricingProperties(0, 3900, 9900), FixedClockConfig.at(LocalDateTime.of(2026, 12, 1, 12, 0)));
         user = UserFixtures.localUser("user@harucut.com", "encoded");
-        given(userRepository.findByPublicId(user.getPublicId())).willReturn(Optional.of(user));
+        lenient().when(userRepository.findByPublicId(user.getPublicId())).thenReturn(Optional.of(user));
         root = "uploads/users/" + user.getPublicId() + "/";
     }
 
     @Test
-    @DisplayName("[현재 동작] 내 폴더로 시작하면 .. · // · 역슬래시가 든 key 도 받은 그대로 저장한다")
-    void traversalLikeKeysUnderOwnPrefixAreStoredAsIs() {
-        for (String key : new String[]{root + "../SomeoneElse1/profile/a.png", root + "profile//a.png", root + "profile\\a.png"}) {
-            userService.changeProfileImage(user.getPublicId(), key);
-
-            assertThat(user.getProfileImageUrl()).isEqualTo(key);
-        }
-    }
-
-    @Test
-    @DisplayName("[현재 동작] URL 로 감싼 .. 는 정규화(URL path 그대로)된 뒤 같은 검사를 지난다 — 내 폴더로 시작하면 .. 가 든 채 저장된다")
-    void urlWrappedTraversalIsStoredAsNormalizedKey() {
-        userService.changeProfileImage(user.getPublicId(),
-                "https://harucut-test.s3.amazonaws.com/" + root + "../SomeoneElse1/profile/a.png?X-Amz-Signature=abc");
-
-        assertThat(user.getProfileImageUrl()).isEqualTo(root + "../SomeoneElse1/profile/a.png");
-    }
-
-    @Test
-    @DisplayName("남의 폴더에서 시작해 .. 로 내 폴더를 가리키는 key, 접두사만 같은 폴더, 관리 대상이 아닌 값은 GEN-021 이고 저장하지 않는다")
+    @DisplayName("남의 폴더에서 시작해 .. 로 내 폴더를 가리키는 key, 접두사만 같은 폴더, 관리 대상이 아닌 값, 내 폴더로 시작해도 .. · // · 역슬래시가 든 key(URL 로 감싼 것 포함)는 GEN-021 이고 저장하지 않는다")
     void keysNotStartingWithOwnPrefixAreForbidden() {
         String before = user.getProfileImageUrl();
         for (String key : new String[]{"uploads/users/SomeoneElse1/../" + user.getPublicId() + "/profile/a.png",
                 "uploads/users/" + user.getPublicId() + "XX/profile/a.png", "static/stickers/heart.png",
-                "https://cdn.example.com/heart.png"}) {
+                "https://cdn.example.com/heart.png",
+                root + "../SomeoneElse1/profile/a.png", root + "profile//a.png", root + "profile\\a.png",
+                "https://harucut-test.s3.amazonaws.com/" + root + "../SomeoneElse1/profile/a.png?X-Amz-Signature=abc"}) {
             assertThatThrownBy(() -> userService.changeProfileImage(user.getPublicId(), key)).as(key)
                     .isInstanceOf(BusinessException.class)
                     .extracting("errorCode").isEqualTo(GlobalErrorCode.FORBIDDEN);

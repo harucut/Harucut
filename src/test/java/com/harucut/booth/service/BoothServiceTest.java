@@ -87,7 +87,7 @@ class BoothServiceTest {
 
     private final ParticipationProperties properties = new ParticipationProperties(Duration.ofHours(12), Duration.ofMinutes(30),
             Duration.ofMinutes(30), 30, Duration.ofMinutes(10), 5, 20, true, 10, 60, 16);
-    private final BoothPrincipal principal = new BoothPrincipal(DEVICE_ID, "DevicePublic", EVENT_ID);
+    private final BoothPrincipal principal = new BoothPrincipal(DEVICE_ID);
     private BoothService service;
     private BoothDevice device;
 
@@ -139,7 +139,7 @@ class BoothServiceTest {
         assertThat(device.getLastSeenAt()).isEqualTo(NOW);
         // 돌려준 토큰의 해시만 기기에 남는다
         assertThat(ReflectionTestUtils.getField(device, "tokenHash")).isEqualTo(OpaqueTokens.hash(response.boothToken()));
-        then(auditLogService).should().record(null, 1L, EVENT_ID, "BOOTH_PAIRED", "BOOTH_DEVICE", String.valueOf(DEVICE_ID), null);
+        then(auditLogService).should().record(null, 1L, EVENT_ID, "BOOTH_PAIRED", "BOOTH_DEVICE", device.getPublicId(), null);
     }
 
     @Test
@@ -179,7 +179,7 @@ class BoothServiceTest {
         nowLocked.close();
         given(pairingRepository.lockById(PAIRING_ID)).willReturn(Optional.of(nowLocked));
         assertCode(() -> service.redeem("ABCD7777", "ip"), BoothErrorCode.PAIRING_LOCKED);
-        then(auditLogService).should().record(null, 1L, EVENT_ID, "BOOTH_PAIRING_LOCKED", "BOOTH_DEVICE", String.valueOf(DEVICE_ID), null);
+        then(auditLogService).should().record(null, 1L, EVENT_ID, "BOOTH_PAIRING_LOCKED", "BOOTH_DEVICE", device.getPublicId(), null);
         then(pairingRepository).should(never()).redeem(anyLong());
     }
 
@@ -321,7 +321,7 @@ class BoothServiceTest {
         given(captureRunRepository.findByPublicId(run.getPublicId())).willReturn(Optional.of(run));
 
         assertCode(() -> service.close(principal, run.getPublicId(), run.getStateVersion() + 1), BoothErrorCode.STATE_VERSION_CONFLICT);
-        assertCode(() -> service.close(new BoothPrincipal(8L, "Other", EVENT_ID), run.getPublicId(), run.getStateVersion()), GlobalErrorCode.NOT_FOUND);
+        assertCode(() -> service.close(new BoothPrincipal(8L), run.getPublicId(), run.getStateVersion()), GlobalErrorCode.NOT_FOUND);
         assertCode(() -> service.close(principal, "NoSuchRun", 0), GlobalErrorCode.NOT_FOUND);
         assertThat(run.getStatus()).isEqualTo(CaptureRunStatus.ACTIVE);
         then(sessionRepository).shouldHaveNoInteractions();

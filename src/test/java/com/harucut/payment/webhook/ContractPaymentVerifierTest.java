@@ -13,6 +13,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.Clock;
 
@@ -24,6 +25,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.mock;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -41,7 +43,7 @@ class ContractPaymentVerifierTest {
     @BeforeEach
     void setUp() {
         verifier = new ContractPaymentVerifier(contractRepository, clientProvider, auditLogService,
-                PaymentFixtures.portOneProperties("whsec_x", "api", "store-1"), Clock.systemUTC());
+                PaymentFixtures.portOneProperties("whsec_x", "api", "store-1"), Clock.systemUTC(), mock(PlatformTransactionManager.class));
         given(clientProvider.getIfAvailable()).willReturn(client);
         contract = PaymentFixtures.portOneContract();
     }

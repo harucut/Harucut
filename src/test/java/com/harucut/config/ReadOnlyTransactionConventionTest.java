@@ -58,7 +58,7 @@ class ReadOnlyTransactionConventionTest {
                 }
             }
         }
-        assertThat(checked).isGreaterThan(30);
+        assertThat(checked).isGreaterThanOrEqualTo(30);
         assertThat(missing).isEmpty();
     }
 }

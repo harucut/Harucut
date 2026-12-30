@@ -54,6 +54,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import com.harucut.audit.repository.AuditLogRepository;
+import com.harucut.media.compose.ComposeFailureCode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -120,7 +121,7 @@ class PhotoBoxIntegrationTest {
         failed = job(byod, "k3", 41L);
         composeJobRepository.markDone(byodDone.getId(), "uploads/events/e/results/1.jpg", null, null, ComposeStatus.PENDING, ComposeStatus.DONE);
         composeJobRepository.markDone(boothDone.getId(), "uploads/events/e/results/2.jpg", null, null, ComposeStatus.PENDING, ComposeStatus.DONE);
-        composeJobRepository.markFailed(failed.getId(), "S3 NoSuchKey: input missing", null, null, ComposeStatus.PENDING, ComposeStatus.FAILED);
+        composeJobRepository.markFailed(failed.getId(), "S3 NoSuchKey: input missing", ComposeFailureCode.SOURCE_MISSING, null, ComposeStatus.PENDING, ComposeStatus.FAILED);
         // 생성 순서를 시각으로 고정한다(같은 마이크로초에 만들어져도 커서 정렬이 흔들리지 않게)
         entityManager.flush();
         age(byodDone, 3);
@@ -134,7 +135,7 @@ class PhotoBoxIntegrationTest {
     void pageAndFilters() {
         PhotoDtos.PhotoPage first = page(owner, null, 2, null, null, null);
         assertThat(first.items()).extracting(PhotoDtos.Photo::photoId).containsExactly(failed.getId(), boothDone.getId());
-        assertThat(first.items().get(0).failure().code()).isEqualTo("INPUT_MISSING");
+        assertThat(first.items().get(0).failure().code()).isEqualTo("SOURCE_MISSING");
         assertThat(first.items().get(0).thumbnailUrl()).isNull();
         assertThat(first.items().get(1).thumbnailUrl()).startsWith("https://s3/thumb/");
         assertThat(first.items().get(1).channel()).isEqualTo(ParticipantChannel.BOOTH);
@@ -195,7 +196,7 @@ class PhotoBoxIntegrationTest {
         then(s3Deleter).should().deleteAfterCommit((Collection<String>) argThat(keys ->
                 ((Collection<String>) keys).contains("uploads/events/e/results/1.jpg") && ((Collection<String>) keys).size() == 2),
                 eq(ComposeService.LATE_WRITE_WINDOW));
-        assertThat(resultService.status(new ResultPrincipal(accessId, byodDone.getId())).status()).isEqualTo("EXPIRED");
+        assertThat(resultService.status(new ResultPrincipal(accessId)).status()).isEqualTo("EXPIRED");
         assertCode(() -> photoService.delete(owner.getPublicId(), event.getPublicId(), byodDone.getId()), GlobalErrorCode.NOT_FOUND);
     }
 

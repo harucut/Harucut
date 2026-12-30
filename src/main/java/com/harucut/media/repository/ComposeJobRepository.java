@@ -90,6 +90,9 @@ public interface ComposeJobRepository extends JpaRepository<ComposeJob, Long> {
     // 부스 화면이 지금 회차의 합성 상태를 본다 — 회차에 작업이 여럿이면 마지막 것
     Optional<ComposeJob> findFirstByCaptureRunIdOrderByIdDesc(Long captureRunId);
 
+    // 회차의 결과가 될 작업 — 실패했거나 사진함에서 지운 것은 세지 않는다
+    Optional<ComposeJob> findFirstByCaptureRunIdAndStatusInAndDeletedAtIsNullOrderByIdDesc(Long captureRunId, Collection<ComposeStatus> statuses);
+
     // 적체 게이지용 — 인덱스(status, started_at)의 앞 컬럼만 타므로 PENDING 수에 비례한다.
     // PENDING 이 적을 때 싸고, 많을 때 비싸진다. 그 순간이 알아야 하는 순간이라 감수한다
     long countByStatus(ComposeStatus status);

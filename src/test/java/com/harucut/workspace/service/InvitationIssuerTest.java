@@ -91,13 +91,6 @@ class InvitationIssuerTest {
         assertThat(member.expiredAt(NOW.plusDays(7).minusSeconds(1))).isFalse();
         assertThat(member.expiredAt(NOW.plusDays(7))).isTrue();
 
-        member.revoke();
-        assertThat(member.getStatus()).isEqualTo(InvitationStatus.REVOKED);
-        // 이미 수락된 초대는 회수해도 수락된 채로 남는다
-        ReflectionTestUtils.setField(customer, "status", InvitationStatus.ACCEPTED);
-        customer.revoke();
-        assertThat(customer.getStatus()).isEqualTo(InvitationStatus.ACCEPTED);
-
         customer.accepted(5L, NOW);
         assertThat(customer.getAcceptedByUserId()).isEqualTo(5L);
         assertThat(customer.getAcceptedAt()).isEqualTo(NOW);

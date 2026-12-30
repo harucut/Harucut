@@ -25,6 +25,7 @@ import com.harucut.user.repository.UserRepository;
 import com.harucut.workspace.entity.Workspace;
 import com.harucut.workspace.enums.WorkspaceRole;
 import com.harucut.workspace.service.WorkspaceService;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -212,7 +213,8 @@ public class AssetService {
     /**
      * 예전 경로(presigned-upload)로 올라와 key 문자열로만 쓰이던 파일을 자산으로 편입한다 — 발행(FrameVersion)이
      * 참조를 고정하려면 자산이어야 한다. 이미 자산이면 그 판정을 그대로 쓰고, 처음이면 같은 검증(complete 와 동일)을 돌린다.
-     * 거부되면 rejection 이 채워진다(객체가 없으면 ASSET-001). 호출자 트랜잭션에 참여한다.
+     * 거부되면 rejection 이 채워지고(객체가 없으면 ASSET-001) 아무것도 저장하지 않는다.
+     * S3 를 읽으므로 잠금·트랜잭션 밖에서 먼저 부른다 — 편입된 key 는 다음부터 DB 만 본다. 트랜잭션 안에서 부르면 거기에 참여한다.
      */
     public AdoptResult adopt(String key, AssetPurpose purpose, Long workspaceId, Long userId) {
         Optional<Asset> existing = assetRepository.findByS3Key(key);
@@ -225,12 +227,21 @@ public class AssetService {
         if (stored.isEmpty()) {
             return new AdoptResult(existing.orElse(null), AssetErrorCode.OBJECT_NOT_UPLOADED);
         }
-        Asset asset = existing.orElseGet(() -> assetRepository.save(Asset.pendingUpload(Asset.newPublicId(),
-                workspaceId, purpose, key, mimeOf(key, stored.get()), stored.get().size(), userId)));
+        Asset asset = existing.orElseGet(() -> Asset.pendingUpload(Asset.newPublicId(),
+                workspaceId, purpose, key, mimeOf(key, stored.get()), stored.get().size(), userId));
 
         Verdict verdict = judge(asset, stored.get());
         record(asset, verdict, stored.get());
-        return new AdoptResult(asset, verdict.rejection());
+        if (verdict.rejection() != null) {
+            return new AdoptResult(asset, verdict.rejection());
+        }
+        try {
+            return new AdoptResult(assetRepository.save(asset), null);
+        } catch (DataIntegrityViolationException e) {
+            // 같은 key 를 동시에 편입한 다른 발행이 먼저 저장했다(s3_key 유니크) — 그 행을 쓴다
+            return assetRepository.findByS3Key(key).filter(Asset::isVerified)
+                    .map(winner -> new AdoptResult(winner, null)).orElseThrow(() -> e);
+        }
     }
 
     // 예전 업로드는 S3 에 Content-Type 이 있지만, 없으면 확장자로 정한다(모르면 judge 가 형식 불일치로 거부)

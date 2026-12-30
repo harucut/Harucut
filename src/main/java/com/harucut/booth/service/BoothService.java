@@ -96,7 +96,8 @@ public class BoothService {
                     .filter(found -> found.lockedOut(properties.pairingMaxAttempts()))
                     .isPresent();
             if (counted && locked) {
-                auditPairing("BOOTH_PAIRING_LOCKED", pairing.getBoothDeviceId());
+                deviceRepository.findById(pairing.getBoothDeviceId())
+                        .ifPresent(device -> auditPairing("BOOTH_PAIRING_LOCKED", device));
             }
             throw new BusinessException(locked ? BoothErrorCode.PAIRING_LOCKED : BoothErrorCode.PAIRING_CODE_INVALID);
         }
@@ -111,15 +112,13 @@ public class BoothService {
         device.pair(OpaqueTokens.hash(token));
         device.seen(now);
         Event event = eventRepository.findById(device.getEventId()).orElseThrow();
-        auditPairing("BOOTH_PAIRED", device.getId());
+        auditPairing("BOOTH_PAIRED", device);
         return new BoothDtos.RedeemResponse(token, device.getPublicId(), event.getPublicId());
     }
 
     // 연결 코드는 로그인 없이 온다 — 행위자는 비운다(R5 O29)
-    private void auditPairing(String action, Long deviceId) {
-        deviceRepository.findById(deviceId).flatMap(device -> eventRepository.findById(device.getEventId()))
-                .ifPresent(event -> auditLogService.record(null, event.getWorkspaceId(), event.getId(), action,
-                        "BOOTH_DEVICE", String.valueOf(deviceId), null));
+    private void auditPairing(String action, BoothDevice device) {
+        auditLogService.record(null, device.getWorkspaceId(), device.getEventId(), action, "BOOTH_DEVICE", device.getPublicId(), null);
     }
 
     public BoothDtos.MeResponse me(BoothPrincipal principal) {

@@ -137,7 +137,7 @@ public class EventCredentialFilter extends OncePerRequestFilter {
         // 만료는 여기서 막지 않는다 — 결과 API 가 EXPIRED 상태·410 으로 구분해 알려 준다. 회수만 막는다
         return readOnly.execute(status -> resultAccessRepository.findByTokenHash(OpaqueTokens.hash(header.substring(BEARER.length()).strip()))
                 .filter(access -> !access.revoked())
-                .map(access -> authenticated(new ResultPrincipal(access.getId(), access.getComposeJobId()),
+                .map(access -> authenticated(new ResultPrincipal(access.getId()),
                         "ROLE_RESULT_ACCESS")));
     }
 
@@ -164,7 +164,7 @@ public class EventCredentialFilter extends OncePerRequestFilter {
         }
         return readOnly.execute(status -> boothDeviceRepository.findByTokenHash(OpaqueTokens.hash(token.strip()))
                 .filter(device -> device.getStatus() == BoothDeviceStatus.ACTIVE)
-                .map(device -> authenticated(new BoothPrincipal(device.getId(), device.getPublicId(), device.getEventId()),
+                .map(device -> authenticated(new BoothPrincipal(device.getId()),
                         "ROLE_BOOTH")));
     }
 

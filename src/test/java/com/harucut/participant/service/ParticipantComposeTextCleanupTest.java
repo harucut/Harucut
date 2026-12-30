@@ -17,6 +17,7 @@ import com.harucut.participant.dto.ParticipantDtos;
 import com.harucut.participant.entity.CaptureRun;
 import com.harucut.participant.enums.ParticipantChannel;
 import com.harucut.participant.exception.ParticipantErrorCode;
+import com.harucut.participant.repository.CaptureRunRepository;
 import com.harucut.participant.security.ParticipantPrincipal;
 import com.harucut.result.dto.ResultTokenResponse;
 import com.harucut.result.service.ResultService;
@@ -24,14 +25,14 @@ import com.harucut.storage.service.FileStorageService;
 import com.harucut.support.ComposeFixtures;
 import com.harucut.text.TextRenderer;
 import com.harucut.text.TextStyle;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionSystemException;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -42,19 +43,19 @@ import java.util.Optional;
 
 import static com.harucut.support.ApiAssertions.assertCode;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.BDDMockito.willDoNothing;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 
 /*
- * 자유 문구 합성 접수가 올린 PNG 의 뒷정리 — 접수 트랜잭션이 커밋되면 작업이 PNG 를 가져가고(지우지 않는다), 롤백되면 바로 지운다.
- * 통합 시험은 시험 트랜잭션을 롤백하므로 커밋 쪽을 볼 수 없어, 트랜잭션 동기화를 직접 돌려 고정한다.
+ * 자유 문구 합성 접수가 올린 PNG 의 뒷정리 — 저장이 커밋되면 작업이 PNG 를 가져가고(지우지 않는다), 저장하지 못하면 바로 지운다.
  */
 @DisplayName("ParticipantComposeService — 자유 문구 PNG 의 커밋·롤백 뒷정리")
 class ParticipantComposeTextCleanupTest {
@@ -69,9 +70,11 @@ class ParticipantComposeTextCleanupTest {
     private final ParticipantFreeTextService freeTextService = mock(ParticipantFreeTextService.class);
     private final OutputLogoPlacer outputLogoPlacer = mock(OutputLogoPlacer.class);
     private final FileStorageService fileStorageService = mock(FileStorageService.class);
+    private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
     private final ParticipantComposeService service = new ParticipantComposeService(participantService, composeJobRepository, assetRepository,
             frameVersionRepository, mock(FrameSpecComposer.class), mock(FreeCellsGate.class), composeService, resultService, entitlementService,
-            freeTextService, outputLogoPlacer, fileStorageService, mock(RateLimiter.class), Clock.systemUTC());
+            freeTextService, outputLogoPlacer, fileStorageService, mock(RateLimiter.class), Clock.systemUTC(),
+            mock(CaptureRunRepository.class), new TransactionTemplate(transactionManager));
 
     private final ParticipantPrincipal principal = new ParticipantPrincipal(1L, 2L, "Participant1", 3L, ParticipantChannel.BYOD, null);
     private final List<String> assetIds = List.of("a0", "a1", "a2", "a3");
@@ -81,7 +84,6 @@ class ParticipantComposeTextCleanupTest {
 
     @BeforeEach
     void setUp() {
-        TransactionSynchronizationManager.initSynchronization();
         Event event = mock(Event.class);
         given(event.getId()).willReturn(3L);
         given(event.getPublicId()).willReturn("Event1");
@@ -118,11 +120,6 @@ class ParticipantComposeTextCleanupTest {
         given(resultService.issue(eq(job), any())).willReturn(new ResultTokenResponse("token", OffsetDateTime.now().plusDays(30)));
     }
 
-    @AfterEach
-    void tearDown() {
-        TransactionSynchronizationManager.clearSynchronization();
-    }
-
     @Test
     @DisplayName("접수: 구운 PNG 를 작업 폴더의 비공개 자리에 올리고, 문구 자산을 입력 4장과 함께 그 작업에 묶는다")
     void uploadsAndBindsTextRender() {
@@ -151,42 +148,65 @@ class ParticipantComposeTextCleanupTest {
     void keepsPngOnCommit() {
         service.submit(principal, "Event1", request);
 
-        complete(TransactionSynchronization.STATUS_COMMITTED);
-
+        then(transactionManager).should(never()).rollback(any());
         then(fileStorageService).should(never()).delete(anyString());
     }
 
     @Test
-    @DisplayName("롤백되면(입력 경합·한도 초과 등) 올린 PNG 를 바로 지운다 — 결과를 알 수 없는 끝(UNKNOWN)도 지운다")
+    @DisplayName("롤백되면(입력 경합·한도 초과 등) 올린 PNG 를 바로 지운다")
     void deletesPngOnRollback() {
         given(assetRepository.bindToJob(any(), eq(77L))).willReturn(4);   // 다른 접수가 입력 하나를 먼저 묶었다
+
         assertCode(() -> service.submit(principal, "Event1", request), ParticipantErrorCode.INPUT_NOT_USABLE);
-        String key = uploadedKey();
+
         then(entitlementService).shouldHaveNoInteractions();
-
-        complete(TransactionSynchronization.STATUS_ROLLED_BACK);
+        String key = uploadedKey();
         then(fileStorageService).should().delete(key);
-
-        complete(TransactionSynchronization.STATUS_UNKNOWN);
-        then(fileStorageService).should(org.mockito.Mockito.times(2)).delete(key);
     }
 
     @Test
-    @DisplayName("롤백 뒤 PNG 삭제가 실패해도 예외를 밖으로 내지 않는다 — 원래의 실패 응답을 가리지 않는다")
+    @DisplayName("커밋이 실패해도(결과를 알 수 없는 끝) PNG 를 지운다")
+    void deletesPngWhenCommitFails() {
+        // 첫 커밋은 검사, 둘째 커밋이 저장이다
+        willDoNothing().willThrow(new TransactionSystemException("commit")).given(transactionManager).commit(any());
+
+        assertThatThrownBy(() -> service.submit(principal, "Event1", request)).isInstanceOf(TransactionSystemException.class);
+
+        String key = uploadedKey();
+        then(fileStorageService).should().delete(key);
+    }
+
+    @Test
+    @DisplayName("올리는 사이 같은 키의 요청이 먼저 접수됐으면 그 작업을 돌려주고, 쓰이지 않은 PNG 는 지운다")
+    void deletesPngWhenReplayed() {
+        ComposeJob winner = mock(ComposeJob.class);
+        given(winner.getId()).willReturn(76L);
+        given(winner.getFrameVersionId()).willReturn(41L);
+        given(winner.sourceKeys()).willReturn(assetIds.stream().map(id -> "uploads/events/Event1/runs/r/" + id + ".png").toList());
+        given(freeTextService.matches(any(), any())).willReturn(true);
+        given(resultService.issue(eq(winner), any())).willReturn(new ResultTokenResponse("again", OffsetDateTime.now().plusDays(30)));
+        given(composeJobRepository.findByIdempotencyScopeAndIdempotencyKey(anyString(), anyString()))
+                .willReturn(Optional.empty(), Optional.of(winner));
+
+        assertThat(service.submit(principal, "Event1", request).jobId()).isEqualTo(76L);
+
+        then(composeService).should(never()).accept(any());
+        String key = uploadedKey();
+        then(fileStorageService).should().delete(key);
+    }
+
+    @Test
+    @DisplayName("PNG 삭제가 실패해도 원래의 실패 응답을 가리지 않는다")
     void swallowsDeleteFailure() {
-        service.submit(principal, "Event1", request);
+        given(assetRepository.bindToJob(any(), eq(77L))).willReturn(4);
         willThrow(new IllegalStateException("s3 down")).given(fileStorageService).delete(anyString());
 
-        assertThatCode(() -> complete(TransactionSynchronization.STATUS_ROLLED_BACK)).doesNotThrowAnyException();
+        assertCode(() -> service.submit(principal, "Event1", request), ParticipantErrorCode.INPUT_NOT_USABLE);
         String key = uploadedKey();
         then(fileStorageService).should().delete(key);
     }
 
     // ── helpers ──────────────────────────────
-
-    private void complete(int status) {
-        TransactionSynchronizationManager.getSynchronizations().forEach(synchronization -> synchronization.afterCompletion(status));
-    }
 
     private String uploadedKey() {
         ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);

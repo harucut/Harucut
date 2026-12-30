@@ -85,7 +85,6 @@ public class EventService {
     private final WorkspaceRepository workspaceRepository;
     private final EventGrantService eventGrantService;
     private final ThemeResolver themeResolver;
-    private final EventFeatures eventFeatures;
     private final EntitlementService entitlementService;
     private final AuditLogService auditLogService;
     private final UserRepository userRepository;
@@ -99,13 +98,12 @@ public class EventService {
 
     public EventResponse create(String publicId, String workspacePublicId, EventSettings settings) {
         User user = userRepository.getByPublicId(publicId);
-        Workspace workspace = workspaceService.requireRole(workspacePublicId, user.getId(), WorkspaceRole.OPERATORS);
-        if (workspace.isPersonal()) {
-            // 개인 공간은 회원 탈퇴 때 통째로 지워진다 — 행사 사진을 개인 탈퇴로 연쇄 삭제하지 않는다(R5 14절)
-            throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "행사는 조직 공간에만 만들 수 있습니다.");
-        }
+        // 개인 공간은 회원 탈퇴 때 통째로 지워진다 — 행사 사진을 개인 탈퇴로 연쇄 삭제하지 않는다(R5 14절)
+        WorkspaceService.Access access = workspaceService.requireOrganizationAccess(workspacePublicId, user.getId(),
+                WorkspaceRole.OPERATORS, "행사는 조직 공간에만 만들 수 있습니다.");
+        Workspace workspace = access.workspace();
         // OPERATOR 는 MANAGE_EVENT 를 받은 프로젝트 안에서만 만든다(그 프로젝트 권한으로 새 행사도 운영한다)
-        boolean admin = isAdmin(workspace.getId(), user.getId());
+        boolean admin = access.admin();
         if (!admin) {
             Long projectId = settings.projectId() == null ? null : projectRepository.findByPublicId(settings.projectId())
                     .filter(p -> p.getWorkspaceId().equals(workspace.getId())).map(Project::getId).orElse(null);
@@ -165,13 +163,19 @@ public class EventService {
     @Transactional(readOnly = true)
     public List<EventResponse> list(String publicId, String workspacePublicId) {
         User user = userRepository.getByPublicId(publicId);
-        Workspace workspace = workspaceService.requireRole(workspacePublicId, user.getId(), WorkspaceRole.OPERATORS);
-        boolean admin = isAdmin(workspace.getId(), user.getId());
-        // OPERATOR 는 운영 권한(행사·프로젝트)이 하나라도 있는 행사만
-        return eventRepository.findAllByWorkspaceIdOrderByCreatedAtDesc(workspace.getId()).stream()
-                .filter(event -> admin || !accessPolicy.accessOf(event, user.getId()).operations().isEmpty())
-                .map(event -> response(event, workspace))
-                .toList();
+        WorkspaceService.Access access = workspaceService.requireAccess(workspacePublicId, user.getId(), WorkspaceRole.OPERATORS);
+        Workspace workspace = access.workspace();
+        List<Event> events = eventRepository.findAllByWorkspaceIdOrderByCreatedAtDesc(workspace.getId());
+        if (!access.admin()) {
+            // OPERATOR 는 운영 권한(행사·프로젝트)이 하나라도 있는 행사만
+            Map<Long, EventAccessPolicy.Access> accesses = accessPolicy.accessOf(events, user.getId());
+            events = events.stream().filter(event -> !accesses.get(event.getId()).operations().isEmpty()).toList();
+        }
+        // 게시본·프로젝트를 한 번에 읽어 둔다 — response 의 findById 가 행사마다 쿼리를 내지 않고 이 트랜잭션의 영속성 컨텍스트에서 찾는다
+        experienceVersionRepository.findAllById(events.stream().map(Event::getCurrentExperienceVersionId).filter(Objects::nonNull).toList());
+        projectRepository.findAllById(events.stream().map(Event::getProjectId).filter(Objects::nonNull).distinct().toList());
+        boolean suspended = workspaceService.participationSuspended(workspace.getId());
+        return events.stream().map(event -> response(event, workspace, suspended)).toList();
     }
 
     @Transactional(readOnly = true)
@@ -467,7 +471,7 @@ public class EventService {
             violations.add(violation("consentItems", "필수 동의 항목이 하나 이상 있어야 한다"));
         }
         violations.addAll(themeResolver.violations(draft.theme(), event.getWorkspaceId(),
-                eventFeatures.allows(event, Feature.CUSTOM_THEME), eventFeatures.allows(event, Feature.WHITE_LABEL)));
+                entitlementService.allows(event, Feature.CUSTOM_THEME), entitlementService.allows(event, Feature.WHITE_LABEL)));
         violations.addAll(entitlementViolations(event));
         return versions;
     }
@@ -530,10 +534,6 @@ public class EventService {
         return new Operated(user, event, workspace, access.admin(), access.operations());
     }
 
-    private boolean isAdmin(Long workspaceId, Long userId) {
-        return workspaceService.roleOf(workspaceId, userId).filter(WorkspaceRole.ADMINS::contains).isPresent();
-    }
-
     // OPERATOR 가 프로젝트 단위로 행사를 만들 수 있는가 — 그 프로젝트의 MANAGE_EVENT. 아니면 403 GEN-021
     private void requireProjectOperation(Long projectId, Long userId) {
         boolean allowed = projectId != null && projectMembershipRepository.findByProjectIdAndUserId(projectId, userId)
@@ -581,13 +581,17 @@ public class EventService {
     }
 
     EventResponse response(Event event, Workspace workspace) {
+        return response(event, workspace, workspaceService.participationSuspended(workspace.getId()));
+    }
+
+    // suspended: 공간 OWNER 가 전부 정지 — 참가 화면과 같은 값으로 닫힌 것을 보여 준다(WorkspaceService.participationSuspended)
+    private EventResponse response(Event event, Workspace workspace, boolean suspended) {
         Integer currentVersion = event.getCurrentExperienceVersionId() == null ? null
                 : experienceVersionRepository.findById(event.getCurrentExperienceVersionId())
                 .map(EventExperienceVersion::getVersionNo).orElse(null);
         // 설정 = 지금 게시하면 들어갈 유효값(공간 ⊕ 프로젝트 ⊕ 행사). 어디서 왔는지는 effective-settings 가 준다
         Resolved resolved = effective(event, workspace);
-        // 공간 OWNER 가 전부 정지면 참가 화면과 같은 값으로 닫힌 것을 보여 준다(WorkspaceService.participationSuspended)
-        boolean captureOpen = event.captureOpen(LocalDateTime.now(clock)) && !workspaceService.participationSuspended(workspace.getId());
+        boolean captureOpen = event.captureOpen(LocalDateTime.now(clock)) && !suspended;
         return new EventResponse(event.getPublicId(), workspace.getPublicId(), event.getStatus(), event.isPaused(),
                 captureOpen, event.getSettingsVersion(), settings(event, resolved), currentVersion,
                 "/e/" + event.getSlug(), hasUnpublishedChanges(event, resolved.effective()));

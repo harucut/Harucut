@@ -3,10 +3,12 @@ package com.harucut.event.service;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.event.dto.PhotoDtos;
+import com.harucut.media.compose.ComposeFailureCode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -20,26 +22,25 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DisplayName("PhotoService — 실패 사유 접기와 목록 커서")
 class PhotoServiceRulesTest {
 
-    @ParameterizedTest(name = "{0} → {1} (retryable={2})")
-    @CsvSource(delimiter = '|', value = {
-            "NoSuchKey: uploads/a.jpg|INPUT_MISSING|false",
-            "S3 object Not Found|INPUT_MISSING|false",
-            "input MISSING for slot 2|INPUT_MISSING|false",
-            "Read timeout after 30s|TIMEOUT|true",
-            "Task timed out after 60.00 seconds|TIMEOUT|true",
-            "EventAgeExceeded|TIMEOUT|true",
-            "java.lang.OutOfMemoryError|COMPOSE_FAILED|true",
-            "사진함에서 삭제|COMPOSE_FAILED|true"})
-    @DisplayName("failure: 내부 실패 사유를 화면용 코드로 접는다(대소문자 무시) — 입력 없음은 다시 해도 안 되고, 시간 초과·그 밖은 다시 할 수 있다")
-    void failureFolds(String reason, String code, boolean retryable) {
-        assertThat(PhotoService.failure(reason)).isEqualTo(new PhotoDtos.Failure(code, retryable));
+    @ParameterizedTest
+    @EnumSource(ComposeFailureCode.class)
+    @DisplayName("failure: 작업에 남은 failureCode 를 그대로 내보낸다 — 파일이 없는 두 가지만 retryable=false")
+    void failureIsTheStoredCode(ComposeFailureCode code) {
+        boolean missing = code == ComposeFailureCode.SOURCE_MISSING || code == ComposeFailureCode.ASSET_MISSING;
+
+        // 문구에 다른 종류로 읽힐 말이 있어도 코드가 이긴다
+        assertThat(PhotoService.failure(code, "NoSuchKey: timeout")).isEqualTo(new PhotoDtos.Failure(code.name(), !missing));
     }
 
-    @Test
-    @DisplayName("failure: 사유가 없으면 COMPOSE_FAILED(다시 할 수 있음), 입력 없음이 시간 초과보다 먼저다")
-    void failureWithoutReason() {
-        assertThat(PhotoService.failure(null)).isEqualTo(new PhotoDtos.Failure("COMPOSE_FAILED", true));
-        assertThat(PhotoService.failure("timeout while reading: NoSuchKey")).isEqualTo(new PhotoDtos.Failure("INPUT_MISSING", false));
+    @ParameterizedTest(name = "{0} → {1}")
+    @CsvSource(delimiter = '|', nullValues = "null", value = {
+            "null|UNKNOWN|true",
+            "java.lang.OutOfMemoryError|UNKNOWN|true",
+            "Task timed out after 60.00 seconds|TIMED_OUT|true",
+            "[SOURCE_MISSING] uploads/a.jpg|SOURCE_MISSING|false"})
+    @DisplayName("failure: 코드가 없는 옛 작업은 실행기 통지와 같은 규칙으로 읽고, 알 수 없으면 UNKNOWN — 다른 종류로 꾸미지 않는다")
+    void failureWithoutCode(String reason, String code, boolean retryable) {
+        assertThat(PhotoService.failure(null, reason)).isEqualTo(new PhotoDtos.Failure(code, retryable));
     }
 
     @Test

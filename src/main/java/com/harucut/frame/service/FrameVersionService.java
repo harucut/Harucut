@@ -32,6 +32,7 @@ import com.harucut.workspace.service.WorkspaceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
@@ -44,7 +45,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -56,7 +59,6 @@ import java.util.stream.Stream;
  * 생겼으므로 이후 프레임 정리에서 지워지지 않는다(FrameComponentAssembler.scheduleDeletion).
  */
 @Service
-@Transactional
 @RequiredArgsConstructor
 public class FrameVersionService {
 
@@ -75,30 +77,71 @@ public class FrameVersionService {
     private final ObjectMapper objectMapper;
     private final AuditLogService auditLogService;
     private final Clock clock;
+    private final TransactionTemplate transactions;
 
     public FrameVersionResponse publish(String publicId, Long frameId) {
-        User user = userRepository.getByPublicId(publicId);
-        frameService.getEditableFrame(user, frameId);
-        Frame frame = lock(frameId);
-        if (workspaceService.organization(frame.getWorkspaceId()).isPresent()) {
-            // 조직 공간 프레임은 여러 멤버의 이미지가 섞인다 — 발행하는 사람 폴더로 다시 묻지 않는다.
-            // 조직 프레임은 저장 소유권 검사가 생긴 뒤에 생겼으므로 들어 있는 key 는 전부 저장 때 검사를 통과했다
-            return doPublish(frame, new Publisher(user.getId(), null, frame.getWorkspaceId()));
-        }
-        Long workspaceId = frame.getWorkspaceId() != null
-                ? frame.getWorkspaceId()
-                : workspaceService.personalWorkspaceOf(user.getId()).getId();
-        return doPublish(frame, new Publisher(user.getId(), user.getPublicId(), workspaceId));
+        return publish(() -> {
+            User user = userRepository.getByPublicId(publicId);
+            frameService.getEditableFrame(user, frameId);
+            return user;
+        }, frameId, this::publisherOf);
     }
 
     // 시스템 프레임: 소유자·공간이 없다. 편입 자산은 SYSTEM 범위(workspace NULL)
     public FrameVersionResponse publishSystem(String adminPublicId, Long frameId) {
-        User admin = userRepository.getByPublicId(adminPublicId);
-        Frame frame = lock(frameId);
-        if (!frame.isSystem()) {
-            throw new BusinessException(FrameErrorCode.SYSTEM_FRAME_NOT_FOUND);
+        return publish(() -> userRepository.getByPublicId(adminPublicId), frameId, (admin, frame) -> {
+            if (!frame.isSystem()) {
+                throw new BusinessException(FrameErrorCode.SYSTEM_FRAME_NOT_FOUND);
+            }
+            return new Publisher(admin.getId(), null, null);
+        });
+    }
+
+    // 예전 key 의 편입은 S3 에서 내려받아 디코드한다 — 프레임 행을 잠그기 전에 끝내, 그동안 다른 저장·발행과 DB 커넥션이 기다리지 않게 한다.
+    // 잠근 뒤에는 이미 편입된 자산을 DB 에서 찾기만 한다(그사이 프레임이 바뀌어 새 key 가 생겼을 때만 그 자리에서 편입한다)
+    private FrameVersionResponse publish(Supplier<User> actor, Long frameId, BiFunction<User, Frame, Publisher> publisherOf) {
+        List<Runnable> adoptions = transactions.execute(status -> {
+            User user = actor.get();
+            Frame frame = frameRepository.findById(frameId).orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+            Publisher publisher = publisherOf.apply(user, frame);
+            frameComponentAssembler.assertComposable(frame);
+            return adoptions(frame, publisher);
+        });
+        adoptions.forEach(Runnable::run);
+        return transactions.execute(status -> {
+            User user = actor.get();
+            Frame frame = lock(frameId);
+            return doPublish(frame, publisherOf.apply(user, frame));
+        });
+    }
+
+    private Publisher publisherOf(User user, Frame frame) {
+        if (workspaceService.organization(frame.getWorkspaceId()).isPresent()) {
+            // 조직 공간 프레임은 여러 멤버의 이미지가 섞인다 — 발행하는 사람 폴더로 다시 묻지 않는다.
+            // 조직 프레임은 저장 소유권 검사가 생긴 뒤에 생겼으므로 들어 있는 key 는 전부 저장 때 검사를 통과했다
+            return new Publisher(user.getId(), null, frame.getWorkspaceId());
         }
-        return doPublish(frame, new Publisher(admin.getId(), null, null));
+        Long workspaceId = frame.getWorkspaceId() != null
+                ? frame.getWorkspaceId()
+                : workspaceService.personalWorkspaceOf(user.getId()).getId();
+        return new Publisher(user.getId(), user.getPublicId(), workspaceId);
+    }
+
+    // 자산 참조 없이 key 로만 저장된 이미지들. 발행할 수 없는 컴포넌트(굽지 않은 글자·S3 밖 이미지)는 doPublish 가 거절한다
+    private List<Runnable> adoptions(Frame frame, Publisher publisher) {
+        List<Runnable> adoptions = new ArrayList<>();
+        if (frame.getBackground() instanceof BackgroundAttributes.Image image && image.assetId() == null) {
+            adoptions.add(() -> adopt(image.key(), AssetPurpose.FRAME_ASSET, publisher));
+        }
+        for (FrameComponent component : frame.getComponents()) {
+            boolean text = component.getType() == ComponentType.TEXT;
+            Long assetId = text ? component.getRenderedAssetId() : component.getAssetId();
+            String key = text ? component.getRenderedKey() : component.getSource();
+            if (assetId == null && S3Keys.isManagedKey(key)) {
+                adoptions.add(() -> adopt(key, text ? AssetPurpose.TEXT_RENDER : AssetPurpose.FRAME_ASSET, publisher));
+            }
+        }
+        return adoptions;
     }
 
     @Transactional(readOnly = true)
@@ -125,12 +168,14 @@ public class FrameVersionService {
      * 긴급 회수 — 공개 목록·고르기·게시·합성 접수에서 막는다. 이미 접수한 작업과 결과는 그대로 두고, 다른 프레임으로 대체하지 않는다(R5 L302, F32).
      * 프레임을 고칠 수 있는 사람만(조직 공간이면 OWNER·ADMIN·DESIGNER). 이미 회수했으면 처음 사유가 남는다
      */
+    @Transactional
     public FrameVersionResponse revoke(String publicId, Long frameId, int versionNo, String reason) {
         User user = userRepository.getByPublicId(publicId);
         Frame frame = frameService.getEditableFrame(user, frameId);
         return revoke(user.getId(), frame, versionOf(frameId, versionNo), reason);
     }
 
+    @Transactional
     public FrameVersionResponse restore(String publicId, Long frameId, int versionNo) {
         User user = userRepository.getByPublicId(publicId);
         Frame frame = frameService.getEditableFrame(user, frameId);
@@ -138,11 +183,13 @@ public class FrameVersionService {
     }
 
     /** 플랫폼 관리자 — 시스템 프레임과 어느 공간의 프레임이든 발행본 id 로 */
+    @Transactional
     public FrameVersionResponse revokeByAdmin(String adminPublicId, Long frameVersionId, String reason) {
         FrameVersion version = versionById(frameVersionId);
         return revoke(userRepository.getByPublicId(adminPublicId).getId(), frameOf(version), version, reason);
     }
 
+    @Transactional
     public FrameVersionResponse restoreByAdmin(String adminPublicId, Long frameVersionId) {
         FrameVersion version = versionById(frameVersionId);
         return restore(userRepository.getByPublicId(adminPublicId).getId(), frameOf(version), version);

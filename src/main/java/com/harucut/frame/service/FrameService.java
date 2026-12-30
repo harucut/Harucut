@@ -83,9 +83,7 @@ public class FrameService {
     public List<FrameResponse> getWorkspaceFrames(String publicId, String workspacePublicId) {
         User user = userRepository.getByPublicId(publicId);
         Workspace workspace = workspaceService.requireRole(workspacePublicId, user.getId(), WorkspaceRole.ALL);
-        return frameRepository.findAllWithComponentsByWorkspaceId(workspace.getId()).stream()
-                .map(frameComponentAssembler::toFrameResponse)
-                .toList();
+        return frameComponentAssembler.toFrameResponses(frameRepository.findAllWithComponentsByWorkspaceId(workspace.getId()));
     }
 
     @Transactional(readOnly = true)
@@ -102,9 +100,8 @@ public class FrameService {
         }
 
         // 최종 순서 계약: [내 개인 프레임(최신순)] + [시스템 프레임(최신순)]. 조직 공간 프레임은 공간 목록에서 본다
-        return Stream.concat(myFrames, frameRepository.findAllWithComponentsBySystem().stream())
-                .map(frameComponentAssembler::toFrameResponse)
-                .toList();
+        return frameComponentAssembler.toFrameResponses(
+                Stream.concat(myFrames, frameRepository.findAllWithComponentsBySystem().stream()).toList());
     }
 
     @Transactional(readOnly = true)

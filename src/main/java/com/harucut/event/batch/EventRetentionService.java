@@ -83,7 +83,7 @@ public class EventRetentionService {
             purged += isolated("결과 정리", event, () -> purge(event.getId()), 0);
         }
         // 재생 기간이 지난 작업의 입력 행만 — 그 안에서는 같은 합성 요청을 다시 보내면 기존 작업을 돌려줘야 한다
-        int inputs = transaction.execute(status -> assetRepository.deleteSettledCaptureInputs(LocalDateTime.now(clock).minus(CAPTURE_INPUT_REPLAY)));
+        int inputs = deleteSettledInputs(LocalDateTime.now(clock).minus(CAPTURE_INPUT_REPLAY));
         int archived = 0;
         for (Event event : eventRepository.findAllByStatusIn(EnumSet.of(EventStatus.LIVE, EventStatus.CAPTURE_CLOSED))) {
             if (isolated("보관 종료", event, () -> archiveIfDone(event.getId()), false)) {
@@ -110,6 +110,21 @@ public class EventRetentionService {
         } catch (RuntimeException e) {
             log.warn("[행사 보관] {} 실패 — 행사 {} 는 다음 실행에서 다시 본다", step, event.getPublicId(), e);
             return fallback;
+        }
+    }
+
+    // 고른 행만 기본 키로 — 배치 크기씩 트랜잭션을 나눠 끝까지
+    private int deleteSettledInputs(LocalDateTime cutoff) {
+        int total = 0;
+        while (true) {
+            List<Long> ids = assetRepository.findSettledCaptureInputIds(cutoff, PageRequest.of(0, batchSize));
+            if (!ids.isEmpty()) {
+                transaction.executeWithoutResult(status -> assetRepository.deleteAllByIdInBatch(ids));
+            }
+            total += ids.size();
+            if (ids.size() < batchSize) {
+                return total;
+            }
         }
     }
 

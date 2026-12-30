@@ -9,6 +9,7 @@ import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.dto.EventResponse;
 import com.harucut.event.dto.EventSettings;
+import com.harucut.event.entity.Event;
 import com.harucut.event.entity.EventGrant;
 import com.harucut.event.enums.OperationPermission;
 import com.harucut.event.enums.PhotoPermission;
@@ -21,6 +22,7 @@ import com.harucut.event.service.PhotoService;
 import com.harucut.frame.service.FrameService;
 import com.harucut.frame.service.FrameVersionService;
 import com.harucut.project.dto.ProjectDtos;
+import com.harucut.project.entity.ProjectMembership;
 import com.harucut.project.repository.ProjectMembershipRepository;
 import com.harucut.project.repository.ProjectRepository;
 import com.harucut.project.service.ProjectService;
@@ -33,11 +35,14 @@ import com.harucut.workspace.dto.MemberDtos;
 import com.harucut.workspace.dto.WorkspaceResponse;
 import com.harucut.workspace.entity.WorkspaceMembership;
 import com.harucut.workspace.enums.WorkspaceRole;
+import com.harucut.workspace.exception.MemberErrorCode;
 import com.harucut.workspace.repository.WorkspaceMembershipRepository;
 import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.InvitationService;
 import com.harucut.workspace.service.MembershipService;
 import com.harucut.workspace.service.WorkspaceService;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -49,8 +54,10 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import jakarta.persistence.EntityManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -83,6 +90,8 @@ class OperatorIntegrationTest {
     @Autowired private EventGrantRepository grantRepository;
     @Autowired private EventAccessPolicy accessPolicy;
     @Autowired private PhotoService photoService;
+
+    @Autowired private EntityManager entityManager;
 
     @MockitoBean private FileStorageService fileStorageService;
 
@@ -285,6 +294,113 @@ class OperatorIntegrationTest {
         assertThat(photoPermissions(event)).isEmpty();
         membershipService.changeRole(owner.getPublicId(), org.workspaceId(), operator.getPublicId(), WorkspaceRole.DESIGNER);
         assertThat(photoPermissions(event)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("고객 초대 목록·취소: INVITE_CUSTOMERS 를 받은 행사의 고객 초대만 — 멤버 초대·다른 행사의 초대는 안 보이고 취소도 404, 이미 쓴 초대는 MEMBER-002")
+    void customerInvitations() {
+        EventResponse mine = ready("inv-mine", null);
+        EventResponse others = ready("inv-other", null);
+        eventGrantService.assignOperator(owner.getPublicId(), mine.eventId(), operator.getPublicId(), EnumSet.of(OperationPermission.INVITE_CUSTOMERS));
+        MemberDtos.EventInvitationRequest request = new MemberDtos.EventInvitationRequest(Set.of(PhotoPermission.VIEW_PHOTOS), "신부");
+        MemberDtos.InvitationIssued first = eventGrantService.inviteCustomer(owner.getPublicId(), mine.eventId(), request);
+        MemberDtos.InvitationIssued second = eventGrantService.inviteCustomer(owner.getPublicId(), mine.eventId(), request);
+        MemberDtos.InvitationIssued elsewhere = eventGrantService.inviteCustomer(owner.getPublicId(), others.eventId(), request);
+        MemberDtos.InvitationIssued member = membershipService.invite(owner.getPublicId(), org.workspaceId(),
+                new MemberDtos.MemberInvitationRequest(WorkspaceRole.DESIGNER, null));
+
+        assertThat(eventGrantService.invitations(operator.getPublicId(), mine.eventId())).extracting(MemberDtos.Invitation::invitationId)
+                .containsExactly(second.invitationId(), first.invitationId());
+        assertThat(eventGrantService.invitations(operator.getPublicId(), mine.eventId()).getFirst()).satisfies(invitation -> {
+            assertThat(invitation.eventId()).isEqualTo(mine.eventId());
+            assertThat(invitation.note()).isEqualTo("신부");
+            assertThat(invitation.permissions()).containsExactly(PhotoPermission.VIEW_PHOTOS);
+        });
+        assertCode(() -> eventGrantService.invitations(operator.getPublicId(), others.eventId()), GlobalErrorCode.NOT_FOUND);
+
+        // 자기 행사 경로로 다른 초대를 집어도, 볼 수 없는 행사 경로로도 못 취소한다
+        for (MemberDtos.InvitationIssued outside : List.of(elsewhere, member)) {
+            assertCode(() -> eventGrantService.revokeInvitation(operator.getPublicId(), mine.eventId(), outside.invitationId()), GlobalErrorCode.NOT_FOUND);
+        }
+        assertCode(() -> eventGrantService.revokeInvitation(operator.getPublicId(), others.eventId(), elsewhere.invitationId()), GlobalErrorCode.NOT_FOUND);
+
+        eventGrantService.revokeInvitation(operator.getPublicId(), mine.eventId(), second.invitationId());
+        User customer = userRepository.save(User.localUser("bride@harucut.com", "e", "신부"));
+        assertCode(() -> invitationService.accept(customer.getPublicId(), second.inviteToken()), MemberErrorCode.INVITATION_INVALID);
+        assertCode(() -> eventGrantService.revokeInvitation(operator.getPublicId(), mine.eventId(), second.invitationId()), MemberErrorCode.INVITATION_INVALID);
+
+        invitationService.accept(customer.getPublicId(), first.inviteToken());
+        assertCode(() -> eventGrantService.revokeInvitation(operator.getPublicId(), mine.eventId(), first.invitationId()), MemberErrorCode.INVITATION_INVALID);
+        assertThat(eventGrantService.invitations(operator.getPublicId(), mine.eventId())).isEmpty();
+        assertThat(eventGrantService.myEvents(customer.getPublicId())).singleElement();   // 들어온 고객의 권한은 그대로
+
+        // 운영 권한이 있어도 INVITE_CUSTOMERS 가 없으면 403
+        eventGrantService.assignOperator(owner.getPublicId(), mine.eventId(), operator.getPublicId(), EnumSet.of(OperationPermission.MANAGE_EVENT));
+        assertCode(() -> eventGrantService.invitations(operator.getPublicId(), mine.eventId()), GlobalErrorCode.FORBIDDEN);
+        assertCode(() -> eventGrantService.revokeInvitation(operator.getPublicId(), mine.eventId(), second.invitationId()), GlobalErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    @DisplayName("행사 목록·내 행사·프로젝트 목록의 쿼리 수는 행사 수와 무관하다 — 여러 행사 판정은 한 행사 판정과 같다")
+    void listQueryCounts() {
+        assignInProject("n1-a", OperationPermission.MANAGE_EVENT);
+        long[] one = listQueries();
+        for (String slug : List.of("n1-b", "n1-c", "n1-d")) {
+            assignInProject(slug, OperationPermission.INVITE_CUSTOMERS);
+        }
+        ready("n1-hidden", null);
+
+        assertThat(listQueries()).containsExactly(one);
+        assertThat(eventService.list(operator.getPublicId(), org.workspaceId())).hasSize(4);
+        assertThat(eventGrantService.myEvents(operator.getPublicId())).hasSize(4);
+        assertThat(projectService.list(operator.getPublicId(), org.workspaceId())).hasSize(4);
+        List<Event> events = eventRepository.findAllByWorkspaceIdOrderByCreatedAtDesc(workspaceId);
+        for (User user : List.of(owner, operator)) {
+            Map<Long, EventAccessPolicy.Access> batch = accessPolicy.accessOf(events, user.getId());
+            assertThat(events).allSatisfy(event -> assertThat(batch.get(event.getId())).isEqualTo(accessPolicy.accessOf(event, user.getId())));
+        }
+    }
+
+    @Test
+    @DisplayName("탈퇴: 그 사람의 프로젝트 권한 행도 지운다 — 다른 사람의 행은 남는다")
+    void withdrawalRemovesProjectMemberships() {
+        assignInProject("bye-1", OperationPermission.MANAGE_EVENT);
+        User other = userRepository.save(User.localUser("op3@harucut.com", "e", "남는 사람"));
+        Long projectId = projectRepository.findAll().getFirst().getId();
+        projectMembershipRepository.save(new ProjectMembership(projectId, other.getId(), owner.getId()));
+
+        workspaceService.deleteForUser(operator.getId());
+
+        assertThat(projectMembershipRepository.findAllByUserId(operator.getId())).isEmpty();
+        assertThat(projectMembershipRepository.findAllByUserId(other.getId())).hasSize(1);
+    }
+
+    // 게시까지 한 행사를 새 프로젝트에 넣고 operator 에게 프로젝트 권한과 행사 권한을 준다
+    private void assignInProject(String slug, OperationPermission operation) {
+        ProjectDtos.Project project = projectService.create(owner.getPublicId(), org.workspaceId(), new ProjectDtos.CreateRequest(slug, null));
+        EventResponse event = ready(slug, project.projectId());
+        eventService.publish(owner.getPublicId(), event.eventId());
+        projectService.putMember(owner.getPublicId(), project.projectId(), operator.getPublicId(),
+                new ProjectDtos.MemberRequest(EnumSet.of(OperationPermission.MANAGE_EVENT), EnumSet.of(PhotoPermission.VIEW_PHOTOS)));
+        eventGrantService.assignOperator(owner.getPublicId(), event.eventId(), operator.getPublicId(), EnumSet.of(operation));
+    }
+
+    private long[] listQueries() {
+        return new long[]{
+                queries(() -> eventService.list(owner.getPublicId(), org.workspaceId())),
+                queries(() -> eventService.list(operator.getPublicId(), org.workspaceId())),
+                queries(() -> eventGrantService.myEvents(operator.getPublicId())),
+                queries(() -> projectService.list(operator.getPublicId(), org.workspaceId()))};
+    }
+
+    private long queries(Runnable action) {
+        entityManager.flush();
+        entityManager.clear();
+        Statistics statistics = entityManager.getEntityManagerFactory().unwrap(SessionFactory.class).getStatistics();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+        action.run();
+        return statistics.getPrepareStatementCount();
     }
 
     private Set<PhotoPermission> photoPermissions(EventResponse event) {

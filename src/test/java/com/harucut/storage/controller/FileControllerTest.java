@@ -197,27 +197,20 @@ class FileControllerTest extends SecurityBeansMockSupport {
             then(fileStorageService).shouldHaveNoInteractions();
         }
 
-        /*
-         * 지금 동작을 고정한다(동작을 바꾸지 않는 정리라 손대지 않았다). 이 검사는 「내 폴더로 시작하는가」만 본다 —
-         * S3Keys.assertOwnedBy 와 달리 .. · // · \\ 를 막지 않고, 정규화도 하지 않는다. S3 는 key 를 불투명 문자열로 다뤄
-         * 오늘은 .. 가 해석되지 않는다(그 key 의 객체가 없으면 서명 주소가 404 일 뿐이다).
-         * 검사를 바꾸면 이 시험이 깨진다 — 그때 기대값을 403 으로 고친다.
-         */
+        // 프로필 이미지·프레임 key 와 같은 검사다(S3Keys.requireOwnKey). S3 는 오늘 .. 를 해석하지 않지만 앞단이 정규화하면 남의 파일로 간다
         @ParameterizedTest
         @ValueSource(strings = {
                 "uploads/users/AbCdEf12Gh/../ZzYyXx98Ww/profile/a.png",
                 "uploads/users/AbCdEf12Gh//profile/a.png",
-                "uploads/users/AbCdEf12Gh/profile\\a.png",
-                "uploads/users/AbCdEf12Gh/"})
-        @DisplayName("[현재 동작] 내 폴더로 시작하기만 하면 .. · // · 역슬래시가 든 key 도 받은 그대로 서명한다")
-        void traversalLikeKeysUnderOwnPrefixAreSignedAsIs(String key) {
-            given(fileStorageService.generatePresignedGetUrl(key)).willReturn("https://signed.example");
-
+                "uploads/users/AbCdEf12Gh/profile\\a.png"})
+        @DisplayName("내 폴더로 시작해도 .. · // · 역슬래시가 들어 있으면 403")
+        void traversalLikeKeysAreForbidden(String key) {
             assertThat(mockMvc.get().uri(IMG_URI).param("key", key).cookie(accessCookie()))
-                    .hasStatusOk()
+                    .hasStatus(HttpStatus.FORBIDDEN)
                     .bodyJson()
-                    .hasPathSatisfying("$.data", d -> assertThat(d).isEqualTo("https://signed.example"));
-            then(fileStorageService).should().generatePresignedGetUrl(key);
+                    .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("GEN-021"));
+
+            then(fileStorageService).shouldHaveNoInteractions();
         }
 
         @ParameterizedTest

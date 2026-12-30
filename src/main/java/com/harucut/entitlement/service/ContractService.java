@@ -31,7 +31,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -74,8 +73,8 @@ public class ContractService {
                 && contractRepository.existsByEvidenceKindAndEvidenceReference(EvidenceKind.PORTONE, request.paymentEvidence().reference())) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "이미 다른 계약에 연결된 결제입니다.");
         }
-        LocalDateTime starts = local(request.startsAt());
-        LocalDateTime ends = local(request.endsAt());
+        LocalDateTime starts = Times.local(request.startsAt(), clock);
+        LocalDateTime ends = Times.local(request.endsAt(), clock);
         if (!ends.isAfter(starts)) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "계약 종료는 시작보다 뒤여야 합니다.");
         }
@@ -133,8 +132,8 @@ public class ContractService {
         User admin = userRepository.getByPublicId(adminPublicId);
         Workspace workspace = organization(request.workspaceId());
         Long eventId = request.eventId() == null ? null : events(workspace, List.of(request.eventId())).getFirst();
-        LocalDateTime from = local(request.validFrom());
-        LocalDateTime to = local(request.validTo());
+        LocalDateTime from = Times.local(request.validFrom(), clock);
+        LocalDateTime to = Times.local(request.validTo(), clock);
         if (!to.isAfter(from)) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "유효기간 끝은 시작보다 뒤여야 합니다.");
         }
@@ -191,6 +190,8 @@ public class ContractService {
             String derived = truncate("부모 이용권 회수: " + why, 500);
             entitlementRepository.lockActiveChildIds(entitlement.getId())
                     .forEach(childId -> entitlementRepository.revokeIfActive(childId, now, derived));
+            // 활성 배분이 하나도 남지 않았다 — 「활성 자식 배분량 합」 칸도 0 이다
+            entitlementRepository.clearAllocated(entitlement.getId());
         }
         Entitlement revoked = entitlement(entitlementPublicId);
         auditLogService.record(admin.getId(), revoked.getWorkspaceId(), revoked.getEventId(), "ENTITLEMENT_REVOKED",
@@ -354,10 +355,6 @@ public class ContractService {
                 e.getParentEntitlementId() == null ? null
                         : entitlementRepository.findById(e.getParentEntitlementId()).map(Entitlement::getPublicId).orElse(null),
                 e.getAllocatedQuota());
-    }
-
-    private LocalDateTime local(OffsetDateTime value) {
-        return value.atZoneSameInstant(clock.getZone()).toLocalDateTime();
     }
 
     private static String truncate(String value, int max) {

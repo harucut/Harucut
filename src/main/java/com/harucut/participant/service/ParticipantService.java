@@ -4,7 +4,6 @@ import com.harucut.media.enums.ComposeStatus;
 import com.harucut.entitlement.enums.Feature;
 import com.harucut.common.utils.Times;
 import com.harucut.entitlement.exception.EntitlementErrorCode;
-import com.harucut.event.service.EventFeatures;
 import com.harucut.event.service.ThemeResolver;
 import com.harucut.event.dto.PageTheme;
 import com.harucut.asset.dto.UploadIntentResponse;
@@ -88,7 +87,6 @@ public class ParticipantService {
     private final RateLimiter rateLimiter;
     private final EntitlementService entitlementService;
     private final ThemeResolver themeResolver;
-    private final EventFeatures eventFeatures;
     private final ParticipationProperties properties;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -237,12 +235,16 @@ public class ParticipantService {
                 principal.participantId(), request.slotIndex(), request.contentType(), request.fileSize());
     }
 
-    public AssetService.CompleteResult completeUpload(ParticipantPrincipal principal,
-                                                                               String assetPublicId) {
+    /** 업로드 완료 확인의 관문 — S3 를 읽는 판정은 {@link ParticipantUploadService} 가 트랜잭션 밖에서 한다 */
+    @Transactional(readOnly = true)
+    void requireUploadable(ParticipantPrincipal principal) {
         requireActive(principal);
         requireCaptureOpen(event(principal.eventId()));
-        return assetService.completeCaptureInput(principal.participantId(), assetPublicId,
-                runId -> captureRunRepository.findById(runId).filter(run -> run.activeAt(LocalDateTime.now(clock))).isPresent());
+    }
+
+    @Transactional(readOnly = true)
+    boolean runActive(Long captureRunId) {
+        return captureRunRepository.findById(captureRunId).filter(run -> run.activeAt(LocalDateTime.now(clock))).isPresent();
     }
 
     // ── 결과 ──────────────────────
@@ -301,8 +303,8 @@ public class ParticipantService {
     // 게시 뒤 이용권의 기능이 회수되면 새 회차를 막는다 — 찍는 중인 화면과 완성된 이미지는 바꾸지 않는다(R5 L781, O32)
     private void requireThemeEntitled(Event event) {
         PageTheme theme = currentExperience(event).theme();
-        if ((themeResolver.usesCustomDesign(theme) && !eventFeatures.allows(event, Feature.CUSTOM_THEME))
-                || (themeResolver.hidesHarucutBranding(theme) && !eventFeatures.allows(event, Feature.WHITE_LABEL))) {
+        if ((themeResolver.usesCustomDesign(theme) && !entitlementService.allows(event, Feature.CUSTOM_THEME))
+                || (themeResolver.hidesHarucutBranding(theme) && !entitlementService.allows(event, Feature.WHITE_LABEL))) {
             throw new BusinessException(EntitlementErrorCode.FEATURE_NOT_ENTITLED);
         }
     }
@@ -375,7 +377,7 @@ public class ParticipantService {
 
     private EventExperienceDocument currentExperience(Event event) {
         return experienceVersionRepository.findById(event.getCurrentExperienceVersionId())
-                .map(version -> objectMapper.readValue(version.getSettingsJson(), EventExperienceDocument.class))
+                .map(version -> EventExperienceDocument.of(version, objectMapper))
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
     }
 

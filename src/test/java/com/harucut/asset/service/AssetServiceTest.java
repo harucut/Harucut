@@ -30,6 +30,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
@@ -656,11 +657,11 @@ class AssetServiceTest {
             assertThat(pending.getWidth()).isEqualTo(20);
             assertThat(pending.getHeight()).isEqualTo(10);
             assertThat(pending.getActualSize()).isEqualTo(png.length);
-            then(assetRepository).should(never()).save(any());
+            then(assetRepository).should().save(pending);   // 트랜잭션 밖에서 불려 스스로 저장한다
         }
 
         @Test
-        @DisplayName("새 편입 자산은 편입 용도·올린 사람·실제 크기를 남기고, 거부되면 REJECTED 와 사유가 남는다")
+        @DisplayName("새 편입 자산은 편입 용도·올린 사람·실제 크기를 남기고, 거부되면 사유를 돌려주고 행은 저장하지 않는다")
         void newAdoptionRecordsVerdict() {
             byte[] junk = "not an image".getBytes();
             given(assetRepository.findByS3Key(KEY)).willReturn(Optional.empty());
@@ -675,6 +676,24 @@ class AssetServiceTest {
             assertThat(result.asset().getPurpose()).isEqualTo(AssetPurpose.TEXT_RENDER);
             assertThat(result.asset().getUploadedByUserId()).isEqualTo(7L);
             assertThat(result.asset().getDeclaredSize()).isEqualTo(junk.length);
+            then(assetRepository).should(never()).save(any());
+        }
+
+        @Test
+        @DisplayName("같은 key 를 다른 발행이 동시에 편입했으면(s3_key 유니크) 먼저 저장된 자산을 쓴다")
+        void concurrentAdoptionUsesWinner() throws Exception {
+            byte[] png = png(20, 10);
+            Asset winner = Asset.pendingUpload("As1", 10L, AssetPurpose.FRAME_ASSET, KEY, "image/png", png.length, 1L);
+            winner.verify(png.length, 20, 10, LocalDateTime.of(2026, 10, 26, 10, 0));
+            given(assetRepository.findByS3Key(KEY)).willReturn(Optional.empty(), Optional.of(winner));
+            given(fileStorageService.head(KEY)).willReturn(Optional.of(new StoredObject(png.length, "image/png")));
+            given(fileStorageService.downloadBytes(KEY)).willReturn(png);
+            given(assetRepository.save(any())).willThrow(new DataIntegrityViolationException("s3_key"));
+
+            AssetService.AdoptResult result = service.adopt(KEY, AssetPurpose.FRAME_ASSET, 10L, 1L);
+
+            assertThat(result.rejection()).isNull();
+            assertThat(result.asset()).isSameAs(winner);
         }
 
         @Test

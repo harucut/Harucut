@@ -118,7 +118,6 @@ class UserExitServiceTest {
             assertThat(user.getDeleteRequestedAt()).isEqualTo(NOW);
             then(refreshTokenService).should().revokeAll(PUBLIC_ID);
 
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
             service.reActivate(PUBLIC_ID);
 
             assertThat(user.getUserStatus()).isEqualTo(UserStatus.BLOCKED);
@@ -133,7 +132,6 @@ class UserExitServiceTest {
             user.unblock();
 
             service.requestExit(PUBLIC_ID);
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
             service.reActivate(PUBLIC_ID);
 
             assertThat(user.getUserStatus()).isEqualTo(UserStatus.ACTIVE);
@@ -173,7 +171,7 @@ class UserExitServiceTest {
         @Test
         @DisplayName("복구: 없는 사용자는 AUTH-020이고 토큰을 건드리지 않는다")
         void reActivateUnknownUser() {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.empty());
+            given(userRepository.lockByPublicId(PUBLIC_ID)).willReturn(Optional.empty());
 
             assertThatThrownBy(() -> service.reActivate(PUBLIC_ID))
                     .isInstanceOf(BusinessException.class)
@@ -187,7 +185,8 @@ class UserExitServiceTest {
         void exitLosesRowAfterHandlers() {
             User user = UserFixtures.withId(UserFixtures.socialUser("kakao-exit@harucut.com", Provider.KAKAO, "kakao-123"), 7L);
             user.deleteRequested(NOW.minusDays(8));
-            given(userRepository.findById(7L)).willReturn(Optional.of(user), Optional.empty());
+            given(userRepository.findById(7L)).willReturn(Optional.of(user));
+            given(userRepository.lockById(7L)).willReturn(Optional.empty());
 
             assertThatThrownBy(() -> service.exit(7L))
                     .isInstanceOf(BusinessException.class)
@@ -198,6 +197,25 @@ class UserExitServiceTest {
             then(refreshTokenService).shouldHaveNoInteractions();
             then(s3Deleter).shouldHaveNoInteractions();
             assertThat(user.getUserStatus()).isEqualTo(UserStatus.DELETED_REQUESTED);
+        }
+
+        @Test
+        @DisplayName("하드 삭제: 검사와 잠금 사이에 본인이 복구했으면 AUTH-007 — 예외로 끝나 앞에서 지운 것도 되돌아간다")
+        void exitLosesToReactivation() {
+            User requested = UserFixtures.withId(UserFixtures.localUser("exit@harucut.com", "encoded"), 7L);
+            requested.deleteRequested(NOW.minusDays(8));
+            User restored = UserFixtures.withId(UserFixtures.localUser("exit@harucut.com", "encoded"), 7L);
+            given(userRepository.findById(7L)).willReturn(Optional.of(requested));
+            given(userRepository.lockById(7L)).willReturn(Optional.of(restored));
+
+            assertThatThrownBy(() -> service.exit(7L))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(AuthErrorCode.NOT_DELETION_TARGET);
+
+            assertThat(restored.getUserStatus()).isEqualTo(UserStatus.ACTIVE);
+            assertThat(restored.getEmail()).isEqualTo("exit@harucut.com");
+            then(unlinkService).shouldHaveNoInteractions();
+            then(refreshTokenService).shouldHaveNoInteractions();
         }
     }
 
@@ -370,8 +388,9 @@ class UserExitServiceTest {
         private User givenExitTarget(User user) {
             UserFixtures.withId(user, USER_ID);
             user.deleteRequested(NOW.minusDays(8));
-            // exit는 핸들러 전(검증)과 후(익명화)로 두 번 로드한다 — 목이라 같은 인스턴스가 두 번 나간다
+            // exit는 핸들러 전(검증)과 후(잠금 읽기·익명화)로 두 번 로드한다 — 목이라 같은 인스턴스가 두 번 나간다
             given(userRepository.findById(USER_ID)).willReturn(Optional.of(user));
+            given(userRepository.lockById(USER_ID)).willReturn(Optional.of(user));
             return user;
         }
     }
@@ -386,7 +405,7 @@ class UserExitServiceTest {
 
     private User givenActiveUser() {
         User user = UserFixtures.localUser("exit@harucut.com", "encoded");
-        given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+        given(userRepository.lockByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
         return user;
     }
 
@@ -394,7 +413,7 @@ class UserExitServiceTest {
     private User givenDeleteRequestedUser() {
         User user = UserFixtures.localUser("exit@harucut.com", "encoded");
         user.deleteRequested(NOW.minusDays(1));
-        given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+        given(userRepository.lockByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
         return user;
     }
 }

@@ -59,6 +59,7 @@ EC2 에 접속해 새 이미지로 갈아 끼운다. **EC2 는 받아서 띄우�
 | `EC2_HOST` | 서버 공인 IP 또는 도메인 |
 | `EC2_USER` | `ubuntu` |
 | `EC2_SSH_KEY` | 개인키 **전문** (`-----BEGIN ...` 줄부터 끝까지) |
+| `EC2_HOST_FINGERPRINT` | 서버 ECDSA 호스트 키의 `SHA256:…` 지문. 서버의 `/etc/ssh/ssh_host_ecdsa_key.pub` 를 `ssh-keygen -lf` 로 읽는다. **비어 있으면 배포가 멈춘다**. 서버를 새로 만들면 바꾼다 |
 
 - GHCR 은 워크플로의 `GITHUB_TOKEN` 으로 push·pull 한다 — 따로 넣을 비밀이 없다.
 - 첫 push 가 harucut 조직에 패키지(`harucut`)를 만든다. 조직 설정이 Actions 의 패키지 생성을 막으면 build 가 `denied` 로 실패한다(§6).
@@ -85,19 +86,6 @@ EC2 에 접속해 새 이미지로 갈아 끼운다. **EC2 는 받아서 띄우�
 > ⚠️ **역할 자격은 몇 시간마다 바뀐다.** 그 자격으로 서명한 presigned URL 은 자격이 끝나면 함께 끝난다 —
 > 24시간으로 서명한 URL(보관함 목록의 `viewUrl`·`downloadUrl`, 옛 업로드 URL)도 몇 시간 안에 죽을 수 있다.
 > 화면은 URL 을 오래 들고 있지 말고 목록을 다시 받는다. 짧은 URL(5~10분)은 영향이 없다.
-
-### 저장소를 옮긴 뒤 첫 배포 전에 한 번 (2026-11-22, 옛 서버를 복사한 새 서버)
-
-자동 되돌림은 `.env` 의 직전 `IMAGE_TAG` 를 **새 이름**(`ghcr.io/harucut/harucut`)으로 찾는다. 서버에 있는 직전 이미지는
-옛 이름(`ghcr.io/popeye0618/harucut`)이라 그대로는 못 찾고, 첫 배포가 실패하면 앱이 내려간 채로 남는다. 첫 배포 전에 새 이름을 붙여 둔다:
-
-```bash
-cd /home/ubuntu/harucut
-TAG=$(grep '^IMAGE_TAG=' .env | cut -d= -f2-)
-docker tag "ghcr.io/popeye0618/harucut:${TAG}" "ghcr.io/harucut/harucut:${TAG}"
-```
-
-`.env` 에 `APP_IMAGE` 를 따로 두었다면 compose.yml 의 기본값 대신 그 값을 쓴다 — 지우거나 새 이름으로 바꾼다.
 
 ---
 

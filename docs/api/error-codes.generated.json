@@ -335,6 +335,10 @@
   "status" : 400,
   "message" : "The free text cannot be used."
 }, {
+  "code" : "PART-009",
+  "status" : 409,
+  "message" : "The capture run already has a compose job."
+}, {
   "code" : "PAY-001",
   "status" : 502,
   "message" : "Failed to issue a billing key."

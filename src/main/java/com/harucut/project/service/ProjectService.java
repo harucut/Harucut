@@ -69,10 +69,12 @@ public class ProjectService {
     @Transactional(readOnly = true)
     public List<ProjectDtos.Project> list(String userPublicId, String workspacePublicId) {
         User user = userRepository.getByPublicId(userPublicId);
-        Workspace workspace = organization(workspacePublicId, user, WorkspaceRole.OPERATORS);
-        boolean admin = workspaceService.roleOf(workspace.getId(), user.getId()).filter(WorkspaceRole.ADMINS::contains).isPresent();
+        WorkspaceService.Access access = organization(workspacePublicId, user, WorkspaceRole.OPERATORS);
+        Workspace workspace = access.workspace();
+        Set<Long> mine = access.admin() ? Set.of() : membershipRepository.findAllByUserId(user.getId()).stream()
+                .map(ProjectMembership::getProjectId).collect(Collectors.toSet());
         return projectRepository.findAllByWorkspaceIdOrderByIdDesc(workspace.getId()).stream()
-                .filter(project -> admin || membershipRepository.findByProjectIdAndUserId(project.getId(), user.getId()).isPresent())
+                .filter(project -> access.admin() || mine.contains(project.getId()))
                 .map(project -> view(project, workspace)).toList();
     }
 
@@ -199,15 +201,11 @@ public class ProjectService {
     }
 
     private Workspace organization(String workspacePublicId, User user) {
-        return organization(workspacePublicId, user, WorkspaceRole.ADMINS);
+        return organization(workspacePublicId, user, WorkspaceRole.ADMINS).workspace();
     }
 
-    private Workspace organization(String workspacePublicId, User user, Set<WorkspaceRole> roles) {
-        Workspace workspace = workspaceService.requireRole(workspacePublicId, user.getId(), roles);
-        if (workspace.isPersonal()) {
-            throw new BusinessException(GlobalErrorCode.INVALID_INPUT_VALUE, "프로젝트·기본값은 조직 공간에만 둘 수 있습니다.");
-        }
-        return workspace;
+    private WorkspaceService.Access organization(String workspacePublicId, User user, Set<WorkspaceRole> roles) {
+        return workspaceService.requireOrganizationAccess(workspacePublicId, user.getId(), roles, "프로젝트·기본값은 조직 공간에만 둘 수 있습니다.");
     }
 
     private ProjectDtos.Project view(Project project, Workspace workspace) {

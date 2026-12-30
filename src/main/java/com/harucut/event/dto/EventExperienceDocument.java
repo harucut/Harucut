@@ -1,10 +1,12 @@
 package com.harucut.event.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.harucut.event.entity.EventExperienceVersion;
 import com.harucut.frame.enums.FrameType;
 
 import java.util.List;
 import java.util.Optional;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * 행사 설정 중 "참가 경험" 부분의 JSON 문서 — event.settings_draft(초안)와 event_experience_version.settings_json(발행본)이
@@ -29,6 +31,11 @@ public record EventExperienceDocument(
                                    List<EventSettings.ConsentItem> consentItems, PageTheme theme, String editPolicy,
                                    FreeTextPolicy freeText) {
         this(allowedLayouts, frames, consentItems, theme, editPolicy, freeText, null);
+    }
+
+    /** 게시된 경험 버전의 문서 */
+    public static EventExperienceDocument of(EventExperienceVersion version, ObjectMapper objectMapper) {
+        return objectMapper.readValue(version.getSettingsJson(), EventExperienceDocument.class);
     }
 
     // 발행본에는 켜진 정책만 남긴다 — 끈 정책({enabled:false})은 FIXED 와 같다

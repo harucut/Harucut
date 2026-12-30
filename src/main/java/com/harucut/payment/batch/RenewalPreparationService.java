@@ -71,6 +71,7 @@ public class RenewalPreparationService {
         SubscriptionSource source = subscription.getSource();
         return (status == SubscriptionStatus.ACTIVE || status == SubscriptionStatus.PAST_DUE)
                 && (source == null || source == SubscriptionSource.WEB)
+                && subscription.isAutoRenew()
                 && subscription.getCurrentPeriodEnd() != null
                 && !subscription.getCurrentPeriodEnd().isAfter(baseTime);
     }

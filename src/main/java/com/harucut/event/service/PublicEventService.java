@@ -58,7 +58,7 @@ public class PublicEventService {
         }
         EventExperienceVersion version = experienceVersionRepository.findById(event.getCurrentExperienceVersionId())
                 .orElseThrow(PublicEventService::notFound);
-        EventExperienceDocument document = objectMapper.readValue(version.getSettingsJson(), EventExperienceDocument.class);
+        EventExperienceDocument document = EventExperienceDocument.of(version, objectMapper);
 
         // 긴급 회수된 발행본은 빠진다 — 다른 프레임으로 대체하지 않아 빈 목록일 수 있다(R5 F32)
         var frames = eventFrameRepository.findAllByExperienceVersionIdOrderBySortOrderAsc(version.getId()).stream()

@@ -5,7 +5,9 @@ import com.harucut.payment.entity.Payment;
 import com.harucut.payment.entity.PaymentOrder;
 import com.harucut.payment.enums.BillingKeyStatus;
 import com.harucut.payment.enums.OrderStatus;
+import com.harucut.payment.enums.OrderType;
 import com.harucut.payment.enums.PaymentStatus;
+import com.harucut.payment.exception.PaymentErrorCode;
 import com.harucut.payment.gateway.PgProvider;
 import com.harucut.payment.gateway.dto.BillingKeyResult;
 import com.harucut.payment.gateway.dto.PaymentResult;
@@ -82,7 +84,7 @@ class PaymentTransactionServiceTest {
     }
 
     @Test
-    @DisplayName("주문 만들기: 그사이 스토어로 구독했으면 SUBS-009 — 빌링키도 주문도 만들지 않는다. 구독 행이 없는 계정은 그대로 진행한다")
+    @DisplayName("주문 만들기: 그사이 스토어로 구독했으면 SUBS-009 — 빌링키도 주문도 만들지 않는다. 구독 행이 없는 계정은 기본 행을 만들어 줄을 세우고 진행한다")
     void createInitialOrderWhenSubscribedByStore() {
         given(userSubscriptionRepository.lockByUserId(USER_ID)).willReturn(Optional.of(store()));
 
@@ -92,9 +94,27 @@ class PaymentTransactionServiceTest {
         then(paymentOrderRepository).shouldHaveNoInteractions();
 
         given(userSubscriptionRepository.lockByUserId(USER_ID)).willReturn(Optional.empty());
+        given(userSubscriptionRepository.saveAndFlush(any(UserSubscription.class))).willAnswer(invocation -> invocation.getArgument(0));
         given(billingKeyRepository.findAllByUserIdAndStatus(USER_ID, BillingKeyStatus.ACTIVE)).willReturn(List.of());
         service.createInitialOrder(USER_ID, PlanTier.PLUS, 3900, "idem-1", PgProvider.MOCK, BillingKeyResult.success("bk-new", "**** 1234"));
         then(paymentOrderRepository).should().save(any(PaymentOrder.class));
+    }
+
+    @Test
+    @DisplayName("주문 만들기: 다른 멱등키의 첫 결제가 그사이 끝났으면 PAY-003, 아직 청구 중이면 PAY-006 — 빌링키도 주문도 만들지 않는다")
+    void createInitialOrderSerializesDifferentKeys() {
+        given(userSubscriptionRepository.lockByUserId(USER_ID)).willReturn(
+                Optional.of(SubscriptionFixtures.paid(USER_ID, PlanTier.PLUS, NOW, NOW.plusMonths(1))),
+                Optional.of(UserSubscription.createBasic(USER_ID)));
+        given(paymentOrderRepository.existsByUserIdAndOrderTypeAndStatusIn(USER_ID, OrderType.INITIAL,
+                List.of(OrderStatus.CREATED, OrderStatus.IN_PROGRESS))).willReturn(true);
+
+        for (PaymentErrorCode expected : List.of(PaymentErrorCode.ALREADY_SUBSCRIBED, PaymentErrorCode.DUPLICATE_PAYMENT)) {
+            assertCode(() -> service.createInitialOrder(USER_ID, PlanTier.PLUS, 3900, "idem-2", PgProvider.MOCK,
+                    BillingKeyResult.success("bk-new", "**** 1234")), expected);
+        }
+        then(billingKeyRepository).shouldHaveNoInteractions();
+        then(paymentOrderRepository).should(never()).save(any());
     }
 
     @Test

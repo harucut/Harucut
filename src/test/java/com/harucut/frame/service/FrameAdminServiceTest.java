@@ -18,6 +18,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 
 @ExtendWith(MockitoExtension.class)
@@ -37,6 +39,8 @@ class FrameAdminServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(frameComponentAssembler.toFrameResponses(any())).thenAnswer(invocation -> invocation.<List<Frame>>getArgument(0).stream()
+                .map(frameComponentAssembler::toFrameResponse).toList());
         adminService = new FrameAdminService(frameRepository, frameComponentAssembler);
     }
 

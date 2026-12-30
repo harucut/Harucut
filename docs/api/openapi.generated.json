@@ -4166,7 +4166,7 @@
         "description" : "실패 사유 — 내부 예외가 아니라 코드",
         "properties" : {
           "code" : {
-            "description" : "COMPOSE_FAILED · INPUT_MISSING · TIMEOUT",
+            "description" : "실패 종류 — ComposeJobResponse.failureCode 와 같은 값",
             "type" : "string"
           },
           "retryable" : {
@@ -15863,6 +15863,122 @@
       }
     },
     "/api/auth/events/{eventId}/invitations" : {
+      "get" : {
+        "description" : "INVITE_CUSTOMERS 권한. 이 행사의 열린 고객 초대만, 최신순 — 토큰 원문은 없다.\n공간의 멤버 초대와 다른 행사의 초대는 나오지 않는다(공간 전체 목록은 OWNER·ADMIN 의 `GET /api/auth/workspaces/{workspaceId}/invitations`).\n",
+        "operationId" : "invitations_1",
+        "parameters" : [ {
+          "description" : "행사 public id",
+          "in" : "path",
+          "name" : "eventId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResponseListInvitation"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "examples" : {
+                  "AUTH-010" : {
+                    "summary" : "AUTH-010 — 토큰이 없거나 인증에 실패",
+                    "value" : {
+                      "code" : "AUTH-010",
+                      "message" : "Authentication failed.",
+                      "status" : 401
+                    }
+                  },
+                  "AUTH-011" : {
+                    "summary" : "AUTH-011 — 액세스 토큰이 아님 (refresh 토큰을 넣은 경우 포함)",
+                    "value" : {
+                      "code" : "AUTH-011",
+                      "message" : "Invalid access token.",
+                      "status" : 401
+                    }
+                  },
+                  "AUTH-012" : {
+                    "summary" : "AUTH-012 — 만료 — `POST /api/harucut/reissue` 로 재발급 후 재시도",
+                    "value" : {
+                      "code" : "AUTH-012",
+                      "message" : "Expired access token.",
+                      "status" : 401
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description" : "- `AUTH-010` — 토큰이 없거나 인증에 실패 _(Authentication failed.)_\n- `AUTH-011` — 액세스 토큰이 아님 (refresh 토큰을 넣은 경우 포함) _(Invalid access token.)_\n- `AUTH-012` — 만료 — `POST /api/harucut/reissue` 로 재발급 후 재시도 _(Expired access token.)_"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "examples" : {
+                  "AUTH-042" : {
+                    "summary" : "AUTH-042 — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다",
+                    "value" : {
+                      "code" : "AUTH-042",
+                      "message" : "This account is blocked.",
+                      "status" : 403
+                    }
+                  },
+                  "GEN-021" : {
+                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / INVITE_CUSTOMERS 가 없다",
+                    "value" : {
+                      "code" : "GEN-021",
+                      "message" : "Access denied.",
+                      "status" : 403
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / INVITE_CUSTOMERS 가 없다 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "examples" : {
+                  "GEN-031" : {
+                    "summary" : "GEN-031 — 없는 행사이거나 볼 수 없다",
+                    "value" : {
+                      "code" : "GEN-031",
+                      "message" : "Resource not found.",
+                      "status" : 404
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description" : "- `GEN-031` — 없는 행사이거나 볼 수 없다 _(Resource not found.)_"
+          }
+        },
+        "security" : [ {
+          "cookieAuth" : [ ]
+        }, {
+          "bearerAuth" : [ ]
+        } ],
+        "summary" : "행사 고객 초대 목록",
+        "tags" : [ "행사 고객·권한" ]
+      },
       "post" : {
         "description" : "INVITE_CUSTOMERS 권한(공간 OWNER·ADMIN 은 늘 가진다). OPERATOR 는 자기가 가진 사진 권한 안에서만 준다.\n수락하면 공간 멤버가 아니라 이 행사의 사진 권한만 생긴다 — 공간의 다른 행사는 보이지 않는다.\n토큰 원문은 이 응답에서만, 링크 `/invite#<token>`, 7일.\n",
         "operationId" : "invite_1",
@@ -16019,6 +16135,160 @@
           "bearerAuth" : [ ]
         } ],
         "summary" : "행사 고객 초대",
+        "tags" : [ "행사 고객·권한" ]
+      }
+    },
+    "/api/auth/events/{eventId}/invitations/{invitationId}/revoke" : {
+      "post" : {
+        "description" : "INVITE_CUSTOMERS 권한. 이 행사의 열린 고객 초대만 취소한다.",
+        "operationId" : "revokeInvitation_1",
+        "parameters" : [ {
+          "description" : "행사 public id",
+          "in" : "path",
+          "name" : "eventId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "초대 public id",
+          "in" : "path",
+          "name" : "invitationId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResponseVoid"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "examples" : {
+                  "MEMBER-002" : {
+                    "summary" : "MEMBER-002 — 이미 수락했거나 취소한 초대",
+                    "value" : {
+                      "code" : "MEMBER-002",
+                      "message" : "The invitation is invalid, already used or revoked.",
+                      "status" : 400
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description" : "- `MEMBER-002` — 이미 수락했거나 취소한 초대 _(The invitation is invalid, already used or revoked.)_"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "examples" : {
+                  "AUTH-010" : {
+                    "summary" : "AUTH-010 — 토큰이 없거나 인증에 실패",
+                    "value" : {
+                      "code" : "AUTH-010",
+                      "message" : "Authentication failed.",
+                      "status" : 401
+                    }
+                  },
+                  "AUTH-011" : {
+                    "summary" : "AUTH-011 — 액세스 토큰이 아님 (refresh 토큰을 넣은 경우 포함)",
+                    "value" : {
+                      "code" : "AUTH-011",
+                      "message" : "Invalid access token.",
+                      "status" : 401
+                    }
+                  },
+                  "AUTH-012" : {
+                    "summary" : "AUTH-012 — 만료 — `POST /api/harucut/reissue` 로 재발급 후 재시도",
+                    "value" : {
+                      "code" : "AUTH-012",
+                      "message" : "Expired access token.",
+                      "status" : 401
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description" : "- `AUTH-010` — 토큰이 없거나 인증에 실패 _(Authentication failed.)_\n- `AUTH-011` — 액세스 토큰이 아님 (refresh 토큰을 넣은 경우 포함) _(Invalid access token.)_\n- `AUTH-012` — 만료 — `POST /api/harucut/reissue` 로 재발급 후 재시도 _(Expired access token.)_"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "examples" : {
+                  "AUTH-042" : {
+                    "summary" : "AUTH-042 — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다",
+                    "value" : {
+                      "code" : "AUTH-042",
+                      "message" : "This account is blocked.",
+                      "status" : 403
+                    }
+                  },
+                  "GEN-021" : {
+                    "summary" : "GEN-021 — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / INVITE_CUSTOMERS 가 없다",
+                    "value" : {
+                      "code" : "GEN-021",
+                      "message" : "Access denied.",
+                      "status" : 403
+                    }
+                  },
+                  "GEN-022" : {
+                    "summary" : "GEN-022 — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님",
+                    "value" : {
+                      "code" : "GEN-022",
+                      "message" : "Request origin is not allowed.",
+                      "status" : 403
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description" : "- `GEN-021` — 탈퇴 요청(DELETED_REQUESTED) 상태의 사용자 / INVITE_CUSTOMERS 가 없다 _(Access denied.)_\n- `AUTH-042` — 정지(BLOCKED) 계정 — 마이페이지와 탈퇴만 된다 _(This account is blocked.)_\n- `GEN-022` — 쿠키 인증 요청의 Origin(없으면 Referer)이 허용 출처가 아님 _(Request origin is not allowed.)_"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "examples" : {
+                  "GEN-031" : {
+                    "summary" : "GEN-031 — 없는 행사이거나 볼 수 없다, 또는 이 행사의 초대가 아니다",
+                    "value" : {
+                      "code" : "GEN-031",
+                      "message" : "Resource not found.",
+                      "status" : 404
+                    }
+                  }
+                },
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description" : "- `GEN-031` — 없는 행사이거나 볼 수 없다, 또는 이 행사의 초대가 아니다 _(Resource not found.)_"
+          }
+        },
+        "security" : [ {
+          "cookieAuth" : [ ]
+        }, {
+          "bearerAuth" : [ ]
+        } ],
+        "summary" : "행사 고객 초대 취소",
         "tags" : [ "행사 고객·권한" ]
       }
     },
@@ -29634,7 +29904,7 @@
     },
     "/api/participant/events/{eventId}/compose-jobs" : {
       "post" : {
-        "description" : "202. 결과 토큰 원문은 이 응답에서만 볼 수 있다 — 결과 링크는 `/r#<token>`.\n같은 idempotencyKey 재요청은 기존 작업을 돌려주고 **새 결과 토큰을 하나 더** 발급한다(이전 것도 유효).\n같은 키에 다른 프레임·입력·문구면 409 `MEDIA-001`.\n`freeText` 를 보내면 서버가 미리보기와 같은 렌더로 구워 맨 위에 얹는다(행사가 허용할 때만). 안 보내면 프레임 그대로.\n",
+        "description" : "202. 결과 토큰 원문은 이 응답에서만 볼 수 있다 — 결과 링크는 `/r#<token>`.\n같은 idempotencyKey 재요청은 기존 작업을 돌려주고 **새 결과 토큰을 하나 더** 발급한다(이전 것도 유효).\n같은 키에 다른 프레임·입력·문구면 409 `MEDIA-001`.\n회차 하나는 결과 하나다 — 이 회차에 진행 중이거나 완료된 합성이 있으면 새 키의 요청은 409 `PART-009`\n(`data.jobId`·`data.status`). 앞의 합성이 실패했으면 새 키로 다시 할 수 있다.\n`freeText` 를 보내면 서버가 미리보기와 같은 렌더로 구워 맨 위에 얹는다(행사가 허용할 때만). 안 보내면 프레임 그대로.\n",
         "operationId" : "compose",
         "parameters" : [ {
           "description" : "행사 public id",
@@ -29825,6 +30095,14 @@
                       "message" : "The capture input cannot be used.",
                       "status" : 409
                     }
+                  },
+                  "PART-009" : {
+                    "summary" : "PART-009 — 이 회차에 이미 진행 중이거나 완료된 합성이 있다(data.jobId·status)",
+                    "value" : {
+                      "code" : "PART-009",
+                      "message" : "The capture run already has a compose job.",
+                      "status" : 409
+                    }
                   }
                 },
                 "schema" : {
@@ -29832,7 +30110,7 @@
                 }
               }
             },
-            "description" : "- `PART-003` — 회차가 활성 상태가 아니다 _(The capture run is not active.)_\n- `PART-005` — 쓸 수 없는 입력(미검증·다른 회차·이미 다른 작업에 묶임) _(The capture input cannot be used.)_\n- `EVENT-001` — 지금 촬영할 수 없다 _(The event is not open for capture.)_\n- `EVENT-006` — 지금은 참여할 수 없다(공간 OWNER 전원 정지 — 참가자에게 사유를 보이지 않는다) _(The event is not accepting participation now.)_\n- `MEDIA-001` — 같은 키에 다른 요청 _(The idempotency key was already used with a different request.)_"
+            "description" : "- `PART-003` — 회차가 활성 상태가 아니다 _(The capture run is not active.)_\n- `PART-005` — 쓸 수 없는 입력(미검증·다른 회차·이미 다른 작업에 묶임) _(The capture input cannot be used.)_\n- `EVENT-001` — 지금 촬영할 수 없다 _(The event is not open for capture.)_\n- `EVENT-006` — 지금은 참여할 수 없다(공간 OWNER 전원 정지 — 참가자에게 사유를 보이지 않는다) _(The event is not accepting participation now.)_\n- `PART-009` — 이 회차에 이미 진행 중이거나 완료된 합성이 있다(data.jobId·status) _(The capture run already has a compose job.)_\n- `MEDIA-001` — 같은 키에 다른 요청 _(The idempotency key was already used with a different request.)_"
           }
         },
         "security" : [ {

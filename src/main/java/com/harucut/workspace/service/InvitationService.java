@@ -3,6 +3,7 @@ package com.harucut.workspace.service;
 import com.harucut.audit.service.AuditLogService;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.utils.OpaqueTokens;
+import com.harucut.common.utils.Times;
 import com.harucut.event.entity.Event;
 import com.harucut.event.entity.EventGrant;
 import com.harucut.event.repository.EventGrantRepository;
@@ -20,6 +21,7 @@ import com.harucut.workspace.repository.WorkspaceInvitationRepository;
 import com.harucut.workspace.repository.WorkspaceMembershipRepository;
 import com.harucut.workspace.repository.WorkspaceRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,6 +29,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * 초대 미리보기·수락 — 수락 검사의 한 곳 (ADR-0008 §2-4).
@@ -58,7 +61,7 @@ public class InvitationService {
         String invitedBy = userRepository.findById(invitation.getInvitedByUserId()).map(User::getUsername).orElse(null);
         return new MemberDtos.InvitationPreview(invitation.getKind(), workspace.getName(), eventName, invitation.getRole(),
                 invitation.getKind() == InvitationKind.EVENT ? invitation.getPermissions() : null, invitedBy,
-                invitation.getExpiresAt().atZone(clock.getZone()).toOffsetDateTime());
+                Times.offset(invitation.getExpiresAt(), clock));
     }
 
     public MemberDtos.InvitationAccepted accept(String actorPublicId, String token) {
@@ -75,7 +78,8 @@ public class InvitationService {
             // consume 이 영속성 컨텍스트를 비워 위에서 읽은 행은 분리됐다 — 다시 읽어서 고친다
             membershipRepository.findByWorkspaceIdAndUserId(workspace.getId(), actor.getId())
                     .ifPresentOrElse(m -> m.rejoin(invitation.getRole()),
-                            () -> membershipRepository.save(WorkspaceMembership.member(workspace.getId(), actor.getId(), invitation.getRole())));
+                            () -> insertOnce(() -> membershipRepository.saveAndFlush(
+                                    WorkspaceMembership.member(workspace.getId(), actor.getId(), invitation.getRole()))));
             auditLogService.record(actor.getId(), workspace.getId(), null, "MEMBER_JOINED", "INVITATION",
                     invitation.getPublicId(), Map.of("role", invitation.getRole().name()));
             return new MemberDtos.InvitationAccepted(InvitationKind.WORKSPACE, workspace.getPublicId(), null,
@@ -93,8 +97,8 @@ public class InvitationService {
             throw new BusinessException(MemberErrorCode.ENTERPRISE_MEMBER_NO_PHOTOS);
         }
         consume(invitation, actor);
-        EventGrant grant = grantRepository.findByEventIdAndUserId(event.getId(), actor.getId()).orElseGet(() -> grantRepository.save(
-                new EventGrant(event.getId(), actor.getId(), invitation.getPermissions(), invitation.getInvitedByUserId())));
+        EventGrant grant = grantRepository.findByEventIdAndUserId(event.getId(), actor.getId()).orElseGet(() -> insertOnce(() -> grantRepository.saveAndFlush(
+                new EventGrant(event.getId(), actor.getId(), invitation.getPermissions(), invitation.getInvitedByUserId()))));
         grant.merge(invitation.getPermissions());
         auditLogService.record(actor.getId(), workspace.getId(), event.getId(), "CUSTOMER_JOINED", "INVITATION",
                 invitation.getPublicId(), null);
@@ -110,6 +114,15 @@ public class InvitationService {
             throw new BusinessException(MemberErrorCode.INVITATION_EXPIRED);
         }
         return invitation;
+    }
+
+    // 같은 사람이 다른 초대 링크를 동시에 수락해 그쪽 행이 먼저 들어갔다 — 500 대신 「이미 있다」. 트랜잭션째 되돌아가 이 링크는 쓰이지 않은 채 남는다
+    private static <T> T insertOnce(Supplier<T> insert) {
+        try {
+            return insert.get();
+        } catch (DataIntegrityViolationException e) {
+            throw new BusinessException(MemberErrorCode.ALREADY_MEMBER);
+        }
     }
 
     private void consume(WorkspaceInvitation invitation, User actor) {

@@ -148,6 +148,26 @@ class FrameDraftIntegrationTest {
     }
 
     @Test
+    @DisplayName("프레임의 초안은 그 프레임의 공간에 둔다 — 공간을 빼거나 다른 공간을 보내도 같다. 개인 프레임은 개인 공간")
+    void frameDraftFollowsItsFrame() {
+        String team = workspaceService.createOrganization(user.getPublicId(), "팀").workspaceId();
+        String other = workspaceService.createOrganization(user.getPublicId(), "다른 팀").workspaceId();
+        String root = S3Keys.userRoot(user.getPublicId());
+        Long teamFrame = frameService.createFrame(user.getPublicId(), FrameFixtures.classic("t", root + "frames/t.png", team)).frameId();
+        Long myFrame = frameService.createFrame(user.getPublicId(), FrameFixtures.classic("m", root + "frames/m.png")).frameId();
+
+        String omitted = frameDraftService.create(user.getPublicId(), new DraftCreateRequest(teamFrame, null, doc("1"), null)).draftId();
+        String mismatched = frameDraftService.create(user.getPublicId(), new DraftCreateRequest(teamFrame, other, doc("2"), null)).draftId();
+        String matched = frameDraftService.create(user.getPublicId(), new DraftCreateRequest(teamFrame, team, doc("3"), null)).draftId();
+        String personal = frameDraftService.create(user.getPublicId(), new DraftCreateRequest(myFrame, null, doc("4"), null)).draftId();
+
+        assertThat(frameDraftService.list(user.getPublicId(), String.valueOf(teamFrame), team)).extracting(DraftResponse::draftId)
+                .containsExactlyInAnyOrder(omitted, mismatched, matched);
+        assertThat(frameDraftService.list(user.getPublicId(), null, other)).isEmpty();
+        assertThat(frameDraftService.list(user.getPublicId(), null, null)).extracting(DraftResponse::draftId).containsExactly(personal);
+    }
+
+    @Test
     @DisplayName("남의 초안은 404 다")
     void othersDraftHidden() {
         DraftResponse created = frameDraftService.create(user.getPublicId(),

@@ -180,7 +180,7 @@ class RenewalPreparationServiceTest {
     }
 
     @Test
-    @DisplayName("갱신 판정 진리표 — 웹·출처 없음의 ACTIVE·PAST_DUE 이고 기한이 기준 시각 정각 이전일 때만. 스토어·CANCELED·EXPIRED·기한 없음은 아니다")
+    @DisplayName("갱신 판정 진리표 — 웹·출처 없음의 ACTIVE·PAST_DUE 이고 기한이 기준 시각 정각 이전일 때만. 스토어·CANCELED·EXPIRED·기한 없음·자동 갱신 꺼짐은 아니다")
     void renewableTruthTable() {
         for (SubscriptionSource source : new SubscriptionSource[] {SubscriptionSource.WEB, null}) {
             for (SubscriptionStatus status : List.of(SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE)) {
@@ -189,6 +189,9 @@ class RenewalPreparationServiceTest {
                 assertThat(RenewalPreparationService.isRenewable(row(source, status, BASE_TIME.plusSeconds(1)), BASE_TIME)).isFalse();
                 assertThat(RenewalPreparationService.isRenewable(row(source, status, null), BASE_TIME)).isFalse();
             }
+            UserSubscription renewalOff = row(source, SubscriptionStatus.PAST_DUE, BASE_TIME.minusDays(1));
+            ReflectionTestUtils.setField(renewalOff, "autoRenew", false);
+            assertThat(RenewalPreparationService.isRenewable(renewalOff, BASE_TIME)).as("자동 갱신 꺼짐").isFalse();
             assertThat(RenewalPreparationService.isRenewable(row(source, SubscriptionStatus.CANCELED, BASE_TIME.minusDays(1)), BASE_TIME)).isFalse();
             assertThat(RenewalPreparationService.isRenewable(row(source, SubscriptionStatus.EXPIRED, BASE_TIME.minusDays(1)), BASE_TIME)).isFalse();
         }
@@ -204,6 +207,7 @@ class RenewalPreparationServiceTest {
         ReflectionTestUtils.setField(subscription, "planTier", PlanTier.PLUS);
         ReflectionTestUtils.setField(subscription, "subscriptionStatus", status);
         ReflectionTestUtils.setField(subscription, "currentPeriodEnd", end);
+        ReflectionTestUtils.setField(subscription, "autoRenew", true);
         return subscription;
     }
 }

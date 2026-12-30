@@ -81,10 +81,8 @@ public class MembershipService {
                         .filter(Objects::nonNull).distinct().toList()).stream()
                 .collect(Collectors.toMap(e -> e.getId(), e -> e.getPublicId()));
         return open.stream()
-                .map(invitation -> new MemberDtos.Invitation(invitation.getPublicId(), invitation.getKind(),
-                        invitation.getEventId() == null ? null : eventIds.get(invitation.getEventId()),
-                        invitation.getRole(), invitation.getPermissions().isEmpty() ? null : invitation.getPermissions(),
-                        invitation.getEmail(), invitation.getNote(), Times.offset(invitation.getExpiresAt(), clock), invitation.getStatus()))
+                .map(invitation -> MemberDtos.Invitation.of(invitation,
+                        invitation.getEventId() == null ? null : eventIds.get(invitation.getEventId()), clock))
                 .toList();
     }
 
@@ -94,7 +92,7 @@ public class MembershipService {
         WorkspaceInvitation invitation = invitationRepository.findByPublicId(invitationPublicId)
                 .filter(found -> found.getWorkspaceId().equals(workspace.getId()))
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-        invitation.revoke();
+        invitationRepository.revokeIfOpen(invitation.getId());
         auditLogService.record(actor.getId(), workspace.getId(), invitation.getEventId(), "INVITATION_REVOKED",
                 "INVITATION", invitation.getPublicId(), null);
     }

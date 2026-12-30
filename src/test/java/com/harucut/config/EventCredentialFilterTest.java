@@ -133,7 +133,7 @@ class EventCredentialFilterTest {
 
         Authentication authentication = run(header(request("/api/public/results/me"), HttpHeaders.AUTHORIZATION, "Bearer result-token ")).authentication;
 
-        assertThat(authentication.getPrincipal()).isEqualTo(new ResultPrincipal(11L, 12L));
+        assertThat(authentication.getPrincipal()).isEqualTo(new ResultPrincipal(11L));
         assertThat(authentication.getAuthorities()).extracting(GrantedAuthority::getAuthority).containsExactly("ROLE_RESULT_ACCESS");
         then(rateLimiter).shouldHaveNoInteractions();
 
@@ -223,7 +223,7 @@ class EventCredentialFilterTest {
         given(boothDeviceRepository.findByTokenHash(OpaqueTokens.hash("unknown"))).willReturn(Optional.empty());
 
         Authentication authentication = run(header(request("/api/booth/me"), EventCredentialFilter.BOOTH_HEADER, " booth-token ")).authentication;
-        assertThat(authentication.getPrincipal()).isEqualTo(new BoothPrincipal(31L, "device-public", 7L));
+        assertThat(authentication.getPrincipal()).isEqualTo(new BoothPrincipal(31L));
         assertThat(authentication.getAuthorities()).extracting(GrantedAuthority::getAuthority).containsExactly("ROLE_BOOTH");
 
         assertThat(run(header(request("/api/booth/me"), EventCredentialFilter.BOOTH_HEADER, "unknown")).authentication).isNull();

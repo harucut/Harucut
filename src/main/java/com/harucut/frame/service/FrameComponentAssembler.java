@@ -333,12 +333,19 @@ public class FrameComponentAssembler {
     }
 
     public FrameResponse toFrameResponse(Frame frame) {
-        // 자산 참조는 내부 id 로 저장돼 있다 — 응답에는 public id 로 바꿔 내보낸다(한 번의 조회)
-        Set<Long> assetIds = new HashSet<>();
-        frame.getComponents().forEach(c -> Stream.of(c.getAssetId(), c.getRenderedAssetId())
-                .filter(Objects::nonNull).forEach(assetIds::add));
-        Map<Long, String> publicIds = frameAssetResolver.publicIds(assetIds);
+        return toFrameResponses(List.of(frame)).getFirst();
+    }
 
+    /** 목록 — 자산 참조는 내부 id 로 저장돼 있어 응답에는 public id 로 바꿔 내보낸다. 프레임 수와 무관하게 한 번에 조회한다 */
+    public List<FrameResponse> toFrameResponses(List<Frame> frames) {
+        Set<Long> assetIds = new HashSet<>();
+        frames.forEach(frame -> frame.getComponents().forEach(c -> Stream.of(c.getAssetId(), c.getRenderedAssetId())
+                .filter(Objects::nonNull).forEach(assetIds::add)));
+        Map<Long, String> publicIds = frameAssetResolver.publicIds(assetIds);
+        return frames.stream().map(frame -> toFrameResponse(frame, publicIds)).toList();
+    }
+
+    private FrameResponse toFrameResponse(Frame frame, Map<Long, String> publicIds) {
         List<FrameResponse.ComponentResponse> components = frame.getComponents().stream()
                 .sorted(Comparator.comparingInt(FrameComponent::getZIndex))
                 .map(c -> FrameResponse.ComponentResponse.of(

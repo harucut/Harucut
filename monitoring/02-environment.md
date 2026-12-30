@@ -8,7 +8,7 @@
 
 | | 컨테이너 (선택) | 호스트 `bootRun` |
 |---|---|---|
-| Prometheus가 찾는 법 | 서비스 이름 (`app:8080`) | `host.docker.internal:8080` |
+| Prometheus가 찾는 법 | 서비스 이름 (`app:8081`) | `host.docker.internal:8080` |
 | actuator 막기 | **호스트 포트를 안 열면 끝** | 포트 분리 + 방화벽 필요 |
 | 스펙 고정 | **CPU·메모리 제한 가능 → 재현 가능** | 내 노트북 전체. 다른 게 돌면 오염 |
 | 고치고 다시 띄우기 | `bootJar` → `up --build` | 바로 뜬다 |
@@ -81,7 +81,6 @@ EC2를 파는 이유의 절반이 이걸로 해결된다.
 | `spring.jpa.hibernate.ddl-auto` | `validate` | 대량 데이터에서 기동 시 ALTER가 몇 분 걸린다 |
 | 커넥션 풀 크기 | **명시** | 기본 10을 그대로 쓰더라도 "의도한 10"이어야 비교가 된다 |
 | actuator 노출 | 필요한 것만 | 아래 참조 |
-| 합성 풀 `queueCapacity` | **2** | #1 재현용. 100건을 실제로 요청하지 않기 위해 |
 
 ---
 
@@ -100,13 +99,12 @@ EC2를 파는 이유의 절반이 이걸로 해결된다.
 
 | 항목 | 필요량 | 비고 |
 |---|---|---|
-| #1 합성 | 없음 | 큐 상한을 낮춰서 재현 |
+| #1 합성 | 없음 | 닫힘(2026-08-21). 풀이 없어져 큐 상한을 낮추는 재현은 이제 안 된다 |
 | #2 세션 | 없음 | 사용자 1명 |
 | #3 커넥션 | 적음 | 조회 대상만 있으면 됨 |
 | #4 프레임 | 시스템 프레임 500개 | 컴포넌트 10개씩 |
 | #5 UserMedia | 중간 | filesort는 적은 수에서도 보인다. 인덱스 전후 비교가 목적 |
 | #6 배치 | **큼** | 건수가 곧 소요시간. 여기만 대량 필요 |
-| #7 쿠폰 | 없음 | 쿠폰 1개 |
 | #8 메일 | 없음 | 지연 주입이 핵심 |
 
 ### 넣는 방법 — JPA로 넣지 말 것
@@ -149,10 +147,8 @@ actuator 경로를 permitAll 해야 한다 — **네트워크로 막고, 인증�
 
 ### (3) Prometheus가 앱을 어떻게 찾나 — **서비스 이름**
 
-현재 루트 [`docker-compose.yml`](../docker-compose.yml)에는 **앱이 없다** (mysql·redis·mailpit뿐).
-앱이 있는 건 [`deploy/frontend/docker-compose.yml`](../deploy/frontend/docker-compose.yml)이다.
-
-→ 루트 compose에 **app 서비스를 추가해야 한다.** 그러면 Prometheus는 `app:8080`으로 찾는다.
+루트 [`docker-compose.yml`](../docker-compose.yml)의 `load` 프로파일에 app·prometheus·grafana 가 있다.
+Prometheus는 같은 네트워크 안에서 `app:8081`로 찾는다.
 `host.docker.internal`은 쓰지 않는다.
 
 ---
@@ -180,7 +176,7 @@ actuator 경로를 permitAll 해야 한다 — **네트워크로 막고, 인증�
 | 프로퍼티 | 용도 |
 |---|---|
 | `management.endpoints.web.exposure.include` | 무엇을 노출할지 |
-| `management.server.port` | 관리 포트 분리 (이번엔 안 쓴다) |
+| `management.server.port` | 관리 포트 분리 (8081 — 위 (2)) |
 | `management.metrics.distribution.percentiles-histogram.<meter>` | **p95/p99용 히스토그램** |
 | `management.metrics.tags.<key>` | 공통 태그 (인스턴스 구분) |
 

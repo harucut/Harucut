@@ -48,10 +48,14 @@ public final class S3Keys {
         if (!isManagedKey(key)) {
             return;
         }
-        if (key.contains("..") || key.contains("//") || key.contains("\\")) {
-            throw new BusinessException(GlobalErrorCode.FORBIDDEN);
-        }
-        if (!key.startsWith(userRoot(publicId))) {
+        requireOwnKey(key, publicId);
+    }
+
+    // 엄격한 쪽 — 반드시 내 폴더의 순수 key 여야 한다(정적 경로·외부 URL 도 거절). 프로필 이미지·조회 URL 발급처럼 우리 파일만 받는 자리가 쓴다.
+    // 정규화하지 않는다 — 부르는 쪽이 저장하거나 서명할 바로 그 문자열을 검사해야 한다
+    public static void requireOwnKey(String key, String publicId) {
+        if (key == null || !key.startsWith(userRoot(publicId))
+                || key.contains("..") || key.contains("//") || key.contains("\\")) {
             throw new BusinessException(GlobalErrorCode.FORBIDDEN);
         }
     }

@@ -41,7 +41,7 @@ public class ComposeWorker {
     @Autowired
     public ComposeWorker(LambdaComposeExecutor composeExecutor, ComposeService composeService,
                          ComposeMetrics metrics,
-                         @Value("${compose.stale-after:10m}") Duration staleAfter) {
+                         @Value("${compose.stale-after}") Duration staleAfter) {
         this(composeExecutor, composeService, metrics, staleAfter, newDispatcher());
     }
 

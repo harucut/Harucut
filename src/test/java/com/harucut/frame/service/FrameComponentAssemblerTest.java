@@ -479,6 +479,22 @@ class FrameComponentAssemblerTest {
         }
 
         @Test
+        @DisplayName("목록 응답: 프레임이 여럿이어도 자산 public id 는 모아서 한 번만 묻는다")
+        void listAsksAssetsOnce() {
+            given(frameAssetManager.resolveSource(any(), anyString())).willAnswer(i -> i.getArgument(1));
+            given(frameAssetResolver.publicIds(Set.of(7L, 8L))).willReturn(Map.of(7L, "As7", 8L, "As8"));
+            List<Frame> frames = java.util.stream.LongStream.of(7L, 8L, 7L).mapToObj(assetId -> {
+                Frame frame = colorFrame();
+                frame.addComponent(FrameComponent.builder().source(STICKER_KEY).type(ComponentType.STICKER).assetId(assetId).build());
+                return frame;
+            }).toList();
+
+            assertThat(assembler.toFrameResponses(frames)).extracting(response -> response.components().getFirst().assetId())
+                    .containsExactly("As7", "As8", "As7");
+            then(frameAssetResolver).should().publicIds(any());
+        }
+
+        @Test
         @DisplayName("레이어 이미지 픽셀 합이 상한을 넘으면 FRAME-004 — 렌더가 메모리에서 터지기 전에 거부한다(R5 L305, O09)")
         void rejectsTooManyPixels() {
             given(frameAssetResolver.totalPixels(anyCollection())).willReturn(150_000_001L);

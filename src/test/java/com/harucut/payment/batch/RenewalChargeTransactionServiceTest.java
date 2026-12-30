@@ -163,6 +163,23 @@ class RenewalChargeTransactionServiceTest {
         }
     }
 
+    @Test
+    @DisplayName("준비 커밋 뒤 본인이 해지했으면 준비 주문을 지우고 청구하지 않는다")
+    void canceledAfterPreparationIsNotCharged() {
+        PaymentOrder order = renewalOrder();
+        UserSubscription subscription = activeSubscription();
+        subscription.cancelAutoRenew();
+        given(paymentOrderRepository.findById(ORDER_ID)).willReturn(Optional.of(order));
+        given(paymentOrderRepository.lockById(ORDER_ID)).willReturn(Optional.of(order));
+        given(userSubscriptionRepository.lockByUserId(USER_ID)).willReturn(Optional.of(subscription));
+
+        assertThat(service.markCharging(ORDER_ID)).isNull();
+
+        then(paymentOrderRepository).should().delete(order);
+        then(billingKeyRepository).shouldHaveNoInteractions();
+        assertThat(subscription.getSubscriptionStatus()).isEqualTo(SubscriptionStatus.CANCELED);
+    }
+
     @Nested
     @DisplayName("준비 뒤 스토어 구독으로 바뀐 경우")
     class SwitchedToStore {

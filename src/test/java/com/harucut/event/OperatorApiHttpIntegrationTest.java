@@ -185,6 +185,20 @@ class OperatorApiHttpIntegrationTest {
         assertThat(jdbcTemplate.queryForObject("select note from workspace_invitation where public_id = ?", String.class,
                 blankNote.path("invitationId").asString())).isNull();
 
+        // 열린 고객 초대 목록(토큰 없음, 최신순) → 하나 취소 → 다시 취소하면 400 MEMBER-002
+        String invitations = "/api/auth/events/" + eventId + "/invitations";
+        JsonNode open = data(call(owner, "GET", invitations, null), 200);
+        assertThat(open).hasSize(2);
+        assertThat(open.get(0).path("invitationId").asString()).isEqualTo(blankNote.path("invitationId").asString());
+        assertThat(open.get(1).path("eventId").asString()).isEqualTo(eventId);
+        assertThat(open.get(1).has("inviteToken")).isFalse();
+        String revoke = invitations + "/" + blankNote.path("invitationId").asString() + "/revoke";
+        assertThat(call(owner, "POST", revoke, null)).hasStatus(200);
+        assertCode(call(owner, "POST", revoke, null), 400, "MEMBER-002");
+        assertCode(call(owner, "POST", invitations + "/NoSuchInvit/revoke", null), 404, "GEN-031");
+        assertCode(call(customer, "GET", invitations, null), 404, "GEN-031");
+        assertThat(data(call(owner, "GET", invitations, null), 200)).hasSize(1);
+
         invitationService.accept(customer.getPublicId(), invited.path("inviteToken").asString());
         JsonNode grants = data(call(owner, "GET", "/api/auth/events/" + eventId + "/grants", null), 200);
         JsonNode customerGrant = find(grants, "userId", customer.getPublicId());

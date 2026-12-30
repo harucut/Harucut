@@ -38,6 +38,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
@@ -89,6 +90,8 @@ class FrameServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(frameComponentAssembler.toFrameResponses(any())).thenAnswer(invocation -> invocation.<List<Frame>>getArgument(0).stream()
+                .map(frameComponentAssembler::toFrameResponse).toList());
         frameService = new FrameService(frameRepository, workspaceRepository, userRepository,
                 frameComponentAssembler, frameSubscriptionPolicy, workspaceService, frameVersionCleaner, frameDraftCleaner,
                 transactionManager);

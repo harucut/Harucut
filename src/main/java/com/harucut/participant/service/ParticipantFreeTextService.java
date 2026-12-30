@@ -89,7 +89,7 @@ public class ParticipantFreeTextService {
     private FreeTextPolicy policy(Long experienceVersionId) {
         EventExperienceVersion version = experienceVersionRepository.findById(experienceVersionId)
                 .orElseThrow(() -> new BusinessException(ParticipantErrorCode.FREE_TEXT_NOT_OFFERED));
-        return objectMapper.readValue(version.getSettingsJson(), EventExperienceDocument.class).offeredFreeText()
+        return EventExperienceDocument.of(version, objectMapper).offeredFreeText()
                 .orElseThrow(() -> new BusinessException(ParticipantErrorCode.FREE_TEXT_NOT_OFFERED));
     }
 

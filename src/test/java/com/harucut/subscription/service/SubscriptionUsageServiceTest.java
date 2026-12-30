@@ -25,6 +25,8 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 
 // 요금제 한도 임시 통일(전부 무제한) 상태의 기대값이다.
@@ -51,6 +53,8 @@ class SubscriptionUsageServiceTest {
 
     @BeforeEach
     void setUp() {
+        // getByPublicId 는 findByPublicId 위의 기본 메서드다 — 목이 null 을 돌려주지 않게 실제 구현을 쓴다
+        lenient().when(userRepository.getByPublicId(any())).thenCallRealMethod();
         Clock fixedClock = FixedClockConfig.at(NOW);
         usageService = new SubscriptionUsageService(
                 userRepository, userSubscriptionRepository, frameRepository, fixedClock);

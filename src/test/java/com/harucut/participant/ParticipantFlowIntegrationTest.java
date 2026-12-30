@@ -11,10 +11,10 @@ import static com.harucut.support.ApiAssertions.body;
 import static com.harucut.support.ApiAssertions.data;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.entitlement.enums.Feature;
-import com.harucut.event.service.EventFeatures;
 import com.harucut.participant.config.ParticipationProperties;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import com.harucut.config.RateLimiter;
+import com.harucut.entitlement.service.EntitlementService;
 import com.harucut.event.batch.EventRetentionService;
 import com.harucut.event.dto.EventPatchRequest;
 import com.harucut.event.service.EventService;
@@ -90,7 +90,7 @@ class ParticipantFlowIntegrationTest {
     @MockitoBean private FileStorageService fileStorageService;
     @MockitoBean private RateLimiter rateLimiter;
     @MockitoSpyBean private ParticipationProperties participationProperties;
-    @MockitoSpyBean private EventFeatures eventFeatures;
+    @MockitoSpyBean private EntitlementService entitlementService;
 
     private String operatorPublicId;
     private Long frameId;
@@ -337,7 +337,7 @@ class ParticipantFlowIntegrationTest {
     @Test
     @DisplayName("이용권의 디자인 기능이 회수되면 새 회차를 막는다(R5 L781, O32) — ENT-004")
     void revokedFeatureBlocksNewRun() throws Exception {
-        willReturn(true).given(eventFeatures).allows(any(), eq(Feature.CUSTOM_THEME));
+        willReturn(true).given(entitlementService).allows(any(), eq(Feature.CUSTOM_THEME));
         entityManager.flush();
         Integer version = jdbcTemplate.queryForObject("select settings_version from event where public_id = ?", Integer.class, eventId);
         eventService.patch(operatorPublicId, eventId, new EventPatchRequest(version, objectMapper.valueToTree(Map.of(
@@ -346,7 +346,7 @@ class ParticipantFlowIntegrationTest {
         String token = activeParticipant();
         run(token);
 
-        willReturn(false).given(eventFeatures).allows(any(), eq(Feature.CUSTOM_THEME));
+        willReturn(false).given(entitlementService).allows(any(), eq(Feature.CUSTOM_THEME));
 
         assertCode(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId).header(TOKEN_HEADER, token).exchange(), 403, "ENT-004");
     }
@@ -354,7 +354,7 @@ class ParticipantFlowIntegrationTest {
     @Test
     @DisplayName("이용권의 화이트라벨 기능이 회수돼도 새 회차를 막는다(ENT-004) — 디자인을 바꾸지 않은 행사여도, 기능이 돌아오면 다시 열린다")
     void revokedWhiteLabelBlocksNewRun() throws Exception {
-        willReturn(true).given(eventFeatures).allows(any(), eq(Feature.WHITE_LABEL));
+        willReturn(true).given(entitlementService).allows(any(), eq(Feature.WHITE_LABEL));
         entityManager.flush();
         Integer version = jdbcTemplate.queryForObject("select settings_version from event where public_id = ?", Integer.class, eventId);
         eventService.patch(operatorPublicId, eventId, new EventPatchRequest(version, objectMapper.valueToTree(Map.of(
@@ -364,12 +364,12 @@ class ParticipantFlowIntegrationTest {
         run(token);
 
         // 디자인 기능(CUSTOM_THEME)이 없어도 이 행사는 색·글꼴을 바꾸지 않아 상관없다 — 화이트라벨만 본다
-        willReturn(false).given(eventFeatures).allows(any(), eq(Feature.CUSTOM_THEME));
+        willReturn(false).given(entitlementService).allows(any(), eq(Feature.CUSTOM_THEME));
         run(token);
-        willReturn(false).given(eventFeatures).allows(any(), eq(Feature.WHITE_LABEL));
+        willReturn(false).given(entitlementService).allows(any(), eq(Feature.WHITE_LABEL));
         assertCode(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId).header(TOKEN_HEADER, token).exchange(), 403, "ENT-004");
 
-        willReturn(true).given(eventFeatures).allows(any(), eq(Feature.WHITE_LABEL));
+        willReturn(true).given(entitlementService).allows(any(), eq(Feature.WHITE_LABEL));
         run(token);
     }
 
@@ -417,7 +417,8 @@ class ParticipantFlowIntegrationTest {
         String runId = run(token);
         Map<String, Object> accepted = compose(runId, uploadFour(token, runId), "key-before-revoke");
         JsonNode first = data(post("/api/participant/events/" + eventId + "/compose-jobs", token, accepted), 202);
-        Map<String, Object> blocked = compose(runId, uploadFour(token, runId), "key-after-revoke");
+        String nextRunId = run(token);   // 회차 하나는 결과 하나다 — 회수 뒤의 접수는 새 회차로
+        Map<String, Object> blocked = compose(nextRunId, uploadFour(token, nextRunId), "key-after-revoke");
 
         assertThat(frameVersionService.revoke(operatorPublicId, frameId, 1, "저작권 문의").revokedReason()).isEqualTo("저작권 문의");
 

@@ -89,12 +89,15 @@ class EventRetentionServiceTest {
         given(composeJobRepository.markPurged(11L, NOW)).willReturn(1);
         given(composeJobRepository.markPurged(12L, NOW)).willReturn(0);
         given(composeJobRepository.markPurged(13L, NOW)).willReturn(1);
-        given(assetRepository.deleteSettledCaptureInputs(NOW.minusDays(30))).willReturn(4);
+        given(assetRepository.findSettledCaptureInputIds(NOW.minusDays(30), PageRequest.of(0, BATCH))).willReturn(List.of(1L, 2L), List.of(3L, 4L), List.of());
 
         EventRetentionService.Result result = service.run();
 
         // 건수는 읽은 사진 수다(경합으로 건너뛴 것 포함) — 로그용
         assertThat(result).isEqualTo(new EventRetentionService.Result(3, 4, 0, 0));
+        // 입력 행은 고른 id 로만, 배치 크기씩 나눠 지운다
+        then(assetRepository).should().deleteAllByIdInBatch(List.of(1L, 2L));
+        then(assetRepository).should().deleteAllByIdInBatch(List.of(3L, 4L));
         then(composeJobRepository).should(times(2)).findPurgeable(1L, NOW, PageRequest.of(0, BATCH));
         then(s3Deleter).should().deleteAfterCommit(List.of("results/11.jpg", ComposeService.thumbnailKeyFor(first)), ComposeService.LATE_WRITE_WINDOW);
         then(s3Deleter).should().deleteAfterCommit(List.of("results/13.jpg", ComposeService.thumbnailKeyFor(last)), ComposeService.LATE_WRITE_WINDOW);

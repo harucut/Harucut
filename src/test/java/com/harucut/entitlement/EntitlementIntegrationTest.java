@@ -472,6 +472,9 @@ class EntitlementIntegrationTest {
         entityManager.clear();
         assertThat(contractService.entitlements()).filteredOn(e -> e.entitlementId().equals(childB)).singleElement()
                 .satisfies(child -> assertThat(child.status()).isEqualTo(EntitlementStatus.REVOKED));
+        // 활성 배분이 남지 않았으니 배분 합도 0 이다
+        assertThat(contractService.entitlements()).filteredOn(e -> e.entitlementId().equals(parentId)).singleElement()
+                .satisfies(parent -> assertThat(parent.allocatedQuota()).isZero());
         assertThat(entitlementService.applicable(b)).isEmpty();
     }
 

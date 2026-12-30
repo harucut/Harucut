@@ -58,6 +58,7 @@ P3 로 넘기는 것: 프로젝트·상시 캠페인·기업 총량과 행사 �
   설정 변경은 EventGrant 가 아니라 공간 역할(OWNER·ADMIN)이 맡는다.
 - 행사 고객(신랑신부 등)은 **공간 멤버가 아니다** — 공간의 다른 행사 이름·사진 수도 보지 못한다(R5 3절).
 - `POST /api/auth/events/{eventId}/invitations { permissions[], note? }` (OWNER·ADMIN) → 초대 토큰(위와 같은 규칙, kind EVENT)
+- 2026-12-30 추가: `GET /api/auth/events/{eventId}/invitations`(이 행사의 열린 고객 초대), `POST …/invitations/{invitationId}/revoke`(취소). 권한은 초대와 같은 INVITE_CUSTOMERS.
 - 수락하면 EventGrant 만 생긴다. 이미 같은 행사 권한이 있으면 권한을 합친다.
 - `GET /api/auth/events/{eventId}/grants`, `PATCH …/grants/{grantId} { permissions[] }`, `DELETE …/grants/{grantId}` (OWNER·ADMIN)
 - `GET /api/auth/me/events` → 내가 권한을 가진 행사(멤버로서 운영하는 행사 + EventGrant 받은 행사)
@@ -83,7 +84,7 @@ P3 로 넘기는 것: 프로젝트·상시 캠페인·기업 총량과 행사 �
   - 응답 `{ items: [{ photoId(=jobId), status: PENDING|DONE|FAILED, createdAt, channel: BYOD|BOOTH, frameVersionId,
     thumbnailUrl?, failure?: { code, retryable } }], nextCursor? }`
   - thumbnailUrl 은 presigned GET **5분**(`storage.download.get-ttl`). 목록을 다시 부르면 새 URL.
-  - 실패 사유는 내부 예외 문자열이 아니라 코드(`COMPOSE_FAILED · INPUT_MISSING · TIMEOUT`)와 재시도 가능 여부만.
+  - 실패 사유는 내부 예외 문자열이 아니라 코드와 재시도 가능 여부만. 2026-12-30 부터 코드는 작업의 `failureCode`(`ComposeFailureCode`) 그대로다 — 이전 값은 `COMPOSE_FAILED · INPUT_MISSING · TIMEOUT`.
 - `POST /api/auth/events/{eventId}/photos/{photoId}/download` (`DOWNLOAD_PHOTOS`) → `{ url, expiresAt }` 5분.
   URL 에 `response-content-disposition`(RFC 5987 `filename*`)으로 「{행사명}-{photoId}.jpg」를 붙인다.
 - `DELETE /api/auth/events/{eventId}/photos/{photoId}` (`DELETE_PHOTOS`) → 삭제 요청

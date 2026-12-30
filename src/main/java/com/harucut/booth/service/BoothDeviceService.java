@@ -1,5 +1,6 @@
 package com.harucut.booth.service;
 
+import com.harucut.asset.service.AssetService;
 import com.harucut.audit.service.AuditLogService;
 import com.harucut.booth.dto.BoothDtos;
 import com.harucut.booth.entity.BoothDevice;
@@ -62,6 +63,7 @@ public class BoothDeviceService {
     private final EventService eventService;
     private final EntitlementService entitlementService;
     private final WorkspaceRepository workspaceRepository;
+    private final AssetService assetService;
     private final AuditLogService auditLogService;
     private final UserRepository userRepository;
     private final ParticipationProperties properties;
@@ -122,13 +124,16 @@ public class BoothDeviceService {
         return withNewCode(device);
     }
 
-    /** 회수 — 토큰 무효, 열린 코드 닫기, 진행 중 회차 종료, 그 기기로 만든 참가자 세션 회수 */
+    /** 회수 — 토큰 무효, 열린 코드 닫기, 진행 중 회차 종료(합성에 묶이지 않은 입력은 지운다), 그 기기로 만든 참가자 세션 회수 */
     public BoothDtos.DeviceResponse revoke(String userPublicId, String devicePublicId) {
         BoothDevice device = operableDevice(userPublicId, devicePublicId);
         LocalDateTime now = LocalDateTime.now(clock);
         device.revoke();
         pairingRepository.findAllByBoothDeviceIdAndStatus(device.getId(), PairingStatus.OPEN).forEach(BoothPairing::close);
-        captureRunRepository.findByActiveBoothDeviceId(device.getId()).ifPresent(run -> run.close(now));
+        captureRunRepository.findByActiveBoothDeviceId(device.getId()).ifPresent(run -> {
+            run.close(now);
+            assetService.discardUnboundInputs(run.getId());
+        });
         sessionRepository.revokeAllByBoothDeviceId(device.getId());
         audit(userPublicId, device, "BOOTH_DEVICE_REVOKED");
         return BoothDtos.DeviceResponse.of(device, null, null, Times.offset(device.getLastSeenAt(), clock));

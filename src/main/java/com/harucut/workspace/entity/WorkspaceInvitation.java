@@ -108,12 +108,6 @@ public class WorkspaceInvitation extends BaseEntity {
         return !now.isBefore(expiresAt);
     }
 
-    public void revoke() {
-        if (status == InvitationStatus.OPEN) {
-            this.status = InvitationStatus.REVOKED;
-        }
-    }
-
     public void accepted(Long userId, LocalDateTime now) {
         this.acceptedByUserId = userId;
         this.acceptedAt = now;

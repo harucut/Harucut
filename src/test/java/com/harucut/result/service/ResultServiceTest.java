@@ -64,7 +64,7 @@ class ResultServiceTest {
     private static final String ROOT = "uploads/events/9/runs/3/";
     private static final String RESULT_KEY = ROOT + "fourcuts/job-5.jpg";
     private static final String THUMB_KEY = ROOT + "fourcuts/job-5-thumb.jpg";
-    private static final ResultPrincipal PRINCIPAL = new ResultPrincipal(70L, JOB_ID);
+    private static final ResultPrincipal PRINCIPAL = new ResultPrincipal(70L);
 
     @Mock private ResultAccessRepository resultAccessRepository;
     @Mock private ComposeJobRepository composeJobRepository;

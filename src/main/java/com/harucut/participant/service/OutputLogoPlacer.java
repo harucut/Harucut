@@ -44,7 +44,7 @@ public class OutputLogoPlacer {
 
     private Optional<Asset> logo(Long experienceVersionId) {
         PageTheme theme = experienceVersionRepository.findById(experienceVersionId)
-                .map(version -> objectMapper.readValue(version.getSettingsJson(), EventExperienceDocument.class).theme())
+                .map(version -> EventExperienceDocument.of(version, objectMapper).theme())
                 .orElse(null);
         if (theme == null || theme.branding() == null || !ORGANIZER_LOGO.equals(theme.branding().outputLogo())
                 || theme.logoAssetId() == null) {

@@ -324,6 +324,37 @@ class ParticipantRulesIntegrationTest {
     }
 
     @Test
+    @DisplayName("회차 하나는 결과 하나: 진행 중이거나 완료된 합성이 있으면 새 사진·새 키라도 409 PART-009(data.jobId·status) — 실패했거나 사진함에서 지운 뒤에는 다시 할 수 있다")
+    void oneJobPerRun() {
+        String token = participant.activeByodSession(slug, eventId, CONSENT);
+        String runId = participant.startRun(token, eventId);
+        long first = data(compose(token, runId, participant.uploadFour(token, eventId, runId), "k1"), 202).path("jobId").asLong();
+
+        MvcTestResult pending = compose(token, runId, participant.uploadFour(token, eventId, runId), "k2");
+        assertCode(pending, 409, "PART-009");
+        assertThat(pending).bodyJson().extractingPath("$.data.jobId").asNumber().isEqualTo((int) first);
+        assertThat(pending).bodyJson().extractingPath("$.data.status").isEqualTo("PENDING");
+
+        jdbcTemplate.update("update compose_job set status = 'FAILED' where compose_job_id = ?", first);
+        entityManager.clear();
+        long retried = data(compose(token, runId, participant.uploadFour(token, eventId, runId), "k3"), 202).path("jobId").asLong();
+        assertThat(retried).isNotEqualTo(first);
+
+        entityManager.flush();
+        jdbcTemplate.update("update compose_job set status = 'DONE' where compose_job_id = ?", retried);
+        entityManager.clear();
+        List<String> again = participant.uploadFour(token, eventId, runId);
+        MvcTestResult done = compose(token, runId, again, "k4");
+        assertCode(done, 409, "PART-009");
+        assertThat(done).bodyJson().extractingPath("$.data.status").isEqualTo("DONE");
+
+        entityManager.flush();
+        jdbcTemplate.update("update compose_job set deleted_at = now() where compose_job_id = ?", retried);
+        entityManager.clear();
+        data(compose(token, runId, again, "k5"), 202);
+    }
+
+    @Test
     @DisplayName("같은 키가 정확히 동시에 와서 진 요청의 재생: 승자의 작업을 새 결과 토큰과 함께 돌려주고(요청이 다르면 MEDIA-001), 그 키의 작업이 없으면 null")
     void replayAfterConflict() {
         String token = participant.activeByodSession(slug, eventId, CONSENT);

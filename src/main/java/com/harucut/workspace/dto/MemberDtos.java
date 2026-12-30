@@ -1,9 +1,11 @@
 package com.harucut.workspace.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.harucut.common.utils.Times;
 import com.harucut.event.enums.EventStatus;
 import com.harucut.event.enums.OperationPermission;
 import com.harucut.event.enums.PhotoPermission;
+import com.harucut.workspace.entity.WorkspaceInvitation;
 import com.harucut.workspace.enums.InvitationKind;
 import com.harucut.workspace.enums.InvitationStatus;
 import com.harucut.workspace.enums.WorkspaceRole;
@@ -14,6 +16,7 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.Set;
@@ -47,6 +50,11 @@ public final class MemberDtos {
     public record Invitation(String invitationId, InvitationKind kind, String eventId, WorkspaceRole role,
                              Set<PhotoPermission> permissions, String email, String note, OffsetDateTime expiresAt,
                              InvitationStatus status) {
+        public static Invitation of(WorkspaceInvitation invitation, String eventPublicId, Clock clock) {
+            return new Invitation(invitation.getPublicId(), invitation.getKind(), eventPublicId, invitation.getRole(),
+                    invitation.getPermissions().isEmpty() ? null : invitation.getPermissions(), invitation.getEmail(),
+                    invitation.getNote(), Times.offset(invitation.getExpiresAt(), clock), invitation.getStatus());
+        }
     }
 
     @Schema(name = "InvitationTokenRequest")

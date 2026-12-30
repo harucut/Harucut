@@ -42,6 +42,14 @@ class ContentDispositionsTest {
     }
 
     @Test
+    @DisplayName("보이지 않는 제어·서식 문자(글자 방향 바꾸기 등)는 뺀다 — 이모지를 잇는 ZWJ 는 남긴다")
+    void removesInvisibleCharacters() {
+        assertThat(ContentDispositions.attachment("photo\u202Egpj.exe\u0007\t.png")).startsWith("attachment; filename=\"photogpj.exe.png\";");
+        String family = "\uD83D\uDC68\u200D\uD83D\uDC69";
+        assertThat(ContentDispositions.visible(family + "\u200B")).isEqualTo(family);
+    }
+
+    @Test
     @DisplayName("경로 구분자는 파일명으로 취급되지 않게 치환·제거된다")
     void neutralizesPathSeparators() {
         assertThat(ContentDispositions.attachment("../../etc/passwd"))
@@ -67,9 +75,9 @@ class ContentDispositionsTest {
     }
 
     @Test
-    @DisplayName("ASCII 대체 이름: 허용 밖 기호·제어 문자는 _ 로, 이어진 공백은 하나로")
+    @DisplayName("ASCII 대체 이름: 허용 밖 기호는 _ 로, 이어진 공백은 하나로")
     void asciiFallbackBase() {
-        assertThat(ContentDispositions.attachment("a\tb  c(1)+é.png"))
+        assertThat(ContentDispositions.attachment("a*b  c(1)+é.png"))
                 .startsWith("attachment; filename=\"a_b c_1___.png\";");
         assertThat(ContentDispositions.attachment("\u00A0.png")).startsWith("attachment; filename=\"_.png\";");
     }
@@ -85,7 +93,7 @@ class ContentDispositionsTest {
         String encoded = "a %'()*,<=>?@[]{}";
         assertThat(ContentDispositions.attachment(encoded))
                 .endsWith("filename*=UTF-8''a%20%25%27%28%29%2A%2C%3C%3D%3E%3F%40%5B%5D%7B%7D");
-        assertThat(ContentDispositions.attachment("é\u007F")).endsWith("filename*=UTF-8''%C3%A9%7F");
+        assertThat(ContentDispositions.attachment("é")).endsWith("filename*=UTF-8''%C3%A9");
     }
 
     @Test

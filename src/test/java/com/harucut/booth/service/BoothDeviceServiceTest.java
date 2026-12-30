@@ -1,5 +1,6 @@
 package com.harucut.booth.service;
 
+import com.harucut.asset.service.AssetService;
 import com.harucut.audit.service.AuditLogService;
 import com.harucut.booth.dto.BoothDtos;
 import com.harucut.booth.entity.BoothDevice;
@@ -13,6 +14,7 @@ import com.harucut.entitlement.service.EntitlementService;
 import com.harucut.event.entity.Event;
 import com.harucut.event.service.EventService;
 import com.harucut.participant.config.ParticipationProperties;
+import com.harucut.participant.entity.CaptureRun;
 import com.harucut.participant.repository.CaptureRunRepository;
 import com.harucut.participant.repository.ParticipantSessionRepository;
 import com.harucut.user.repository.UserRepository;
@@ -27,6 +29,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.Clock;
@@ -66,6 +69,7 @@ class BoothDeviceServiceTest {
     @Mock private EventService eventService;
     @Mock private EntitlementService entitlementService;
     @Mock private WorkspaceRepository workspaceRepository;
+    @Mock private AssetService assetService;
     @Mock private AuditLogService auditLogService;
     @Mock private UserRepository userRepository;
     @Mock private PlatformTransactionManager transactionManager;
@@ -78,7 +82,7 @@ class BoothDeviceServiceTest {
     @BeforeEach
     void setUp() {
         service = new BoothDeviceService(deviceRepository, pairingRepository, captureRunRepository, sessionRepository, eventService,
-                entitlementService, workspaceRepository, auditLogService, userRepository, properties,
+                entitlementService, workspaceRepository, assetService, auditLogService, userRepository, properties,
                 Clock.fixed(NOW.atZone(ZONE).toInstant(), ZONE), transactionManager);
         given(event.getId()).willReturn(3L);
         given(event.getWorkspaceId()).willReturn(1L);
@@ -132,6 +136,24 @@ class BoothDeviceServiceTest {
         given(deviceRepository.lockUnrevokedIds(3L)).willReturn(List.of(1L, 2L));
         assertCode(() -> service.create("user", "event", "셋째"), BoothErrorCode.DEVICE_LIMIT);
         then(deviceRepository).should(times(2)).save(any());
+    }
+
+    @Test
+    @DisplayName("회수: 진행 중이던 회차를 닫고, 합성에 묶이지 않은 그 회차의 입력을 지운다 — 진행 중인 회차가 없으면 지울 것도 없다")
+    void revokeDiscardsUnboundInputs() {
+        BoothDevice device = BoothDevice.pending(1L, 3L, "부스");
+        ReflectionTestUtils.setField(device, "id", 9L);
+        given(deviceRepository.findByPublicId(device.getPublicId())).willReturn(Optional.of(device));
+        CaptureRun run = mock(CaptureRun.class);
+        given(run.getId()).willReturn(77L);
+        given(captureRunRepository.findByActiveBoothDeviceId(9L)).willReturn(Optional.of(run), Optional.empty());
+
+        service.revoke("user", device.getPublicId());
+        then(run).should().close(NOW);
+        then(assetService).should().discardUnboundInputs(77L);
+
+        service.revoke("user", device.getPublicId());
+        then(assetService).shouldHaveNoMoreInteractions();
     }
 
     @Test

@@ -113,7 +113,7 @@ class SubscriptionServiceTest {
         @Test
         @DisplayName("사용자가 없으면 GEN-031을 던진다")
         void userNotFound() {
-            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.empty());
+            given(userRepository.getByPublicId(PUBLIC_ID)).willThrow(new BusinessException(GlobalErrorCode.NOT_FOUND));
 
             assertThatThrownBy(() -> service.getMySubscription(PUBLIC_ID))
                     .isInstanceOf(BusinessException.class)
@@ -131,7 +131,7 @@ class SubscriptionServiceTest {
         void cancelsActivePaid() {
             UserSubscription subscription = paid(PlanTier.PLUS,
                     LocalDateTime.of(2026, 8, 1, 0, 0), LocalDateTime.of(2026, 9, 1, 0, 0));
-            givenSubscription(subscription);
+            givenLockedSubscription(subscription);
 
             service.cancelAutoRenew(PUBLIC_ID);
 
@@ -145,7 +145,7 @@ class SubscriptionServiceTest {
             UserSubscription subscription = paid(PlanTier.PLUS,
                     LocalDateTime.of(2026, 8, 1, 0, 0), LocalDateTime.of(2026, 9, 1, 0, 0));
             subscription.markPastDue();
-            givenSubscription(subscription);
+            givenLockedSubscription(subscription);
 
             service.cancelAutoRenew(PUBLIC_ID);
 
@@ -159,7 +159,7 @@ class SubscriptionServiceTest {
             UserSubscription subscription = paid(PlanTier.PLUS,
                     LocalDateTime.of(2026, 8, 1, 0, 0), LocalDateTime.of(2026, 9, 1, 0, 0));
             subscription.cancelAutoRenew();
-            givenSubscription(subscription);
+            givenLockedSubscription(subscription);
 
             assertThatThrownBy(() -> service.cancelAutoRenew(PUBLIC_ID))
                     .isInstanceOf(BusinessException.class)
@@ -170,7 +170,7 @@ class SubscriptionServiceTest {
         @Test
         @DisplayName("BASIC은 해지할 자동갱신이 없다 — SUBS-006")
         void basicHasNothingToCancel() {
-            givenSubscription(UserSubscription.createBasic(USER_ID));
+            givenLockedSubscription(UserSubscription.createBasic(USER_ID));
 
             assertThatThrownBy(() -> service.cancelAutoRenew(PUBLIC_ID))
                     .isInstanceOf(BusinessException.class)
@@ -182,7 +182,7 @@ class SubscriptionServiceTest {
         @DisplayName("구독 행이 없으면 SUBS-004를 던진다")
         void noSubscription() {
             givenUser();
-            given(userSubscriptionRepository.findByUserId(USER_ID)).willReturn(Optional.empty());
+            given(userSubscriptionRepository.lockByUserId(USER_ID)).willReturn(Optional.empty());
 
             assertThatThrownBy(() -> service.cancelAutoRenew(PUBLIC_ID))
                     .isInstanceOf(BusinessException.class)
@@ -193,12 +193,18 @@ class SubscriptionServiceTest {
 
     private void givenUser() {
         User user = UserFixtures.withId(User.localUser("user@harucut.com", "encoded", "하루컷"), USER_ID);
-        given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
+        given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
     }
 
     private void givenSubscription(UserSubscription subscription) {
         givenUser();
         given(userSubscriptionRepository.findByUserId(USER_ID)).willReturn(Optional.of(subscription));
+    }
+
+    // 해지는 갱신 배치와 줄을 서야 해 잠금으로 읽는다
+    private void givenLockedSubscription(UserSubscription subscription) {
+        givenUser();
+        given(userSubscriptionRepository.lockByUserId(USER_ID)).willReturn(Optional.of(subscription));
     }
 
     private UserSubscription paid(PlanTier tier, LocalDateTime start, LocalDateTime end) {

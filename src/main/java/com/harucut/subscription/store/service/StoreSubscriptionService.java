@@ -208,7 +208,7 @@ public class StoreSubscriptionService {
         }
         UserSubscription subscription = locked.get();
         // 이 스토어가 구독의 출처면 늘 맞추고(연장·강등), 지금 무료면 유효한 구매로 다시 올린다. 웹·다른 스토어로 구독 중이면 구매만 갱신
-        SubscriptionSource active = activeSource(subscription, now);
+        SubscriptionSource active = subscription.activeSourceAt(now);
         boolean drivenByThis = subscription.getSource() == verified.platform().source();
         boolean free = active == null;
         if (drivenByThis || free && purchase.grantsAt(now)) {
@@ -297,18 +297,10 @@ public class StoreSubscriptionService {
 
     // 웹·다른 스토어로 지금 유료 등급을 받고 있으면 SUBS-009
     private static void requireNoOtherSource(UserSubscription subscription, StorePlatform platform, LocalDateTime now) {
-        SubscriptionSource active = activeSource(subscription, now);
+        SubscriptionSource active = subscription.activeSourceAt(now);
         if (active != null && active != platform.source()) {
             throw new BusinessException(SubscriptionErrorCode.SUBSCRIBED_ELSEWHERE, "다른 출처로 구독 중", Map.of("source", active));
         }
-    }
-
-    // 지금 유료 등급을 주는 출처 — 출처가 비어 있는 옛 유료 행은 웹 결제다(V24 이전)
-    private static SubscriptionSource activeSource(UserSubscription subscription, LocalDateTime now) {
-        if (subscription.effectiveTier(now) == PlanTier.BASIC) {
-            return null;
-        }
-        return subscription.getSource() != null ? subscription.getSource() : SubscriptionSource.WEB;
     }
 
     private VerifiedPurchase verify(StorePlatform platform, String productId, String proof) {

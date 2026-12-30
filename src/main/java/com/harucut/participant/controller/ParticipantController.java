@@ -10,6 +10,7 @@ import com.harucut.participant.dto.ParticipantDtos;
 import com.harucut.participant.security.ParticipantPrincipal;
 import com.harucut.participant.service.ParticipantComposeService;
 import com.harucut.participant.service.ParticipantService;
+import com.harucut.participant.service.ParticipantUploadService;
 import com.harucut.result.dto.DownloadUrlResponse;
 import com.harucut.result.dto.ResultAccessRevokeResponse;
 import com.harucut.result.dto.ResultTokenResponse;
@@ -41,6 +42,7 @@ public class ParticipantController {
     private final ParticipantService participantService;
     private static final int DEADLOCK_ATTEMPTS = 3;
 
+    private final ParticipantUploadService participantUploadService;
     private final ParticipantComposeService participantComposeService;
 
     @Operation(summary = "세션 복원", description = "새로고침·재방문 때 토큰이 아직 유효한지, 남은 필수 동의와 진행 중 회차를 본다.")
@@ -86,7 +88,7 @@ public class ParticipantController {
     @PostMapping("/assets/{assetId}/complete")
     public ResponseEntity<Response<AssetResponse>> complete(@AuthenticationPrincipal ParticipantPrincipal principal,
                                                             @Parameter(description = "자산 public id") @PathVariable String assetId) {
-        AssetService.CompleteResult result = participantService.completeUpload(principal, assetId);
+        AssetService.CompleteResult result = participantUploadService.complete(principal, assetId);
         if (result.rejection() != null) {
             return ResponseEntity.status(result.rejection().getHttpStatus())
                     .body(Response.error(result.rejection(), result.asset()));
@@ -116,12 +118,15 @@ public class ParticipantController {
                     202. 결과 토큰 원문은 이 응답에서만 볼 수 있다 — 결과 링크는 `/r#<token>`.
                     같은 idempotencyKey 재요청은 기존 작업을 돌려주고 **새 결과 토큰을 하나 더** 발급한다(이전 것도 유효).
                     같은 키에 다른 프레임·입력·문구면 409 `MEDIA-001`.
+                    회차 하나는 결과 하나다 — 이 회차에 진행 중이거나 완료된 합성이 있으면 새 키의 요청은 409 `PART-009`
+                    (`data.jobId`·`data.status`). 앞의 합성이 실패했으면 새 키로 다시 할 수 있다.
                     `freeText` 를 보내면 서버가 미리보기와 같은 렌더로 구워 맨 위에 얹는다(행사가 허용할 때만). 안 보내면 프레임 그대로.
                     """)
     @ApiErrors({"PART-002: 필수 동의 전", "PART-003: 회차가 활성 상태가 아니다", "PART-004: 제공되지 않은 프레임",
             "PART-007: 이 행사는 문구를 바꿀 수 없다", "PART-008: 문구 검증 실패(data.reason·maxLength·maxLines)",
             "PART-005: 쓸 수 없는 입력(미검증·다른 회차·이미 다른 작업에 묶임)", "EVENT-001: 지금 촬영할 수 없다",
             "EVENT-006: 지금은 참여할 수 없다(공간 OWNER 전원 정지 — 참가자에게 사유를 보이지 않는다)",
+            "PART-009: 이 회차에 이미 진행 중이거나 완료된 합성이 있다(data.jobId·status)",
             "MEDIA-001: 같은 키에 다른 요청", "FRAME-004: 합성 스펙 크기 초과", "GEN-031: 내 행사가 아니다"})
     @PostMapping("/events/{eventId}/compose-jobs")
     @ResponseStatus(HttpStatus.ACCEPTED)

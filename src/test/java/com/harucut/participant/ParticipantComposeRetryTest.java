@@ -16,6 +16,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import com.harucut.asset.dto.AssetResponse;
 import com.harucut.asset.exception.AssetErrorCode;
 import com.harucut.asset.service.AssetService;
+import com.harucut.participant.service.ParticipantUploadService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -29,6 +30,7 @@ import static org.mockito.Mockito.times;
 class ParticipantComposeRetryTest {
 
     @Mock private ParticipantService participantService;
+    @Mock private ParticipantUploadService uploadService;
     @Mock private ParticipantComposeService composeService;
     @InjectMocks private ParticipantController controller;
 
@@ -86,8 +88,8 @@ class ParticipantComposeRetryTest {
     void completeUploadRejection() {
         ParticipantPrincipal principal = mock(ParticipantPrincipal.class);
         AssetResponse asset = mock(AssetResponse.class);
-        given(participantService.completeUpload(principal, "a1")).willReturn(new AssetService.CompleteResult(asset, AssetErrorCode.SIZE_MISMATCH));
-        given(participantService.completeUpload(principal, "a2")).willReturn(new AssetService.CompleteResult(asset, null));
+        given(uploadService.complete(principal, "a1")).willReturn(new AssetService.CompleteResult(asset, AssetErrorCode.SIZE_MISMATCH));
+        given(uploadService.complete(principal, "a2")).willReturn(new AssetService.CompleteResult(asset, null));
 
         var rejected = controller.complete(principal, "a1");
         assertThat(rejected.getStatusCode()).isEqualTo(AssetErrorCode.SIZE_MISMATCH.getHttpStatus());

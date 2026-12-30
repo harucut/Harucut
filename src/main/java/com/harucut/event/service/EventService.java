@@ -378,7 +378,8 @@ public class EventService {
 
     // ── 게시 검증 ──────────────────────
 
-    // 실패를 하나에서 멈추지 않고 모두 모은다 — 운영자가 한 번에 고칠 수 있게. 순서대로 대응하는 발행본을 돌려준다
+    // 실패를 하나에서 멈추지 않고 모두 모은다 — 운영자가 한 번에 고칠 수 있게. 순서대로 대응하는 발행본을 돌려준다.
+    // draft 는 document(effective) 가 만든 것이라 목록이 비어 있을 수는 있어도 null 은 아니다
     private List<FrameVersion> validateForPublish(Event event, EventExperienceDocument draft,
                                                   List<Map<String, String>> violations) {
         if (!event.isByodEnabled() && !event.isBoothEnabled()) {
@@ -387,7 +388,7 @@ public class EventService {
         if (event.isAlwaysOn() && event.getCaptureEndsAt() != null) {
             violations.add(violation("captureEndsAt", "상시 캠페인은 종료 시각을 두지 않는다"));
         }
-        List<FrameType> layouts = orEmpty(draft.allowedLayouts());
+        List<FrameType> layouts = draft.allowedLayouts();
         if (layouts.isEmpty()) {
             violations.add(violation("allowedLayouts", "허용 레이아웃이 하나 이상 있어야 한다"));
         }
@@ -396,7 +397,7 @@ public class EventService {
         Set<Long> seen = new HashSet<>();
         Set<FrameType> covered = new HashSet<>();
         int defaults = 0;
-        List<EventSettings.FrameRef> frames = orEmpty(draft.frames());
+        List<EventSettings.FrameRef> frames = draft.frames();
         for (int i = 0; i < frames.size(); i++) {
             EventSettings.FrameRef ref = frames.get(i);
             String field = "frames[" + i + "]";
@@ -443,7 +444,7 @@ public class EventService {
             violations.add(violation("frames", "기본 프레임은 정확히 하나여야 한다(지금 " + defaults + "개)"));
         }
 
-        List<EventSettings.ConsentItem> consents = orEmpty(draft.consentItems());
+        List<EventSettings.ConsentItem> consents = draft.consentItems();
         if (consents.isEmpty()) {
             violations.add(violation("consentItems", "사진 수신 주체·목적·보관을 안내하는 동의 항목이 하나 이상 있어야 한다"));
         }
@@ -653,16 +654,12 @@ public class EventService {
         return slug;
     }
 
-    // 새 행사의 주소 — 형식이 맞고 아직 아무도 쓰지 않아야 한다(EVENT-001)
+    // 새 행사의 주소 — 형식이 맞아야 하고(GEN-002) 아직 아무도 쓰지 않아야 한다(EVENT-004)
     private String requireFreeSlug(String slug) {
         if (eventRepository.existsBySlug(requireSlug(slug))) {
             throw new BusinessException(EventErrorCode.SLUG_TAKEN);
         }
         return slug;
-    }
-
-    private static <T> List<T> orEmpty(List<T> list) {
-        return list == null ? List.of() : list;
     }
 
     private static boolean isBlank(String value) {

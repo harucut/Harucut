@@ -14,6 +14,8 @@ import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -188,6 +190,48 @@ class FileControllerTest extends SecurityBeansMockSupport {
             String foreignKey = "uploads/users/" + OTHER_PUBLIC_ID + "/profile/a.png";
 
             assertThat(mockMvc.get().uri(IMG_URI).param("key", foreignKey).cookie(accessCookie()))
+                    .hasStatus(HttpStatus.FORBIDDEN)
+                    .bodyJson()
+                    .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("GEN-021"));
+
+            then(fileStorageService).shouldHaveNoInteractions();
+        }
+
+        /*
+         * 지금 동작을 고정한다(동작을 바꾸지 않는 정리라 손대지 않았다). 이 검사는 「내 폴더로 시작하는가」만 본다 —
+         * S3Keys.assertOwnedBy 와 달리 .. · // · \\ 를 막지 않고, 정규화도 하지 않는다. S3 는 key 를 불투명 문자열로 다뤄
+         * 오늘은 .. 가 해석되지 않는다(그 key 의 객체가 없으면 서명 주소가 404 일 뿐이다).
+         * 검사를 바꾸면 이 시험이 깨진다 — 그때 기대값을 403 으로 고친다.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "uploads/users/AbCdEf12Gh/../ZzYyXx98Ww/profile/a.png",
+                "uploads/users/AbCdEf12Gh//profile/a.png",
+                "uploads/users/AbCdEf12Gh/profile\\a.png",
+                "uploads/users/AbCdEf12Gh/"})
+        @DisplayName("[현재 동작] 내 폴더로 시작하기만 하면 .. · // · 역슬래시가 든 key 도 받은 그대로 서명한다")
+        void traversalLikeKeysUnderOwnPrefixAreSignedAsIs(String key) {
+            given(fileStorageService.generatePresignedGetUrl(key)).willReturn("https://signed.example");
+
+            assertThat(mockMvc.get().uri(IMG_URI).param("key", key).cookie(accessCookie()))
+                    .hasStatusOk()
+                    .bodyJson()
+                    .hasPathSatisfying("$.data", d -> assertThat(d).isEqualTo("https://signed.example"));
+            then(fileStorageService).should().generatePresignedGetUrl(key);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "https://harucut-test.s3.amazonaws.com/uploads/users/AbCdEf12Gh/profile/a1b2c3.png",
+                "/uploads/users/AbCdEf12Gh/profile/a1b2c3.png",
+                " uploads/users/AbCdEf12Gh/profile/a1b2c3.png",
+                "uploads/users/AbCdEf12GhXX/profile/a.png",
+                "uploads/users/AbCdEf12Gh",
+                "uploads/users/../users/AbCdEf12Gh/profile/a.png",
+                "static/stickers/heart.png"})
+        @DisplayName("[현재 동작] 정규화하지 않는다 — URL 로 감싼 내 key, 앞 슬래시·공백이 붙은 내 key, 접두사만 같은 남의 폴더는 403")
+        void anythingNotStartingWithOwnPrefixIsForbidden(String key) {
+            assertThat(mockMvc.get().uri(IMG_URI).param("key", key).cookie(accessCookie()))
                     .hasStatus(HttpStatus.FORBIDDEN)
                     .bodyJson()
                     .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("GEN-021"));

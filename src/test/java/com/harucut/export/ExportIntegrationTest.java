@@ -52,6 +52,7 @@ import software.amazon.awssdk.services.s3.model.UploadPartRequest;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -110,7 +111,8 @@ class ExportIntegrationTest {
         s3Client = ZipUploads.collectParts(fileStorageService, uploaded);
         given(fileStorageService.openStream(anyString()))
                 .willAnswer(invocation -> new ByteArrayInputStream(("photo:" + invocation.getArgument(0)).getBytes()));
-        given(fileStorageService.generatePresignedDownloadUrl(anyString(), anyString(), any())).willReturn("https://s3/zip");
+        given(fileStorageService.shortDownloadUrl(anyString(), anyString())).willReturn("https://s3/zip");
+        given(fileStorageService.shortTtl()).willReturn(Duration.ofMinutes(5));
 
         owner = userRepository.save(User.localUser("owner@harucut.com", "e", "오너"));
         // 묶음 다운로드는 계약 기능 BULK_DOWNLOAD 가 필요하다(P2B-5) — 이용권까지 준다
@@ -168,7 +170,7 @@ class ExportIntegrationTest {
 
         exportWorker.run(id(export));
 
-        ExportDtos.Export done = exportService.get(owner.getPublicId(), event.getPublicId(), export.exportId());
+        ExportDtos.Export done = listed(export);
         assertThat(done.status()).isEqualTo(ExportStatus.DONE);
         assertThat(done.sizeBytes()).isEqualTo(uploaded.size());
         assertThat(done.expiresAt()).isNotNull();
@@ -178,7 +180,7 @@ class ExportIntegrationTest {
 
         assertThat(download(export).url()).isEqualTo("https://s3/zip");
         String today = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
-        then(fileStorageService).should().generatePresignedDownloadUrl(anyString(), eq("민지 ♥ 준호-" + today + ".zip"), any());
+        then(fileStorageService).should().shortDownloadUrl(anyString(), eq("민지 ♥ 준호-" + today + ".zip"));
     }
 
     @Test
@@ -204,7 +206,7 @@ class ExportIntegrationTest {
         assertThat(unzip(uploaded.toByteArray())).containsOnlyKeys("0001-" + second.getId() + ".jpg");
         String key = exportJobRepository.findById(id(export)).orElseThrow().getS3Key();
         assertCode(() -> download(export), ExportErrorCode.GONE);
-        assertThat(exportService.get(owner.getPublicId(), event.getPublicId(), export.exportId()).status())
+        assertThat(listed(export).status())
                 .isEqualTo(ExportStatus.EXPIRED);
         then(s3Deleter).should().deleteAfterCommit(List.of(key));
     }
@@ -244,7 +246,7 @@ class ExportIntegrationTest {
 
         photoService.delete(owner.getPublicId(), event.getPublicId(), first.getId());
 
-        assertThat(exportService.get(owner.getPublicId(), event.getPublicId(), export.exportId()).status())
+        assertThat(listed(export).status())
                 .isEqualTo(ExportStatus.EXPIRED);
         then(s3Deleter).should().deleteAfterCommit(List.of(key));
         assertCode(() -> download(export), ExportErrorCode.GONE);
@@ -259,7 +261,7 @@ class ExportIntegrationTest {
 
         exportWorker.run(id(export));
 
-        assertThat(exportService.get(owner.getPublicId(), event.getPublicId(), export.exportId()).status())
+        assertThat(listed(export).status())
                 .isEqualTo(ExportStatus.FAILED);
         then(s3Client).should().abortMultipartUpload(any(AbortMultipartUploadRequest.class));
         then(s3Client).should(never()).completeMultipartUpload(any(CompleteMultipartUploadRequest.class));
@@ -284,7 +286,7 @@ class ExportIntegrationTest {
         then(s3Client).should(atLeastOnce()).uploadPart(any(UploadPartRequest.class), any(RequestBody.class));
         then(s3Client).should(never()).completeMultipartUpload(any(CompleteMultipartUploadRequest.class));
         then(s3Client).should().abortMultipartUpload(any(AbortMultipartUploadRequest.class));
-        assertThat(exportService.get(owner.getPublicId(), event.getPublicId(), export.exportId()).status())
+        assertThat(listed(export).status())
                 .isEqualTo(ExportStatus.FAILED);
     }
 
@@ -303,7 +305,7 @@ class ExportIntegrationTest {
 
         exportWorker.recover();
 
-        assertThat(exportService.get(owner.getPublicId(), event.getPublicId(), running.exportId()).status()).isEqualTo(ExportStatus.FAILED);
+        assertThat(listed(running).status()).isEqualTo(ExportStatus.FAILED);
         then(s3Deleter).should().deleteHeldAfterCommit(key);
     }
 
@@ -322,8 +324,8 @@ class ExportIntegrationTest {
 
         exportWorker.sweepExpired();
 
-        assertThat(exportService.get(owner.getPublicId(), event.getPublicId(), old.exportId()).status()).isEqualTo(ExportStatus.EXPIRED);
-        assertThat(exportService.get(owner.getPublicId(), event.getPublicId(), fresh.exportId()).status()).isEqualTo(ExportStatus.DONE);
+        assertThat(listed(old).status()).isEqualTo(ExportStatus.EXPIRED);
+        assertThat(listed(fresh).status()).isEqualTo(ExportStatus.DONE);
         then(s3Deleter).should().deleteAfterCommit(List.of(oldKey));
         then(s3Deleter).should(never()).deleteAfterCommit(List.of(freshKey));
     }
@@ -337,7 +339,7 @@ class ExportIntegrationTest {
         invitationService.accept(customer.getPublicId(), eventGrantService.inviteCustomer(owner.getPublicId(), event.getPublicId(),
                 new MemberDtos.EventInvitationRequest(Set.of(PhotoPermission.VIEW_PHOTOS, PhotoPermission.BULK_DOWNLOAD), null)).inviteToken());
 
-        assertCode(() -> exportService.get(customer.getPublicId(), event.getPublicId(), export.exportId()), GlobalErrorCode.NOT_FOUND);
+        assertCode(() -> exportService.download(customer.getPublicId(), event.getPublicId(), export.exportId()), GlobalErrorCode.NOT_FOUND);
         assertThat(exportService.mine(customer.getPublicId(), event.getPublicId())).isEmpty();
 
         User viewer = userRepository.save(User.localUser("v@harucut.com", "e", "열람"));
@@ -351,6 +353,12 @@ class ExportIntegrationTest {
 
     private DownloadUrlResponse download(ExportDtos.Export export) {
         return exportService.download(owner.getPublicId(), event.getPublicId(), export.exportId());
+    }
+
+    // 「내가 만든 최근 묶음」 목록에서 본 그 묶음 — 화면이 상태를 읽는 길이다
+    private ExportDtos.Export listed(ExportDtos.Export export) {
+        return exportService.mine(owner.getPublicId(), event.getPublicId()).stream()
+                .filter(found -> found.exportId().equals(export.exportId())).findFirst().orElseThrow();
     }
 
     private Long id(ExportDtos.Export export) {

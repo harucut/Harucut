@@ -34,6 +34,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Arrays;
@@ -49,6 +50,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.inOrder;
 import static org.mockito.BDDMockito.never;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.Mockito.times;
 import static org.mockito.BDDMockito.willThrow;
 
 @ExtendWith(MockitoExtension.class)
@@ -192,6 +194,86 @@ class UserMediaServiceTest {
                     eq(user), isNull(), eq(cutoff), eq(LocalDateTime.of(2027, 1, 1, 0, 0)), any(Pageable.class));
             then(userMediaRepository).should().search(
                     eq(user), isNull(), eq(LocalDateTime.of(2027, 1, 1, 0, 0)), eq(LocalDateTime.of(2027, 2, 1, 0, 0)), any(Pageable.class));
+        }
+
+        @Test
+        @DisplayName("month 와 날짜 범위를 함께 주면 둘의 교집합이다 — 달 안의 날짜는 그대로, 달 밖으로 나간 쪽은 달 경계로 당긴다")
+        void monthIntersectsDateRange() {
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
+            given(mediaSubscriptionPolicy.resolveHistoryCutoff(1L)).willReturn(null);
+            given(userMediaRepository.search(any(), isNull(), any(), any(), any(Pageable.class)))
+                    .willReturn(new PageImpl<>(List.of(), PageRequest.of(0, 10), 0));
+
+            userMediaService.getMyMedia(PUBLIC_ID, 0, 10, "2026-12", null, LocalDate.of(2026, 12, 5), LocalDate.of(2026, 12, 20));
+            userMediaService.getMyMedia(PUBLIC_ID, 0, 10, "2026-12", null, LocalDate.of(2026, 11, 5), LocalDate.of(2027, 1, 20));
+            userMediaService.getMyMedia(PUBLIC_ID, 0, 10, "2026-12", null, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31));
+
+            then(userMediaRepository).should().search(eq(user), isNull(),
+                    eq(LocalDateTime.of(2026, 12, 5, 0, 0)), eq(LocalDateTime.of(2026, 12, 21, 0, 0)), any(Pageable.class));
+            then(userMediaRepository).should(times(2)).search(eq(user), isNull(),
+                    eq(LocalDateTime.of(2026, 12, 1, 0, 0)), eq(LocalDateTime.of(2027, 1, 1, 0, 0)), any(Pageable.class));
+        }
+
+        @Test
+        @DisplayName("날짜 범위만 주면 시작일 0시부터 끝일 다음 날 0시 전까지다 — 끝일이 LocalDate.MAX 면 끝을 두지 않는다")
+        void dateRangeWithoutMonth() {
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
+            given(mediaSubscriptionPolicy.resolveHistoryCutoff(1L)).willReturn(null);
+            given(userMediaRepository.search(any(), isNull(), any(), any(), any(Pageable.class)))
+                    .willReturn(new PageImpl<>(List.of(), PageRequest.of(0, 10), 0));
+
+            userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null, null, LocalDate.of(2026, 12, 5), LocalDate.of(2026, 12, 5));
+            userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null, null, LocalDate.of(2026, 12, 5), LocalDate.MAX);
+
+            then(userMediaRepository).should().search(eq(user), isNull(),
+                    eq(LocalDateTime.of(2026, 12, 5, 0, 0)), eq(LocalDateTime.of(2026, 12, 6, 0, 0)), any(Pageable.class));
+            then(userMediaRepository).should().search(eq(user), isNull(),
+                    eq(LocalDateTime.of(2026, 12, 5, 0, 0)), isNull(), any(Pageable.class));
+        }
+
+        @Test
+        @DisplayName("시작일이 끝일보다 뒤면 GEN-002 이고 쿼리는 나가지 않는다 — 같은 날은 된다")
+        void startAfterEndRejected() {
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
+
+            assertThatThrownBy(() -> userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null, null,
+                    LocalDate.of(2026, 12, 6), LocalDate.of(2026, 12, 5)))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+            then(userMediaRepository).shouldHaveNoInteractions();
+        }
+
+        @Test
+        @DisplayName("보관 기간 cutoff 가 시작일보다 뒤면 cutoff 부터, 시작일이 더 뒤면 시작일부터 — 같으면 그 시각")
+        void cutoffAgainstStartDate() {
+            LocalDateTime cutoff = LocalDateTime.of(2026, 12, 10, 0, 0);
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
+            given(mediaSubscriptionPolicy.resolveHistoryCutoff(1L)).willReturn(cutoff);
+            given(userMediaRepository.search(any(), isNull(), any(), any(), any(Pageable.class)))
+                    .willReturn(new PageImpl<>(List.of(), PageRequest.of(0, 10), 0));
+
+            userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null, null, LocalDate.of(2026, 12, 1), null);
+            userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null, null, LocalDate.of(2026, 12, 10), null);
+            userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null, null, LocalDate.of(2026, 12, 15), null);
+
+            then(userMediaRepository).should(times(2)).search(eq(user), isNull(), eq(cutoff), isNull(), any(Pageable.class));
+            then(userMediaRepository).should().search(eq(user), isNull(),
+                    eq(LocalDateTime.of(2026, 12, 15, 0, 0)), isNull(), any(Pageable.class));
+        }
+
+        @Test
+        @DisplayName("제목 검색어는 앞뒤 공백을 떼고 넘긴다 — 공백뿐이면 검색어 없음")
+        void titleKeywordStripped() {
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
+            given(mediaSubscriptionPolicy.resolveHistoryCutoff(1L)).willReturn(null);
+            given(userMediaRepository.search(any(), any(), isNull(), isNull(), any(Pageable.class)))
+                    .willReturn(new PageImpl<>(List.of(), PageRequest.of(0, 10), 0));
+
+            userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null, "  봄 여행 ", null, null);
+            userMediaService.getMyMedia(PUBLIC_ID, 0, 10, null, "   ", null, null);
+
+            then(userMediaRepository).should().search(eq(user), eq("봄 여행"), isNull(), isNull(), any(Pageable.class));
+            then(userMediaRepository).should().search(eq(user), isNull(), isNull(), isNull(), any(Pageable.class));
         }
 
         @ParameterizedTest

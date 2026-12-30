@@ -46,15 +46,16 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.harucut.result.dto.DownloadUrlResponse;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import com.harucut.audit.repository.AuditLogRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -100,8 +101,9 @@ class PhotoBoxIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willAnswer(i -> "https://s3/thumb/" + i.getArgument(0));
-        given(fileStorageService.generatePresignedDownloadUrl(anyString(), anyString(), any())).willReturn("https://s3/download");
+        given(fileStorageService.shortGetUrl(anyString())).willAnswer(i -> "https://s3/thumb/" + i.getArgument(0));
+        given(fileStorageService.shortDownloadUrl(anyString(), anyString())).willReturn("https://s3/download");
+        given(fileStorageService.shortTtl()).willReturn(Duration.ofMinutes(7));
 
         owner = userRepository.save(User.localUser("owner@harucut.com", "e", "오너"));
         customer = userRepository.save(User.localUser("customer@harucut.com", "e", "신부"));
@@ -163,11 +165,14 @@ class PhotoBoxIntegrationTest {
     }
 
     @Test
-    @DisplayName("다운로드: 5분 URL 에 「{행사명}-{photoId}.jpg」, 준비 안 된 사진은 RESULT-003")
+    @DisplayName("다운로드: 짧은 수명 URL 에 「{행사명}-{photoId}.jpg」, 만료 시각은 지금 + 그 수명, 준비 안 된 사진은 RESULT-003")
     void download() {
-        assertThat(photoService.download(owner.getPublicId(), event.getPublicId(), byodDone.getId()).url()).isEqualTo("https://s3/download");
-        then(fileStorageService).should().generatePresignedDownloadUrl(eq("uploads/events/e/results/1.jpg"),
-                eq("민지 ♥ 준호-" + byodDone.getId() + ".jpg"), eq(Duration.ofMinutes(5)));
+        OffsetDateTime before = OffsetDateTime.now();
+        DownloadUrlResponse response = photoService.download(owner.getPublicId(), event.getPublicId(), byodDone.getId());
+        assertThat(response.url()).isEqualTo("https://s3/download");
+        // 만료 시각은 저장소의 짧은 수명(여기서는 7분으로 둔 shortTtl)에서 온다
+        assertThat(response.expiresAt()).isBetween(before.plusMinutes(7).minusSeconds(1), OffsetDateTime.now().plusMinutes(7).plusSeconds(1));
+        then(fileStorageService).should().shortDownloadUrl("uploads/events/e/results/1.jpg", "민지 ♥ 준호-" + byodDone.getId() + ".jpg");
         assertCode(() -> photoService.download(owner.getPublicId(), event.getPublicId(), failed.getId()),
                 ResultErrorCode.NOT_READY);
     }

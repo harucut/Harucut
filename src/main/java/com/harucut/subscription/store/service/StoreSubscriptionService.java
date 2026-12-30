@@ -178,10 +178,11 @@ public class StoreSubscriptionService {
         for (int attempt = 0; attempt < 2; attempt++) {
             Long owner = purchaseRepository.findByPlatformAndStoreKeyHash(verified.platform(), StorePurchase.hash(verified.storeKey()))
                     .map(StorePurchase::getUserId).orElse(null);
-            Boolean done = owner != null
-                    ? transaction.execute(status -> applyOwned(verified, owner, notificationId, type))
-                    : transaction.execute(status -> applyUnowned(verified, notificationId, type));
-            if (Boolean.TRUE.equals(done)) {
+            if (owner != null) {
+                transaction.executeWithoutResult(status -> applyOwned(verified, owner, notificationId, type));
+                return;
+            }
+            if (Boolean.TRUE.equals(transaction.execute(status -> applyUnowned(verified, notificationId, type)))) {
                 return;
             }
             // 그사이 앱이 등록해 주인이 생겼다 — 주인 있는 경로로 다시(구독 행부터 잠근다)
@@ -193,17 +194,17 @@ public class StoreSubscriptionService {
         transaction.executeWithoutResult(status -> receiptRepository.recordOnce(now(), provider, notificationId, type));
     }
 
-    private boolean applyOwned(VerifiedPurchase verified, Long userId, String notificationId, String type) {
+    private void applyOwned(VerifiedPurchase verified, Long userId, String notificationId, String type) {
         LocalDateTime now = now();
         // 탈퇴로 구독 행이 없는 주인이면 구매 상태와 수신 기록만 남긴다(동기화할 구독이 없다) — 재전송이 같은 실패를 되풀이하지 않게
         Optional<UserSubscription> locked = subscriptionRepository.lockByUserId(userId);
         if (notificationId != null && receiptRepository.recordOnce(now, verified.platform().name(), notificationId, type) == 0) {
-            return true;   // 이미 처리한 알림
+            return;   // 이미 처리한 알림
         }
         StorePurchase purchase = purchaseRepository.lockByKey(verified.platform(), StorePurchase.hash(verified.storeKey())).orElseThrow();
         if (!purchase.applyIfNewer(verified, properties.products().getOrDefault(verified.productId(), purchase.getPlanTier()), now)
                 || locked.isEmpty()) {
-            return true;   // 이미 반영한 소식이거나, 동기화할 구독이 없다
+            return;   // 이미 반영한 소식이거나, 동기화할 구독이 없다
         }
         UserSubscription subscription = locked.get();
         // 이 스토어가 구독의 출처면 늘 맞추고(연장·강등), 지금 무료면 유효한 구매로 다시 올린다. 웹·다른 스토어로 구독 중이면 구매만 갱신
@@ -213,7 +214,6 @@ public class StoreSubscriptionService {
         if (drivenByThis || free && purchase.grantsAt(now)) {
             sync(subscription, verified.platform(), now);
         }
-        return true;
     }
 
     // 주인 없는 구매 — 구독은 건드리지 않는다(sync 대상은 주인 있는 구매뿐). false 면 그사이 주인이 생겼다

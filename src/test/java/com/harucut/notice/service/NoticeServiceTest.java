@@ -110,5 +110,17 @@ class NoticeServiceTest {
                     .extracting("errorCode")
                     .isEqualTo(NoticeErrorCode.NOTICE_NOT_FOUND);
         }
+
+        @Test
+        @DisplayName("게시된 공지를 찾으면 공개 응답으로 바꿔 돌려준다 — 내부 id 는 싣지 않는다")
+        void found() {
+            Notice notice = new Notice("서비스 점검 안내", "본문", true);
+            notice.publish(FIXED);
+            given(noticeRepository.findByPublicIdAndPublishedTrueAndDeletedAtIsNull("pub0000001"))
+                    .willReturn(Optional.of(notice));
+
+            assertThat(noticeService.getPublishedNotice("pub0000001"))
+                    .isEqualTo(new NoticeResponse(notice.getPublicId(), "서비스 점검 안내", "본문", true, FIXED));
+        }
     }
 }

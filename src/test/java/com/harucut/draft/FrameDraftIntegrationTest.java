@@ -9,6 +9,7 @@ import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.draft.dto.DraftCreateRequest;
 import com.harucut.draft.dto.DraftResponse;
 import com.harucut.draft.dto.DraftUpdateRequest;
+import com.harucut.draft.entity.FrameDraft;
 import com.harucut.draft.exception.DraftErrorCode;
 import com.harucut.draft.repository.FrameDraftAssetRepository;
 import com.harucut.draft.repository.FrameDraftRepository;
@@ -37,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static com.harucut.support.ApiAssertions.assertCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /*
@@ -49,6 +51,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class FrameDraftIntegrationTest {
 
     @Autowired private FrameDraftService frameDraftService;
+    @Autowired private com.harucut.draft.service.FrameDraftCleaner frameDraftCleaner;
     @Autowired private FrameDraftRepository frameDraftRepository;
     @Autowired private FrameDraftAssetRepository frameDraftAssetRepository;
     @Autowired private FrameService frameService;
@@ -138,8 +141,10 @@ class FrameDraftIntegrationTest {
         assertThat(frameDraftService.list(user.getPublicId(), null, null)).extracting(DraftResponse::draftId).containsExactly(personalDraft);
 
         User stranger = userRepository.save(User.localUser("stranger-draft@harucut.com", "e", "남"));
-        assertThatThrownBy(() -> frameDraftService.list(stranger.getPublicId(), "new", team))
-                .isInstanceOf(BusinessException.class);
+        // 멤버가 아닌 공간은 있는지도 알려주지 않는다 — 목록도 만들기도 404
+        assertCode(() -> frameDraftService.list(stranger.getPublicId(), "new", team), GlobalErrorCode.NOT_FOUND);
+        assertCode(() -> frameDraftService.create(stranger.getPublicId(), new DraftCreateRequest(null, team, doc("x"), null)),
+                GlobalErrorCode.NOT_FOUND);
     }
 
     @Test
@@ -163,6 +168,64 @@ class FrameDraftIntegrationTest {
                 new DraftCreateRequest(null, null, huge, null)))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(DraftErrorCode.DOCUMENT_TOO_LARGE);
+    }
+
+    @Test
+    @DisplayName("지우면 그 초안과 자산 참조만 사라진다 — 다른 초안은 그대로, 남의 초안·이미 지운 초안은 404")
+    void deleteDraft() {
+        Asset mine = verifiedAsset(user, "uploads/a.png");
+        DraftResponse target = frameDraftService.create(user.getPublicId(),
+                new DraftCreateRequest(null, null, doc("지울 것"), List.of(mine.getPublicId())));
+        DraftResponse kept = frameDraftService.create(user.getPublicId(),
+                new DraftCreateRequest(null, null, doc("남길 것"), List.of(mine.getPublicId())));
+        User other = userRepository.save(User.localUser("x@harucut.com", "e", "x"));
+
+        assertCode(() -> frameDraftService.delete(other.getPublicId(), target.draftId()), GlobalErrorCode.NOT_FOUND);
+        assertThat(frameDraftRepository.findAll()).hasSize(2);
+
+        frameDraftService.delete(user.getPublicId(), target.draftId());
+
+        assertThat(frameDraftRepository.findAll()).extracting(FrameDraft::getPublicId).containsExactly(kept.draftId());
+        Long keptId = frameDraftRepository.findAll().get(0).getId();
+        assertThat(frameDraftAssetRepository.findAll()).extracting(r -> r.getFrameDraftId()).containsExactly(keptId);
+        assertThat(assetRepository.findById(mine.getId())).isPresent();   // 자산은 정리 배치 몫
+        assertCode(() -> frameDraftService.get(user.getPublicId(), target.draftId()), GlobalErrorCode.NOT_FOUND);
+        assertCode(() -> frameDraftService.delete(user.getPublicId(), target.draftId()), GlobalErrorCode.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("frameId 필터가 숫자도 new 도 아니면 400 GEN-005")
+    void frameIdFilterMustBeNumberOrNew() {
+        assertCode(() -> frameDraftService.list(user.getPublicId(), "abc", null), GlobalErrorCode.TYPE_MISMATCH);
+        assertCode(() -> frameDraftService.list(user.getPublicId(), "NEW", null), GlobalErrorCode.TYPE_MISMATCH);
+    }
+
+    @Test
+    @DisplayName("기존 프레임의 초안은 그 프레임을 고칠 수 있어야 만든다 — 남의 프레임이면 404 이고 초안이 생기지 않는다. 같은 자산을 두 번 보내도 참조는 한 줄")
+    void createForFrameNeedsEditAccess() {
+        User other = userRepository.save(User.localUser("x@harucut.com", "e", "x"));
+        FrameResponse others = frameService.createFrame(other.getPublicId(),
+                FrameFixtures.classic("f", S3Keys.userRoot(other.getPublicId()) + "frames/p.png"));
+
+        assertCode(() -> frameDraftService.create(user.getPublicId(), new DraftCreateRequest(others.frameId(), null, doc("x"), null)),
+                GlobalErrorCode.NOT_FOUND);
+        assertThat(frameDraftRepository.findAll()).isEmpty();
+
+        Asset mine = verifiedAsset(user, "uploads/a.png");
+        DraftResponse created = frameDraftService.create(user.getPublicId(),
+                new DraftCreateRequest(null, null, doc("v1"), List.of(mine.getPublicId(), mine.getPublicId())));
+        assertThat(frameDraftAssetRepository.findAll()).extracting(r -> r.getAssetId()).containsExactly(mine.getId());
+        assertThat(created.document().get("title").asString()).isEqualTo("v1");
+    }
+
+    @Test
+    @DisplayName("프레임 묶음이 비면 초안 정리는 아무것도 하지 않는다")
+    void cleanerIgnoresEmptyFrames() {
+        frameDraftService.create(user.getPublicId(), new DraftCreateRequest(null, null, doc("v1"), null));
+
+        frameDraftCleaner.deleteForFrames(List.of());
+
+        assertThat(frameDraftRepository.findAll()).hasSize(1);
     }
 
     private JsonNode doc(String title) {

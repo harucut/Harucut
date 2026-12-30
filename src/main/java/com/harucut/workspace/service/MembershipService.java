@@ -3,6 +3,7 @@ package com.harucut.workspace.service;
 import com.harucut.audit.service.AuditLogService;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
+import com.harucut.common.utils.Texts;
 import com.harucut.event.repository.EventGrantRepository;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.project.repository.ProjectMembershipRepository;
@@ -64,7 +65,7 @@ public class MembershipService {
             requireOwner(access);
         }
         MemberDtos.InvitationIssued issued = invitationIssuer.issue((tokenHash, expiresAt) -> WorkspaceInvitation.member(
-                workspace.getId(), request.role(), blankToNull(request.email()), tokenHash, expiresAt, actor.getId()));
+                workspace.getId(), request.role(), Texts.blankToNull(request.email()), tokenHash, expiresAt, actor.getId()));
         auditLogService.record(actor.getId(), workspace.getId(), null, "MEMBER_INVITED", "INVITATION",
                 issued.invitationId(), Map.of("role", request.role().name()));
         return issued;
@@ -177,9 +178,5 @@ public class MembershipService {
     private WorkspaceMembership activeMembership(Workspace workspace, User target) {
         return membershipRepository.findByWorkspaceIdAndUserIdAndStatus(workspace.getId(), target.getId(), MembershipStatus.ACTIVE)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-    }
-
-    private static String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value.strip();
     }
 }

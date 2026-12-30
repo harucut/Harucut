@@ -316,4 +316,37 @@ class RenewalChargeTransactionServiceTest {
         then(paymentRepository).should().save(captor.capture());
         return captor.getValue();
     }
+
+    @Test
+    @DisplayName("markCharging: 읽은 뒤 잠그기 전에 주문이 사라졌으면(스토어 등록이 지움) null — 카드도 사용자도 보지 않는다")
+    void orderVanishedBeforeLock() {
+        given(paymentOrderRepository.findById(ORDER_ID)).willReturn(Optional.of(renewalOrder()));
+        given(userSubscriptionRepository.lockByUserId(USER_ID)).willReturn(Optional.of(activeSubscription()));
+        given(paymentOrderRepository.lockById(ORDER_ID)).willReturn(Optional.empty());
+
+        assertThat(service.markCharging(ORDER_ID)).isNull();
+
+        then(billingKeyRepository).shouldHaveNoInteractions();
+        then(userRepository).shouldHaveNoInteractions();
+        then(eventPublisher).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("applyResult: 구독 행이 없어도(탈퇴) 성공 결제는 기록하고 주문을 PAID 로 닫는다, 실패면 FAILED 로 닫는다 — 어느 쪽도 예외 없이")
+    void appliesResultWithoutSubscriptionRow() {
+        PaymentOrder paid = renewalOrder();
+        given(paymentOrderRepository.findById(ORDER_ID)).willReturn(Optional.of(paid));
+        given(paymentOrderRepository.lockById(ORDER_ID)).willReturn(Optional.of(paid));
+        given(userSubscriptionRepository.lockByUserId(USER_ID)).willReturn(Optional.empty());
+
+        service.applyResult(ORDER_ID, PaymentResult.success("tx-1", BASE_TIME), BASE_TIME);
+
+        assertThat(paid.getStatus()).isEqualTo(OrderStatus.PAID);
+        assertThat(savedPayment().getStatus()).isEqualTo(PaymentStatus.APPROVED);
+
+        PaymentOrder failed = renewalOrder();
+        given(paymentOrderRepository.lockById(ORDER_ID)).willReturn(Optional.of(failed));
+        service.applyResult(ORDER_ID, PaymentResult.failure("DECLINED", "거절"), BASE_TIME);
+        assertThat(failed.getStatus()).isEqualTo(OrderStatus.FAILED);
+    }
 }

@@ -265,7 +265,7 @@ public class ComposeJob extends BaseEntity {
      */
     public List<String> inputKeys() {
         List<String> keys = new ArrayList<>(sourceKeys());
-        if (spec != null && spec.layers() != null && storageRoot != null) {
+        if (spec != null && storageRoot != null) {   // layers 는 null 이 될 수 없다(ComposeSpec 생성자의 List.copyOf)
             String privateDir = storageRoot + PRIVATE_TEXT_DIR;
             spec.layers().stream().map(ComposeSpec.Layer::source)
                     .filter(source -> source != null && source.startsWith(privateDir))

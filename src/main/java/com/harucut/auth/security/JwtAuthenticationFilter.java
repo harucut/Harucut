@@ -18,7 +18,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -43,7 +42,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         if (token != null) {
             try {
-                authenticate(token, request);
+                authenticate(token);
             } catch (BusinessException e) {
                 reject(request, response, new CustomAuthenticationException(e.getErrorCode()), filterChain);
                 return;
@@ -56,7 +55,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
-    private void authenticate(String token, HttpServletRequest request) {
+    private void authenticate(String token) {
         JwtClaims claims = jwtTokenService.parse(token);
 
         if (claims.type() != TokenType.ACCESS) {
@@ -70,8 +69,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
         UsernamePasswordAuthenticationToken authentication =
                 UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.authorities());
-
-        authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
 
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(authentication);

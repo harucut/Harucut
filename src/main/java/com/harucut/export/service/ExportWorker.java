@@ -218,7 +218,7 @@ public class ExportWorker {
             upload.close();
             uploaded = true;
             long size = counted.count;
-            Boolean completed = transaction.execute(status -> {
+            transaction.executeWithoutResult(status -> {
                 boolean done = exportJobRepository.complete(exportJobId, size, LocalDateTime.now(clock).plus(ttl),
                         LocalDateTime.now(clock)) == 1;
                 if (done) {
@@ -227,7 +227,6 @@ public class ExportWorker {
                     // 압축하는 동안 무효가 됐다(사진 삭제 등) — 방금 올린 객체를 지금 지운다(실패해도 다시 지운다)
                     s3Deleter.deleteHeldAfterCommit(export.getS3Key());
                 }
-                return done;
             });
         } catch (Exception e) {
             if (stopping && !uploaded) {

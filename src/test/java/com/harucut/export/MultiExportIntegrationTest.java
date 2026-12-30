@@ -55,6 +55,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -67,7 +68,6 @@ import static com.harucut.support.ZipUploads.unzip;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
@@ -119,7 +119,8 @@ class MultiExportIntegrationTest {
         ZipUploads.collectParts(fileStorageService, uploaded);
         given(fileStorageService.openStream(anyString()))
                 .willAnswer(invocation -> new ByteArrayInputStream(("photo:" + invocation.getArgument(0)).getBytes()));
-        given(fileStorageService.generatePresignedDownloadUrl(anyString(), anyString(), any())).willReturn("https://s3/zip");
+        given(fileStorageService.shortDownloadUrl(anyString(), anyString())).willReturn("https://s3/zip");
+        given(fileStorageService.shortTtl()).willReturn(Duration.ofMinutes(5));
 
         owner = userRepository.save(User.localUser("owner@harucut.com", "e", "오너"));
         org = eventSetup.organization(owner, "웨딩홀");
@@ -156,7 +157,7 @@ class MultiExportIntegrationTest {
                 "multi-a/0001-" + a2.getId() + ".jpg", "multi-a/0002-" + a1.getId() + ".jpg", "multi-b/0001-" + b1.getId() + ".jpg");
         assertThat(download(export).url()).isEqualTo("https://s3/zip");
         String today = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
-        then(fileStorageService).should().generatePresignedDownloadUrl(anyString(), eq("봄 시즌-" + today + ".zip"), any());
+        then(fileStorageService).should().shortDownloadUrl(anyString(), eq("봄 시즌-" + today + ".zip"));
 
         ExportDtos.Export later = multiExportService.create(owner.getPublicId(), ExportScope.PROJECT, project.projectId(),
                 new ExportDtos.MultiExportRequest(List.of(b.getPublicId())));
@@ -165,9 +166,14 @@ class MultiExportIntegrationTest {
         // 프로젝트 밖 행사는 GEN-002, 행사 묶음 API 로는 보이지 않는다
         assertCode(() -> multiExportService.create(owner.getPublicId(), ExportScope.PROJECT, project.projectId(),
                 new ExportDtos.MultiExportRequest(List.of(a.getPublicId(), outside.getPublicId()))), GlobalErrorCode.INVALID_INPUT_VALUE);
-        assertCode(() -> exportService.get(owner.getPublicId(), a.getPublicId(), export.exportId()), GlobalErrorCode.NOT_FOUND);
-        assertThat(exportService.get(owner.getPublicId(), a.getPublicId(),
-                exportService.create(owner.getPublicId(), a.getPublicId(), new ExportDtos.ExportRequest(null, null)).exportId()).scope()).isNull();
+        assertCode(() -> exportService.download(owner.getPublicId(), a.getPublicId(), export.exportId()), GlobalErrorCode.NOT_FOUND);
+        assertThat(exportService.mine(owner.getPublicId(), a.getPublicId())).isEmpty();
+        ExportDtos.Export single = exportService.create(owner.getPublicId(), a.getPublicId(), new ExportDtos.ExportRequest(null, null));
+        assertThat(exportService.mine(owner.getPublicId(), a.getPublicId())).singleElement().satisfies(listed -> {
+            assertThat(listed.exportId()).isEqualTo(single.exportId());
+            assertThat(listed.scope()).isNull();
+            assertThat(listed.events()).isNull();
+        });
     }
 
     @Test

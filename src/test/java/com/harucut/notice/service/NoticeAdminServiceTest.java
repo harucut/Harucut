@@ -1,5 +1,12 @@
 package com.harucut.notice.service;
 
+import java.util.List;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.PageImpl;
+import com.harucut.notice.dto.NoticeAdminResponse;
+import com.harucut.common.response.PageResponse;
+import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.support.FixedClockConfig;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.notice.dto.CreateNoticeRequest;
@@ -177,6 +184,44 @@ class NoticeAdminServiceTest {
 
             assertThat(notice.isPublished()).isFalse();
             assertThat(notice.getPublishedAt()).isNull();
+        }
+    }
+
+    @Nested
+    @DisplayName("listAllNotice")
+    class ListAllNotice {
+
+        @Test
+        @DisplayName("삭제되지 않은 공지를 요청한 쪽수로 조회해, 초안·게시 여부와 식별자를 실은 관리자 응답으로 바꾼다")
+        void mapsToAdminResponse() {
+            Notice draft = new Notice("초안", "초안 본문", true);
+            ReflectionTestUtils.setField(draft, "id", 5L);
+            Notice published = new Notice("게시됨", "본문", false);
+            ReflectionTestUtils.setField(published, "id", 4L);
+            published.publish(NOW);
+            given(noticeRepository.findByDeletedAtIsNullOrderByCreatedAtDesc(PageRequest.of(1, 2)))
+                    .willReturn(new PageImpl<>(List.of(draft, published), PageRequest.of(1, 2), 4));
+
+            PageResponse<NoticeAdminResponse> page = noticeAdminService.listAllNotice(1, 2);
+
+            assertThat(page.content()).containsExactly(
+                    new NoticeAdminResponse(5L, draft.getPublicId(), "초안", "초안 본문", true, false, null),
+                    new NoticeAdminResponse(4L, published.getPublicId(), "게시됨", "본문", false, true, NOW));
+            assertThat(page.totalElements()).isEqualTo(4);
+            assertThat(page.totalPages()).isEqualTo(2);
+            assertThat(page.number()).isEqualTo(1);
+            assertThat(page.size()).isEqualTo(2);
+        }
+
+        @Test
+        @DisplayName("page 가 음수거나 size 가 1 미만이면 GEN-002 를 던지고 조회하지 않는다")
+        void rejectsBadPaging() {
+            assertThatThrownBy(() -> noticeAdminService.listAllNotice(-1, 10))
+                    .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+            assertThatThrownBy(() -> noticeAdminService.listAllNotice(0, 0))
+                    .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+
+            then(noticeRepository).shouldHaveNoInteractions();
         }
     }
 }

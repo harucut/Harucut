@@ -3,7 +3,6 @@ package com.harucut.auth.controller;
 import com.harucut.auth.cookie.CookieManager;
 import com.harucut.auth.jwt.JwtClaims;
 import com.harucut.auth.jwt.TokenType;
-import com.harucut.auth.security.AuthenticatedUser;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.auth.service.RefreshTokenService;
 import com.harucut.common.response.Response;
@@ -13,7 +12,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
@@ -60,7 +58,7 @@ public class TokenController {
             description = """
                     **항상 200 이다.** 토큰이 없어도, 만료됐어도 성공한다.
 
-                    이 기기의 refresh 세션만 끊는다 — 다른 기기는 그대로다. 전체 기기는 `DELETE /logout/all`.
+                    이 기기의 refresh 세션만 끊는다 — 다른 기기는 그대로다.
                     로그아웃이 실패하면 사용자는 로그아웃조차 할 수 없게 된다. 그래서 인증을 요구하지 않고,
                     서버 상태 정리(저장된 refresh 삭제)는 되면 하고 안 되면 만료로 정리되게 뒀다.
                     응답에는 두 쿠키를 만료시키는 `Set-Cookie` 가 실린다.
@@ -69,32 +67,7 @@ public class TokenController {
     public ResponseEntity<Response<Void>> logout(
             @CookieValue(value = CookieManager.REFRESH_TOKEN, required = false) String refreshToken
     ) {
-        refreshClaims(refreshToken).ifPresent(claims -> quietly(claims.publicId(), () -> refreshTokenService.revokeSession(claims)));
-        return expiredCookies();
-    }
-
-    @Operation(
-            summary = "로그아웃 — 모든 기기",
-            description = """
-                    **항상 200 이다.** 이 사용자의 모든 refresh 세션을 끊는다. 응답 모양은 `DELETE /logout` 과 같다.
-
-                    사용자는 access 토큰 또는 refresh 토큰으로 정한다. 다른 기기의 access 토큰은 만료(30분)까지 유효하다.
-                    """)
-    @DeleteMapping("/logout/all")
-    public ResponseEntity<Response<Void>> logoutAll(
-            @AuthenticationPrincipal AuthenticatedUser principal,
-            @CookieValue(value = CookieManager.REFRESH_TOKEN, required = false) String refreshToken
-    ) {
-        /*
-         * refresh 로 정할 때는 지금 살아 있는 세션의 토큰이어야 한다(2026-11-30 보안 점검). 서명만 보면 이미 끊긴 옛 토큰
-         * (로그아웃·회전·유출 뒤 회수)으로도 새로 로그인한 기기까지 몇 번이고 끊을 수 있었다.
-         */
-        Optional<String> publicId = principal != null
-                ? Optional.of(principal.publicId())
-                : refreshClaims(refreshToken)
-                        .filter(claims -> currentSession(claims, refreshToken))
-                        .map(JwtClaims::publicId);
-        publicId.ifPresent(id -> quietly(id, () -> refreshTokenService.revokeAll(id)));
+        refreshClaims(refreshToken).ifPresent(this::revokeQuietly);
         return expiredCookies();
     }
 
@@ -102,20 +75,11 @@ public class TokenController {
         return cookieManager.expiredTokenCookies().applyTo(ResponseEntity.ok()).body(Response.ok());
     }
 
-    private boolean currentSession(JwtClaims claims, String refreshToken) {
+    private void revokeQuietly(JwtClaims claims) {
         try {
-            return refreshTokenService.isCurrent(claims, refreshToken);
+            refreshTokenService.revokeSession(claims);
         } catch (RuntimeException e) {
-            log.warn("[logout] refresh 세션 확인 실패. 끊지 않고 쿠키만 지운다. publicId={}", claims.publicId(), e);
-            return false;
-        }
-    }
-
-    private void quietly(String publicId, Runnable revoke) {
-        try {
-            revoke.run();
-        } catch (RuntimeException e) {
-            log.warn("[logout] refresh 토큰 삭제 실패. TTL로 정리. publicId={}", publicId, e);
+            log.warn("[logout] refresh 토큰 삭제 실패. TTL로 정리. publicId={}", claims.publicId(), e);
         }
     }
 

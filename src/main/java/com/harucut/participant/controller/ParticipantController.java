@@ -6,8 +6,6 @@ import com.harucut.asset.dto.UploadIntentResponse;
 import com.harucut.asset.service.AssetService;
 import com.harucut.common.response.Response;
 import com.harucut.config.openapi.ApiErrors;
-import com.harucut.frame.dto.FrameVersionResponse;
-import com.harucut.media.dto.ComposeJobResponse;
 import com.harucut.participant.dto.ParticipantDtos;
 import com.harucut.participant.security.ParticipantPrincipal;
 import com.harucut.participant.service.ParticipantComposeService;
@@ -29,7 +27,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -70,16 +67,6 @@ public class ParticipantController {
     public Response<ParticipantDtos.RunStartResponse> startRun(@AuthenticationPrincipal ParticipantPrincipal principal,
                                                                @Parameter(description = "행사 public id") @PathVariable String eventId) {
         return Response.ok(participantService.startRun(principal, eventId));
-    }
-
-    @Operation(summary = "회차에 제공된 발행 프레임", description = "그 회차의 경험 버전이 제공한 프레임만(FrameSpec v2).")
-    @ApiErrors({"PART-004: 이 회차에 제공되지 않은 프레임", "PART-003: 내 회차가 아니다"})
-    @GetMapping("/events/{eventId}/frame-versions/{frameVersionId}")
-    public Response<FrameVersionResponse> frame(@AuthenticationPrincipal ParticipantPrincipal principal,
-                                                @Parameter(description = "행사 public id") @PathVariable String eventId,
-                                                @Parameter(description = "프레임 발행본 ID") @PathVariable Long frameVersionId,
-                                                @Parameter(description = "회차 public id") @RequestParam String captureRunId) {
-        return Response.ok(participantService.offeredFrame(principal, eventId, frameVersionId, captureRunId));
     }
 
     @Operation(summary = "촬영 입력 업로드 의도",
@@ -158,14 +145,6 @@ public class ParticipantController {
                 }
             }
         }
-    }
-
-    @Operation(summary = "내 합성 작업 상태")
-    @ApiErrors("GEN-031: 내 작업이 아니다")
-    @GetMapping("/compose-jobs/{jobId}")
-    public Response<ComposeJobResponse> job(@AuthenticationPrincipal ParticipantPrincipal principal,
-                                            @Parameter(description = "작업 ID") @PathVariable Long jobId) {
-        return Response.ok(participantService.job(principal, jobId));
     }
 
     @Operation(summary = "이 행사에서 만든 내 결과", description = "개인 휴대폰 세션만. 공용 부스에는 이전 목록을 열지 않는다.")

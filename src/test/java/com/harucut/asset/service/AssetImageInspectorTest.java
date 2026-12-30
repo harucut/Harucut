@@ -81,6 +81,44 @@ class AssetImageInspectorTest {
         assertRejected(webp, ContentType.WEBP, AssetErrorCode.INVALID_IMAGE);
     }
 
+    @Test
+    @DisplayName("선언 형식이 없으면(편입한 key 의 확장자를 모를 때) 진짜 이미지여도 ASSET-003")
+    void undeclaredTypeRejected() throws Exception {
+        assertRejected(image("png", 10, 10), null, AssetErrorCode.INVALID_IMAGE);
+    }
+
+    @Test
+    @DisplayName("형식 판별: 매직 넘버가 다 있어야 한다 — 모자란 바이트·RIFF 이지만 WEBP 가 아닌 것·빈 바이트는 모르는 형식")
+    void detectNeedsWholeSignature() throws Exception {
+        assertThat(AssetImageInspector.detect(image("png", 4, 4))).isEqualTo(ContentType.PNG);
+        assertThat(AssetImageInspector.detect(image("jpg", 4, 4))).isEqualTo(ContentType.JPEG);
+        assertThat(AssetImageInspector.detect(image("gif", 4, 4))).isEqualTo(ContentType.GIF);
+        assertThat(AssetImageInspector.detect(new byte[]{(byte) 0x89, 'P', 'N', 'G'})).isNull();
+        assertThat(AssetImageInspector.detect(new byte[]{(byte) 0xFF, (byte) 0xD8})).isNull();
+        assertThat(AssetImageInspector.detect(new byte[]{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B'})).isNull();
+        assertThat(AssetImageInspector.detect(new byte[]{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E'})).isNull();
+        assertThat(AssetImageInspector.detect(new byte[0])).isNull();
+    }
+
+    @Test
+    @DisplayName("픽셀 수가 상한과 같으면 통과한다")
+    void pixelLimitBoundary() throws Exception {
+        assertThat(new AssetImageInspector(20_000L).inspect(image("png", 200, 100), ContentType.PNG))
+                .isEqualTo(new AssetImageInspector.Inspection(200, 100));
+    }
+
+    @Test
+    @DisplayName("헤더의 너비가 0 인 PNG 는 ASSET-003")
+    void zeroWidthPng() throws Exception {
+        byte[] png = image("png", 10, 10);
+        // IHDR: 시그니처 8 + 길이 4 + 'IHDR' 4 뒤의 4바이트가 너비
+        for (int i = 16; i < 20; i++) {
+            png[i] = 0;
+        }
+
+        assertRejected(png, ContentType.PNG, AssetErrorCode.INVALID_IMAGE);
+    }
+
     private void assertRejected(byte[] bytes, ContentType declared, AssetErrorCode expected) {
         assertThatThrownBy(() -> inspector.inspect(bytes, declared))
                 .isInstanceOfSatisfying(AssetImageInspector.Rejected.class,

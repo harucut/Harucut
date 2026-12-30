@@ -27,9 +27,10 @@ public abstract class EnumSetCsvConverter<E extends Enum<E>> implements Attribut
     @Override
     public Set<E> convertToEntityAttribute(String value) {
         EnumSet<E> values = EnumSet.noneOf(type);
-        if (value == null || value.isBlank()) {
+        if (value == null) {
             return values;
         }
+        // 빈 문자열·공백뿐인 값은 아래에서 빈 칸으로 걸러져 같은 빈 집합이 된다
         Arrays.stream(value.split(",")).map(String::strip).filter(name -> !name.isEmpty())
                 .map(name -> Enum.valueOf(type, name)).forEach(values::add);
         return values;

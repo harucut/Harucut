@@ -1,5 +1,9 @@
 package com.harucut.admin;
 
+import com.harucut.workspace.service.MembershipService;
+import com.harucut.workspace.service.InvitationService;
+import com.harucut.workspace.enums.WorkspaceRole;
+import com.harucut.workspace.dto.MemberDtos;
 import com.harucut.support.EventFixtures;
 import com.harucut.admin.dto.AdminSearchDtos;
 import com.harucut.admin.service.AdminSearchService;
@@ -87,5 +91,47 @@ class AdminSearchIntegrationTest {
         assertThat(searchService.workspaces("__")).isEmpty();
         assertThatThrownBy(() -> searchService.events("a"))
                 .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+    }
+
+    @Autowired private MembershipService membershipService;
+    @Autowired private InvitationService invitationService;
+
+    @Test
+    @DisplayName("공간의 ownerEmails 는 활성 OWNER 만(ADMIN·나간 OWNER 제외) 이메일순, 검색어는 앞뒤 공백을 떼고 센다 — null·공백뿐·한 글자는 GEN-002, 「!」도 글자로 찾는다")
+    void ownerEmailsAndQueryRules() {
+        User coOwner = userRepository.save(User.localUser("a-co-owner@wedding.test", "e", "공동"));
+        User manager = userRepository.save(User.localUser("manager@wedding.test", "e", "매니저"));
+        User former = userRepository.save(User.localUser("former@wedding.test", "e", "전임"));
+        join(coOwner, WorkspaceRole.OWNER);
+        join(manager, WorkspaceRole.ADMIN);
+        join(former, WorkspaceRole.OWNER);
+        membershipService.remove(former.getPublicId(), org.workspaceId(), "me");
+
+        assertThat(searchService.workspaces("  그랜드  ")).singleElement().satisfies(w -> {
+            assertThat(w.ownerEmails()).containsExactly("a-co-owner@wedding.test", "hall-owner@wedding.test");
+            assertThat(w.name()).isEqualTo("그랜드 웨딩홀");
+            assertThat(w.createdAt()).isNotNull();
+        });
+        // ADMIN 의 이메일로는 그 공간이 나오지 않는다(OWNER 이메일만 본다)
+        assertThat(searchService.workspaces("manager@")).isEmpty();
+
+        for (String bad : new String[] {null, "", "  ", "a", " a "}) {
+            assertThatThrownBy(() -> searchService.workspaces(bad))
+                    .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+            assertThatThrownBy(() -> searchService.events(bad))
+                    .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+        }
+        assertThat(searchService.workspaces("ab")).isEmpty();   // 두 글자부터 찾는다
+
+        workspaceService.createOrganization(owner.getPublicId(), "특가! 50%_할인");
+        assertThat(searchService.workspaces("가!")).hasSize(1);
+        assertThat(searchService.workspaces("0%_")).hasSize(1);
+        assertThat(searchService.workspaces("!!")).isEmpty();
+        assertThat(searchService.workspaces("0%%")).isEmpty();
+    }
+
+    private void join(User user, WorkspaceRole role) {
+        invitationService.accept(user.getPublicId(), membershipService.invite(owner.getPublicId(), org.workspaceId(),
+                new MemberDtos.MemberInvitationRequest(role, null)).inviteToken());
     }
 }

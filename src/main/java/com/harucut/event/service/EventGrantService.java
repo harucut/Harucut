@@ -22,6 +22,7 @@ import com.harucut.workspace.exception.MemberErrorCode;
 import com.harucut.workspace.repository.WorkspaceInvitationRepository;
 import com.harucut.workspace.repository.WorkspaceMembershipRepository;
 import com.harucut.workspace.repository.WorkspaceRepository;
+import com.harucut.common.utils.Texts;
 import com.harucut.common.utils.Times;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -93,7 +94,7 @@ public class EventGrantService {
         String token = OpaqueTokens.generate();
         LocalDateTime expiresAt = LocalDateTime.now(clock).plus(invitationTtl);
         WorkspaceInvitation invitation = invitationRepository.save(WorkspaceInvitation.eventCustomer(event.getWorkspaceId(),
-                event.getId(), request.permissions(), blankToNull(request.note()), OpaqueTokens.hash(token), expiresAt,
+                event.getId(), request.permissions(), Texts.blankToNull(request.note()), OpaqueTokens.hash(token), expiresAt,
                 actor.getId()));
         auditLogService.record(actor.getId(), event.getWorkspaceId(), event.getId(), "CUSTOMER_INVITED", "INVITATION",
                 invitation.getPublicId(), Map.of("permissions", sorted(request.permissions())));
@@ -252,9 +253,5 @@ public class EventGrantService {
 
     private static List<String> sorted(Set<PhotoPermission> permissions) {
         return permissions.stream().map(Enum::name).sorted().toList();
-    }
-
-    private static String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value.strip();
     }
 }

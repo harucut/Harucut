@@ -113,7 +113,6 @@ class CrossEventCredentialIsolationTest {
         bodies.put("POST /api/participant/events/{eventId}/upload-intents", json(Map.of("captureRunId", runB, "slotIndex", 1,
                 "contentType", "PNG", "fileSize", png.length)));
         bodies.put("POST /api/booth/capture-runs/{captureRunId}/close", "{\"stateVersion\":1}");
-        bodies.put("POST /api/booth/capture-runs/{captureRunId}/result-access", "{\"stateVersion\":1}");
     }
 
     @Test

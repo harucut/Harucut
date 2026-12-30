@@ -94,4 +94,34 @@ class DocumentedErrorTest {
                     .isEqualTo("- `GEN-021` — Access denied.");
         }
     }
+
+    @Nested
+    @DisplayName("mergedWith — 같은 코드의 설명 잇기")
+    class MergedWith {
+
+        @Test
+        @DisplayName("설명이 서로 다르면 「앞 / 뒤」로 잇는다 — 코드·상태·메시지는 그대로")
+        void joinsDifferentNotes() {
+            DocumentedError merged = DocumentedError.parse("GEN-021: 탈퇴 요청 상태").mergedWith(DocumentedError.parse("GEN-021: 남의 s3Key"));
+
+            assertThat(merged).isEqualTo(new DocumentedError("GEN-021", 403, "Access denied.", "탈퇴 요청 상태 / 남의 s3Key"));
+        }
+
+        @Test
+        @DisplayName("뒤 설명이 비었거나 앞과 같으면 앞의 것을 그대로 둔다")
+        void keepsThisWhenOtherAddsNothing() {
+            DocumentedError first = DocumentedError.parse("GEN-021: 남의 프레임");
+
+            assertThat(first.mergedWith(DocumentedError.parse("GEN-021"))).isSameAs(first);
+            assertThat(first.mergedWith(DocumentedError.parse("GEN-021: 남의 프레임"))).isSameAs(first);
+        }
+
+        @Test
+        @DisplayName("앞 설명이 비었으면 뒤의 것을 쓴다 — 빈 설명 뒤에 구분자만 남지 않는다")
+        void takesOtherWhenThisIsBlank() {
+            DocumentedError second = DocumentedError.parse("GEN-021: 남의 프레임");
+
+            assertThat(DocumentedError.parse("GEN-021").mergedWith(second)).isSameAs(second);
+        }
+    }
 }

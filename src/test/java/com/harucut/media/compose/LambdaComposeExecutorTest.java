@@ -76,13 +76,53 @@ class LambdaComposeExecutorTest {
     }
 
     @Test
-    @DisplayName("함수 이름이 없으면 기동에서 죽는다 — 첫 요청에서 죽는 것보다 낫다")
-    void missingFunctionNameFailsAtStartup() {
-        AwsProperties noFunction = new AwsProperties("ap-northeast-2",
-                new AwsProperties.S3("harucut-test"), null, null);
+    @DisplayName("접수 실패 문구에는 응답 본문을 300자까지만 싣고, 본문이 없으면 비워 둔다")
+    void failureMessageCarriesBoundedExcerpt() {
+        LambdaComposeExecutor executor = executor();
+        given(lambdaClient.invoke(any(InvokeRequest.class))).willReturn(
+                InvokeResponse.builder().statusCode(429).payload(SdkBytes.fromUtf8String("a".repeat(300) + "TAIL")).build(),
+                InvokeResponse.builder().statusCode(429).payload(SdkBytes.fromUtf8String("a".repeat(300))).build(),
+                InvokeResponse.builder().statusCode(500).build());
 
-        assertThatThrownBy(() -> new LambdaComposeExecutor(lambdaClient, MAPPER, noFunction))
-                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> executor.execute(ComposeFixtures.requested(JOB_ID)))
+                .hasMessage("Lambda 접수 실패 (status=429): " + "a".repeat(300));
+        assertThatThrownBy(() -> executor.execute(ComposeFixtures.requested(JOB_ID)))
+                .hasMessage("Lambda 접수 실패 (status=429): " + "a".repeat(300));
+        assertThatThrownBy(() -> executor.execute(ComposeFixtures.requested(JOB_ID)))
+                .hasMessage("Lambda 접수 실패 (status=500): ");
+    }
+
+    @Test
+    @DisplayName("이벤트에 실린 포맷·시도 번호·출력 계약·입력 지문을 그대로 payload 에 싣는다 — 실행기가 고르지 않는다")
+    void forwardsFormatAttemptContractAndFingerprint() {
+        LambdaComposeExecutor executor = executor();
+        given(lambdaClient.invoke(any(InvokeRequest.class)))
+                .willReturn(InvokeResponse.builder().statusCode(202).build());
+        ComposeRequestedEvent base = ComposeFixtures.requested(JOB_ID);
+
+        executor.execute(new ComposeRequestedEvent(JOB_ID, base.spec(), base.sourceKeys(), base.resultKey(), base.thumbnailKey(),
+                ImageFormat.JPEG, 2, 3, "fp"));
+
+        ArgumentCaptor<InvokeRequest> captor = ArgumentCaptor.captor();
+        then(lambdaClient).should().invoke(captor.capture());
+        ComposeLambdaPayload payload = MAPPER.readValue(captor.getValue().payload().asUtf8String(), ComposeLambdaPayload.class);
+        assertThat(payload.outputFormat()).isEqualTo(ImageFormat.JPEG);
+        assertThat(payload.contract()).isEqualTo(2);
+        assertThat(payload.attemptNo()).isEqualTo(3);
+        assertThat(payload.inputFingerprint()).isEqualTo("fp");
+    }
+
+    @Test
+    @DisplayName("함수 이름이 없으면 기동에서 죽는다 — 설정 묶음이 없거나, 이름이 null 이거나, 공백뿐이거나")
+    void missingFunctionNameFailsAtStartup() {
+        for (AwsProperties.Lambda lambda : new AwsProperties.Lambda[]{
+                null, new AwsProperties.Lambda(null), new AwsProperties.Lambda("  ")}) {
+            AwsProperties noFunction = new AwsProperties("ap-northeast-2", new AwsProperties.S3("harucut-test"), lambda, null);
+
+            assertThatThrownBy(() -> new LambdaComposeExecutor(lambdaClient, MAPPER, noFunction))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("cloud.aws.lambda.compose-function");
+        }
     }
 
     // ── fixtures ──────────────────────────────

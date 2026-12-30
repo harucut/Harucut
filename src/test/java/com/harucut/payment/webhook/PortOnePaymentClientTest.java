@@ -68,4 +68,30 @@ class PortOnePaymentClientTest {
     private static PaymentProperties properties(String apiSecret, String storeId) {
         return PaymentFixtures.portOneProperties("whsec_x", apiSecret, storeId);
     }
+
+    @Test
+    @DisplayName("API 비밀이 null·상점 id 가 공백이어도 기동하지 않는다 — 무엇이 빠졌는지 문구로 가른다")
+    void missingSecretOrStoreMessages() {
+        assertThatThrownBy(() -> new PortOnePaymentClient(properties(null), RestClient.builder()))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("api-secret");
+        assertThatThrownBy(() -> new PortOnePaymentClient(properties("api-secret", "  "), RestClient.builder()))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("store-id");
+    }
+
+    @Test
+    @DisplayName("응답 본문이 비면 실패로 끝낸다, 금액이 없는 응답은 totalAmount 가 null 이다(0 으로 읽지 않는다)")
+    void emptyBodyAndMissingAmount() {
+        RestClient.Builder emptyBuilder = RestClient.builder();
+        MockRestServiceServer empty = MockRestServiceServer.bindTo(emptyBuilder).build();
+        empty.expect(requestTo("https://api.portone.io/payments/pay-1?storeId=store-1")).andRespond(withSuccess());
+        assertThatThrownBy(() -> new PortOnePaymentClient(properties("api-secret"), emptyBuilder).get("pay-1"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("pay-1");
+
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("https://api.portone.io/payments/pay-2?storeId=store-1"))
+                .andRespond(withSuccess("{\"id\":\"pay-2\",\"status\":\"READY\"}", MediaType.APPLICATION_JSON));
+        assertThat(new PortOnePaymentClient(properties("api-secret"), builder).get("pay-2"))
+                .isEqualTo(new PortOnePaymentClient.PortOnePayment("pay-2", "READY", null, null, null));
+    }
 }

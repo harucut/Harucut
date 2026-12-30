@@ -141,4 +141,11 @@ class ContractPaymentIntegrationTest {
                 paymentId == null ? null : new EntitlementDtos.Evidence(EvidenceKind.PORTONE, paymentId),
                 new EntitlementDtos.Terms(10, null, null, null, Set.of()));
     }
+
+    @Test
+    @DisplayName("관리자 재확인: 없는 계약은 GEN-031")
+    void adminVerifyUnknownContract() {
+        assertThatThrownBy(() -> adminController.verifyPayment("no-such-contract"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(GlobalErrorCode.NOT_FOUND));
+    }
 }

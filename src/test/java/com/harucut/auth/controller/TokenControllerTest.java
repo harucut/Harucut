@@ -31,7 +31,6 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.*;
 import static org.mockito.Mockito.never;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -165,6 +164,46 @@ class TokenControllerTest extends SecurityBeansMockSupport {
         }
 
         @Test
+        @DisplayName("refresh 쿠키 자리에 access 토큰이 들어 있으면 세션을 건드리지 않고 쿠키만 지운다")
+        void accessTokenInRefreshCookieRevokesNothing() {
+            User user = UserFixtures.localUser("user@harucut.com", "encoded", UserStatus.ACTIVE, UserRole.ROLE_USER);
+
+            MvcTestResult result = mockMvc.delete().uri(LOGOUT_URI)
+                    .cookie(cookie(CookieManager.REFRESH_TOKEN, accessToken(user)))
+                    .exchange();
+
+            assertThat(result).hasStatusOk();
+            then(refreshTokenService).shouldHaveNoInteractions();
+            assertExpiredCookies(result);
+        }
+
+        @Test
+        @DisplayName("값이 빈 refresh 쿠키는 없는 것과 같다")
+        void blankRefreshCookie() {
+            MvcTestResult result = mockMvc.delete().uri(LOGOUT_URI)
+                    .cookie(cookie(CookieManager.REFRESH_TOKEN, ""))
+                    .exchange();
+
+            assertThat(result).hasStatusOk();
+            then(refreshTokenService).shouldHaveNoInteractions();
+            assertExpiredCookies(result);
+        }
+
+        @Test
+        @DisplayName("전체 기기 로그아웃 경로는 없다 — DELETE /logout/all 은 세션을 끊지 않는다")
+        void logoutAllIsGone() {
+            String refresh = jwtTokenService.createRefreshToken("public-id-42").value();
+            User user = UserFixtures.localUser("user@harucut.com", "encoded", UserStatus.ACTIVE, UserRole.ROLE_USER);
+
+            MvcTestResult result = mockMvc.delete().uri(LOGOUT_URI + "/all")
+                    .cookie(cookie(CookieManager.ACCESS_TOKEN, accessToken(user)), cookie(CookieManager.REFRESH_TOKEN, refresh))
+                    .exchange();
+
+            assertThat(result.getResponse().getStatus()).isBetween(400, 499);
+            then(refreshTokenService).shouldHaveNoInteractions();
+        }
+
+        @Test
         @DisplayName("Redis 삭제가 실패해도 200과 만료 쿠키를 준다")
         void survivesRedisFailure() {
             String refresh = jwtTokenService.createRefreshToken("public-id-42").value();
@@ -174,73 +213,6 @@ class TokenControllerTest extends SecurityBeansMockSupport {
             MvcTestResult result = mockMvc.delete().uri(LOGOUT_URI)
                     .cookie(cookie(CookieManager.REFRESH_TOKEN, refresh))
                     .exchange();
-
-            assertThat(result).hasStatusOk();
-            assertExpiredCookies(result);
-        }
-    }
-
-    @Nested
-    @DisplayName("DELETE /logout/all")
-    class LogoutAll {
-
-        private static final String URI = LOGOUT_URI + "/all";
-
-        @Test
-        @DisplayName("access 쿠키의 사용자 — 모든 기기 세션을 끊는다")
-        void fromPrincipal() {
-            User user = UserFixtures.localUser("user@harucut.com", "encoded", UserStatus.ACTIVE, UserRole.ROLE_USER);
-
-            MvcTestResult result = mockMvc.delete().uri(URI).cookie(cookie(CookieManager.ACCESS_TOKEN, accessToken(user))).exchange();
-
-            assertThat(result).hasStatusOk();
-            then(refreshTokenService).should().revokeAll(user.getPublicId());
-            assertExpiredCookies(result);
-        }
-
-        @Test
-        @DisplayName("access 가 만료됐으면 refresh 쿠키의 사용자")
-        void fromRefreshCookie() {
-            String refresh = jwtTokenService.createRefreshToken("public-id-42").value();
-            given(refreshTokenService.isCurrent(any(), eq(refresh))).willReturn(true);
-
-            assertThat(mockMvc.delete().uri(URI).cookie(cookie(CookieManager.REFRESH_TOKEN, refresh))).hasStatusOk();
-
-            then(refreshTokenService).should().revokeAll("public-id-42");
-        }
-
-        // 2026-11-30 보안 점검 — 끊긴 옛 refresh 로 새로 로그인한 기기까지 반복해 끊던 구멍
-        @Test
-        @DisplayName("이미 끊긴 refresh 토큰이면 쿠키만 지우고 다른 기기 세션은 끊지 않는다")
-        void revokedRefreshDoesNotLogOutOthers() {
-            String refresh = jwtTokenService.createRefreshToken("public-id-42").value();
-            given(refreshTokenService.isCurrent(any(), eq(refresh))).willReturn(false);
-
-            MvcTestResult result = mockMvc.delete().uri(URI).cookie(cookie(CookieManager.REFRESH_TOKEN, refresh)).exchange();
-
-            assertThat(result).hasStatusOk();
-            then(refreshTokenService).should(never()).revokeAll(any());
-            assertExpiredCookies(result);
-        }
-
-        @Test
-        @DisplayName("토큰이 없어도 200 이고 아무것도 지우지 않는다")
-        void noToken() {
-            MvcTestResult result = mockMvc.delete().uri(URI).exchange();
-
-            assertThat(result).hasStatusOk();
-            then(refreshTokenService).shouldHaveNoInteractions();
-            assertExpiredCookies(result);
-        }
-
-        @Test
-        @DisplayName("Redis 삭제가 실패해도 200 과 만료 쿠키를 준다")
-        void survivesRedisFailure() {
-            String refresh = jwtTokenService.createRefreshToken("public-id-42").value();
-            given(refreshTokenService.isCurrent(any(), eq(refresh))).willReturn(true);
-            willThrow(new RedisConnectionFailureException("down")).given(refreshTokenService).revokeAll("public-id-42");
-
-            MvcTestResult result = mockMvc.delete().uri(URI).cookie(cookie(CookieManager.REFRESH_TOKEN, refresh)).exchange();
 
             assertThat(result).hasStatusOk();
             assertExpiredCookies(result);

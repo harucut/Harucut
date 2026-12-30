@@ -95,7 +95,7 @@ class FreeCellsIntegrationTest {
         byte[] png = Images.png();
         Images.stubStored(fileStorageService, png);
         given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
-        given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/get");
+        given(fileStorageService.shortGetUrl(anyString())).willReturn("https://s3/get");
 
         designer = userRepository.save(User.localUser("cells@harucut.com", "e", "디자이너"));
         WorkspaceResponse org = workspaceService.createOrganization(designer.getPublicId(), "자유칸");

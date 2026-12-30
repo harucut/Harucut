@@ -221,4 +221,73 @@ class ApiErrorDocumentationCustomizerTest {
     private MediaType mediaType(ApiResponses responses, String status) {
         return responses.get(status).getContent().get("application/json");
     }
+
+    @Nested
+    @DisplayName("springdoc 이 넘기는 덜 채워진 문서")
+    class SparseDocuments {
+
+        @Test
+        @DisplayName("경로가 없는 문서도 문서 전용 스키마는 등록한다")
+        void noPaths() {
+            OpenAPI openAPI = new OpenAPI();
+
+            customizer.customise(openAPI);
+
+            assertThat(openAPI.getComponents().getSchemas()).containsKeys("ErrorResponse", "ValidationErrorResponse");
+            assertThat(openAPI.getPaths()).isNull();
+        }
+
+        @Test
+        @DisplayName("responses 가 없는 오퍼레이션에도 인증 에러를 붙인다")
+        void operationWithoutResponses() {
+            OpenAPI openAPI = new OpenAPI().paths(new Paths().addPathItem(SECURED, new PathItem().get(new Operation())));
+
+            customizer.customise(openAPI);
+
+            assertThat(exampleCodes(operationOf(openAPI).getResponses(), "401")).containsExactly("AUTH-010", "AUTH-011", "AUTH-012");
+        }
+
+        @Test
+        @DisplayName("이미 자물쇠를 건 오퍼레이션은 그대로 둔다(쿠키·Bearer 를 덧붙이지 않는다), 빈 목록이면 건다")
+        void keepsDeclaredSecurity() {
+            OpenAPI declared = document(SECURED, List.of());
+            operationOf(declared).addSecurityItem(new SecurityRequirement().addList("customScheme"));
+            customizer.customise(declared);
+            assertThat(operationOf(declared).getSecurity()).flatExtracting(SecurityRequirement::keySet).containsExactly("customScheme");
+
+            OpenAPI empty = document(SECURED, List.of());
+            operationOf(empty).setSecurity(new java.util.ArrayList<>());
+            customizer.customise(empty);
+            assertThat(operationOf(empty).getSecurity()).flatExtracting(SecurityRequirement::keySet).containsExactly("cookieAuth", "bearerAuth");
+        }
+
+        @Test
+        @DisplayName("수집기 것이 아닌 확장 필드는 남긴다")
+        void keepsForeignExtensions() {
+            OpenAPI openAPI = document(SECURED, List.of("SUBS-002: 보관 기간 초과"));
+            operationOf(openAPI).addExtension("x-codegen", "keep");
+
+            customizer.customise(openAPI);
+
+            assertThat(operationOf(openAPI).getExtensions()).containsOnlyKeys("x-codegen");
+        }
+
+        @Test
+        @DisplayName("숫자가 아닌 응답 키(default)와 성공 응답·이미 스키마가 있는 에러 응답은 건드리지 않는다")
+        void leavesNonErrorResponsesAlone() {
+            OpenAPI openAPI = document(SECURED, List.of());
+            io.swagger.v3.oas.models.media.Content custom = new io.swagger.v3.oas.models.media.Content()
+                    .addMediaType("text/plain", new MediaType());
+            operationOf(openAPI).getResponses()
+                    .addApiResponse("default", new ApiResponse().description("기타"))
+                    .addApiResponse("418", new ApiResponse().description("손으로 쓴 스키마").content(custom));
+
+            customizer.customise(openAPI);
+
+            ApiResponses responses = operationOf(openAPI).getResponses();
+            assertThat(responses.get("default").getContent()).isNull();
+            assertThat(responses.get("200").getContent()).isNull();
+            assertThat(responses.get("418").getContent()).isSameAs(custom);
+        }
+    }
 }

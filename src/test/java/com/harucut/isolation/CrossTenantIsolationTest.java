@@ -70,6 +70,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -145,7 +146,9 @@ class CrossTenantIsolationTest {
                 .willReturn(new PresignedPut("https://s3/put", Map.of(), Instant.now().plusSeconds(600)));
         given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
         given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/get");
-        given(fileStorageService.generatePresignedDownloadUrl(anyString(), anyString(), any())).willReturn("https://s3/zip");
+        given(fileStorageService.shortGetUrl(anyString())).willReturn("https://s3/get");
+        given(fileStorageService.shortDownloadUrl(anyString(), anyString())).willReturn("https://s3/zip");
+        given(fileStorageService.shortTtl()).willReturn(Duration.ofMinutes(5));
         given(fileStorageService.head(anyString())).willReturn(Optional.of(new StoredObject(100, "image/png")));
 
         // 고객 A — 자기 공간에서는 모든 권한이 있는 OWNER(이용권 포함)

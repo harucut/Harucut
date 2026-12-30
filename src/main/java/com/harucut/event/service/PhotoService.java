@@ -17,7 +17,6 @@ import com.harucut.result.dto.DownloadUrlResponse;
 import com.harucut.result.dto.ResultAccessRevokeResponse;
 import com.harucut.result.exception.ResultErrorCode;
 import com.harucut.result.service.ResultService;
-import com.harucut.storage.config.StorageProperties;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.storage.service.S3Deleter;
@@ -55,7 +54,6 @@ public class PhotoService {
     private final FileStorageService fileStorageService;
     private final S3Deleter s3Deleter;
     private final ComposeService composeService;
-    private final StorageProperties storageProperties;
     private final UserRepository userRepository;
     private final AuditLogService auditLogService;
     private final ExportService exportService;
@@ -90,9 +88,8 @@ public class PhotoService {
             throw new BusinessException(ResultErrorCode.NOT_READY);
         }
         String filename = event.getName() + "-" + job.getId() + S3Keys.extensionOf(job.getResultKey());
-        String url = fileStorageService.generatePresignedDownloadUrl(job.getResultKey(), filename,
-                storageProperties.download().getTtl());
-        return new DownloadUrlResponse(url, Times.offset(LocalDateTime.now(clock).plus(storageProperties.download().getTtl()), clock));
+        String url = fileStorageService.shortDownloadUrl(job.getResultKey(), filename);
+        return new DownloadUrlResponse(url, Times.offset(LocalDateTime.now(clock).plus(fileStorageService.shortTtl()), clock));
     }
 
     /** 삭제 요청 — 목록·ZIP·결과 링크에서 즉시 빠지고 결과·썸네일은 커밋 후 지운다 */
@@ -139,7 +136,7 @@ public class PhotoService {
 
     private PhotoDtos.Photo photo(ComposeJob job, ParticipantChannel channel) {
         String thumbnailUrl = job.getStatus() == ComposeStatus.DONE && job.getResultKey() != null
-                ? fileStorageService.generatePresignedGetUrl(ComposeService.thumbnailKeyFor(job), storageProperties.download().getTtl())
+                ? fileStorageService.shortGetUrl(ComposeService.thumbnailKeyFor(job))
                 : null;
         PhotoDtos.Failure failure = job.getStatus() == ComposeStatus.FAILED ? failure(job.getFailureReason()) : null;
         return new PhotoDtos.Photo(job.getId(), job.getStatus(), Times.offset(job.getCreatedAt(), clock), channel,

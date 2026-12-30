@@ -112,6 +112,21 @@ class AssetControllerTest extends SecurityBeansMockSupport {
     }
 
     @Test
+    @DisplayName("단건 조회는 로그인한 사용자·경로의 자산으로 묻고, VERIFIED 면 URL 과 만료가 실린다")
+    void get() {
+        given(assetService.get(PUBLIC_ID, "As8kLm2Pq9Xz")).willReturn(new AssetResponse("As8kLm2Pq9Xz",
+                AssetPurpose.FRAME_ASSET, AssetStatus.VERIFIED, "image/png", "uploads/users/x/assets/As8kLm2Pq9Xz.png",
+                2048L, 64, 32, null, "https://s3/get", Instant.parse("2026-10-26T01:05:00Z")));
+
+        assertThat(mockMvc.get().uri("/api/auth/assets/As8kLm2Pq9Xz").cookie(cookie()))
+                .hasStatusOk()
+                .bodyJson()
+                .hasPathSatisfying("$.data.assetId", v -> assertThat(v).isEqualTo("As8kLm2Pq9Xz"))
+                .hasPathSatisfying("$.data.url", v -> assertThat(v).isEqualTo("https://s3/get"))
+                .hasPathSatisfying("$.data.urlExpiresAt", v -> assertThat(v).isEqualTo("2026-10-26T01:05:00Z"));
+    }
+
+    @Test
     @DisplayName("비로그인은 401")
     void unauthenticated() {
         assertThat(mockMvc.get().uri("/api/auth/assets/As8kLm2Pq9Xz")).hasStatus(HttpStatus.UNAUTHORIZED);

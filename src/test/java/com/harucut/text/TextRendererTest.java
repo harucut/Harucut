@@ -2,11 +2,13 @@ package com.harucut.text;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -80,6 +82,58 @@ class TextRendererTest {
         assertThat(longSize).isLessThan(shortSize);
 
         assertReason(() -> RENDERER.render(longText, TextStyle.PRETENDARD_REGULAR_DARK, 120, 40), FreeTextRejection.DOES_NOT_FIT);
+    }
+
+    @Test
+    @DisplayName("null 문구는 빈 문구와 같다 — EMPTY")
+    void nullIsEmpty() {
+        assertReason(() -> RENDERER.normalize(null, TextStyle.PRETENDARD_BOLD_DARK, 20, 1), FreeTextRejection.EMPTY);
+    }
+
+    @Test
+    @DisplayName("보이지 않거나 글꼴 밖인 글자는 종류마다 거절: 서식(U+200B)·사용자 영역(U+E000)·짝 없는 서러게이트·미할당(U+0378)")
+    void rejectsInvisibleAndUnassignedCharacters() {
+        for (String text : List.of("a\u200Bb", "a\uE000b", "a\uD83Db", "a\u0378b")) {
+            assertReason(() -> RENDERER.normalize(text, TextStyle.PRETENDARD_BOLD_DARK, 20, 1),
+                    FreeTextRejection.UNSUPPORTED_CHARACTER);
+        }
+    }
+
+    @Test
+    @DisplayName("가운데 빈 줄은 줄 자리만 차지한다 — 세 줄 높이로 글자 크기를 잡고 가운데 띠에는 아무것도 그리지 않는다")
+    void blankMiddleLineStaysEmpty() throws IOException {
+        TextRenderer.Normalized text = RENDERER.normalize("하루\n\n컷", TextStyle.PRETENDARD_BOLD_DARK, 20, 3);
+
+        TextRenderer.Rendered rendered = RENDERER.render(text, TextStyle.PRETENDARD_BOLD_DARK, 600, 300);
+
+        // 300px 을 세 줄로 — 한 줄로 그릴 때보다 작다
+        assertThat(rendered.fontSize()).isLessThan(RENDERER.render(
+                RENDERER.normalize("하루", TextStyle.PRETENDARD_BOLD_DARK, 20, 1), TextStyle.PRETENDARD_BOLD_DARK, 600, 300).fontSize());
+        BufferedImage image = ImageIO.read(new ByteArrayInputStream(rendered.png()));
+        assertThat(inkedRows(image, 0, 100)).isPositive();
+        assertThat(inkedRows(image, 125, 175)).isZero();
+        assertThat(inkedRows(image, 200, 300)).isPositive();
+    }
+
+    @Test
+    @DisplayName("글꼴 파일이 없으면 다른 글꼴로 바꾸지 않고 실패한다")
+    void missingFontFailsLoud() {
+        assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(TextRenderer.class, "load", "fonts/none.ttf"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("fonts/none.ttf");
+    }
+
+    // [fromY, toY) 줄 가운데 불투명 픽셀이 하나라도 있는 줄 수
+    private static int inkedRows(BufferedImage image, int fromY, int toY) {
+        int rows = 0;
+        for (int y = fromY; y < toY; y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                if (image.getRGB(x, y) >>> 24 != 0) {
+                    rows++;
+                    break;
+                }
+            }
+        }
+        return rows;
     }
 
     private static void assertReason(Runnable call, FreeTextRejection reason) {

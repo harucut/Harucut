@@ -34,7 +34,7 @@ public class FrameSpecComposer {
         FrameSpecV2 spec = objectMapper.readValue(version.getSpecJson(), FrameSpecV2.class);
         Map<String, String> keys = assetRepository.findAllByPublicIdIn(
                         spec.layers().stream().map(FrameSpecV2.Layer::assetId).toList()).stream()
-                .collect(Collectors.toMap(Asset::getPublicId, Asset::getS3Key, (a, b) -> a));
+                .collect(Collectors.toMap(Asset::getPublicId, Asset::getS3Key));
 
         List<ComposeSpec.Layer> layers = spec.layers().stream()
                 .map(layer -> new ComposeSpec.Layer(requireKey(keys, layer.assetId()),

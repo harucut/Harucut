@@ -20,12 +20,14 @@ import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 
 @ExtendWith(MockitoExtension.class)
@@ -202,6 +204,80 @@ class SocialLoginServiceTest {
             service.resolve("kakao", kakaoAttributes(), () -> true);
 
             assertThat(existing.getProviderId()).isEqualTo("old-app-sub");
+        }
+
+        @Test
+        @DisplayName("가입 시각을 모르는 계정은 잇지 않는다")
+        void doesNotRelinkAccountWithUnknownJoinTime() {
+            User existing = User.socialUser(Provider.KAKAO, "old-app-sub", "user@kakao.com", "하루컷");
+            givenNoKakaoUser();
+            given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com")).willReturn(Optional.of(existing));
+            givenSaveReturnsArgument();
+            BooleanSupplier emailVerified = mock(BooleanSupplier.class);
+
+            service.resolve("kakao", kakaoAttributes(), emailVerified);
+
+            assertThat(existing.getProviderId()).isEqualTo("old-app-sub");
+            then(emailVerified).shouldHaveNoInteractions();
+            then(userRepository).should().save(any(User.class));
+        }
+
+        @Test
+        @DisplayName("옛 앱 전환 시각 바로 앞에 가입한 계정까지만 잇는다 — 그 시각에 가입한 계정은 잇지 않는다")
+        void cutoffIsExclusive() {
+            User justBefore = oldAppUser("user@kakao.com");
+            ReflectionTestUtils.setField(justBefore, "createdAt", SocialLoginService.RELINK_CUTOFF.minusNanos(1));
+            User atCutoff = oldAppUser("user@kakao.com");
+            ReflectionTestUtils.setField(atCutoff, "createdAt", SocialLoginService.RELINK_CUTOFF);
+            givenNoKakaoUser();
+            given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com"))
+                    .willReturn(Optional.of(justBefore), Optional.of(atCutoff));
+            givenSaveReturnsArgument();
+
+            service.resolve("kakao", kakaoAttributes(), () -> true);
+            service.resolve("kakao", kakaoAttributes(), () -> true);
+
+            assertThat(justBefore.getProviderId()).isEqualTo("kakao-sub-1");
+            assertThat(atCutoff.getProviderId()).isEqualTo("old-app-sub");
+        }
+
+        @Test
+        @DisplayName("찾은 계정에 저장된 주소가 없으면 잇지 않는다")
+        void doesNotRelinkAccountWithoutStoredAddress() {
+            User existing = oldAppUser(null);
+            givenNoKakaoUser();
+            given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com")).willReturn(Optional.of(existing));
+            givenSaveReturnsArgument();
+
+            service.resolve("kakao", kakaoAttributes(), () -> true);
+
+            assertThat(existing.getProviderId()).isEqualTo("old-app-sub");
+        }
+
+        @Test
+        @DisplayName("대소문자만 다른 주소는 같은 주소로 보고 잇는다")
+        void relinksCaseInsensitively() {
+            User existing = oldAppUser("User@Kakao.com");
+            givenNoKakaoUser();
+            given(userRepository.findByProviderAndEmail(Provider.KAKAO, "user@kakao.com")).willReturn(Optional.of(existing));
+
+            service.resolve("kakao", kakaoAttributes(), () -> true);
+
+            assertThat(existing.getProviderId()).isEqualTo("kakao-sub-1");
+        }
+
+        @Test
+        @DisplayName("제공자가 이메일을 주지 않으면 이메일로 찾지도 않고 바로 가입시킨다")
+        void noEmailSkipsLookup() {
+            given(userRepository.findByProviderAndProviderId(Provider.KAKAO, "kakao-sub-1")).willReturn(Optional.empty());
+            givenSaveReturnsArgument();
+            BooleanSupplier emailVerified = mock(BooleanSupplier.class);
+
+            service.resolve("kakao", OAuthFixtures.kakaoAttributes("kakao-sub-1", null, "하루컷"), emailVerified);
+
+            then(userRepository).should(never()).findByProviderAndEmail(any(), any());
+            then(emailVerified).shouldHaveNoInteractions();
+            then(userRepository).should().save(any(User.class));
         }
 
         @Test

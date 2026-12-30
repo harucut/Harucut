@@ -178,6 +178,14 @@ class GlobalExceptionHandlerTest {
         }
 
         @Test
+        @DisplayName("받을 수 없는 Accept(JSON 을 못 받는 클라이언트) → 406, 본문 없음 — 봉투를 쓸 형식이 없다")
+        void notAcceptable() {
+            assertThat(mockMvc.get().uri("/fixture/ok").accept(MediaType.TEXT_PLAIN))
+                    .hasStatus(HttpStatus.NOT_ACCEPTABLE)
+                    .body().isEmpty();
+        }
+
+        @Test
         @DisplayName("존재하지 않는 URL → GEN-031")
         void notFound() {
             assertThat(mockMvc.get().uri("/fixture/does-not-exist"))

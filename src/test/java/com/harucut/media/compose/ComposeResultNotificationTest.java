@@ -84,5 +84,68 @@ class ComposeResultNotificationTest {
         // 소비자가 이 값을 부르지는 않지만(PENDING 유지 분기), NPE로 죽으면 메시지가 DLQ로 샌다
         assertThatCode(notification::failureReason).doesNotThrowAnyException();
         assertThat(notification.failureReason()).isEqualTo("EventAgeExceeded");
+        // 응답이 없으면 실패 종류도 꾸미지 않는다
+        assertThat(notification.failureCode()).isEqualTo(ComposeFailureCode.UNKNOWN);
+        assertThat(notification.result()).isNull();
+    }
+
+    @Test
+    @DisplayName("계약 2 성공 통지에서 체크섬 쌍·시도 번호·입력 지문을 읽고, 계약은 우리가 보낸 payload 의 값을 쓴다(응답의 contract 는 읽지 않는다)")
+    void parsesVerifiedPairResult() {
+        ComposeResultNotification notification = objectMapper.readValue(
+                ComposeNotifications.json("Success", 1, """
+                        "responsePayload": { "ok": true, "resultSha256": "UkVT", "thumbnailSha256": "VEhVTUI=",
+                                             "attemptNo": 2, "contract": 9, "inputFingerprint": "fp" }""")
+                        .replace("\"thumbnailKey\": \"" + THUMB_KEY + "\"",
+                                "\"thumbnailKey\": \"" + THUMB_KEY + "\", \"attemptNo\": 2, \"contract\": 2"),
+                ComposeResultNotification.class);
+
+        assertThat(notification.result())
+                .isEqualTo(new ComposeLambdaResult(true, "UkVT", "VEhVTUI=", 2, 2, "fp"));
+        assertThat(notification.requestPayload().verifiedPair()).isTrue();
+    }
+
+    @Test
+    @DisplayName("예전 계약 성공 통지({\"ok\":true})의 결과는 체크섬·계약이 전부 null 이다")
+    void legacySuccessResultHasNoChecksums() {
+        ComposeResultNotification notification = objectMapper.readValue(
+                ComposeNotifications.json("Success", 1, """
+                        "responsePayload": { "ok": true }"""),
+                ComposeResultNotification.class);
+
+        assertThat(notification.result()).isEqualTo(new ComposeLambdaResult(true, null, null, null, null, null));
+        assertThat(notification.requestPayload().verifiedPair()).isFalse();
+    }
+
+    @Test
+    @DisplayName("실패 종류: 머리말 코드 → 그 코드, 시간 초과 문구 → TIMED_OUT, 문구가 없으면 UNKNOWN 이고 사유는 condition 으로 떨어진다")
+    void failureCodeAndReason() {
+        var timedOut = new ComposeResultNotification(new ComposeResultNotification.RequestContext("RetriesExhausted", "r-1"), null,
+                new ComposeResultNotification.ResponsePayload("Sandbox.Timedout", "RequestId: x Error: Task timed out after 90.00 seconds",
+                        null, null, null, null));
+        assertThat(timedOut.failureCode()).isEqualTo(ComposeFailureCode.TIMED_OUT);
+        assertThat(timedOut.failureReason()).isEqualTo("Sandbox.Timedout: RequestId: x Error: Task timed out after 90.00 seconds");
+
+        var noMessage = new ComposeResultNotification(new ComposeResultNotification.RequestContext("RetriesExhausted", "r-1"), null,
+                new ComposeResultNotification.ResponsePayload("Runtime.ExitError", null, null, null, null, null));
+        assertThat(noMessage.failureCode()).isEqualTo(ComposeFailureCode.UNKNOWN);
+        assertThat(noMessage.failureReason()).isEqualTo("RetriesExhausted");
+    }
+
+    @Test
+    @DisplayName("requestContext·requestPayload 가 없는 통지는 예외 없이 null 로 읽힌다 — 소비자가 「jobId 없는 통지」로 건너뛴다")
+    void emptyNotificationReadsAsNulls() {
+        ComposeResultNotification empty = objectMapper.readValue("{}", ComposeResultNotification.class);
+
+        assertThat(empty.condition()).isNull();
+        assertThat(empty.jobId()).isNull();
+        assertThat(empty.result()).isNull();
+        assertThat(empty.failureReason()).isNull();
+        assertThat(empty.failureCode()).isEqualTo(ComposeFailureCode.UNKNOWN);
+
+        // 응답만 있고 요청 payload 가 없는 경우 — 계약을 알 수 없어 null
+        var responseOnly = new ComposeResultNotification(null, null,
+                new ComposeResultNotification.ResponsePayload(null, null, "UkVT", "VEhVTUI=", 1, "fp"));
+        assertThat(responseOnly.result()).isEqualTo(new ComposeLambdaResult(true, "UkVT", "VEhVTUI=", 1, null, "fp"));
     }
 }

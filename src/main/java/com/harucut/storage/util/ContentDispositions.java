@@ -40,10 +40,7 @@ public final class ContentDispositions {
                 .replaceAll("[^\\x20-\\x7E]", "_")
                 .replaceAll("[^A-Za-z0-9._ -]", "_")
                 .replaceAll("\\s+", " ")
-                .strip();
-        if (asciiBase.isEmpty()) {
-            asciiBase = "download";
-        }
+                .strip();   // 비지 않는다 — 정제한 이름은 공백 아닌 글자로 시작하고, 그 글자는 자기 자신이나 _ 로 남는다
 
         String asciiExtension = extension.replaceAll("[^A-Za-z0-9.]", "");
         if (asciiExtension.equals(".")) {

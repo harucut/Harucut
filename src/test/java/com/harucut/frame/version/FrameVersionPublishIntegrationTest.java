@@ -34,13 +34,11 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
-import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 
@@ -71,8 +69,7 @@ class FrameVersionPublishIntegrationTest {
     void setUp() {
         user = userRepository.save(User.localUser("publisher@harucut.com", "encoded", "발행자"));
         Images.stubStored(fileStorageService, Images.png());
-        given(fileStorageService.generatePresignedGetUrl(anyString(), any(Duration.class)))
-                .willAnswer(invocation -> "https://s3/" + invocation.getArgument(0));
+        given(fileStorageService.shortGetUrl(anyString())).willAnswer(invocation -> "https://s3/" + invocation.getArgument(0));
         given(fileStorageService.generatePresignedGetUrl(anyString())).willAnswer(i -> "https://s3/" + i.getArgument(0));
     }
 

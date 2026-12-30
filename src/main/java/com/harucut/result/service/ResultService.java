@@ -115,9 +115,8 @@ public class ResultService {
         if (job.getStatus() != ComposeStatus.DONE || job.getResultKey() == null) {
             throw new BusinessException(ResultErrorCode.NOT_READY);
         }
-        LocalDateTime takenAt = job.getCreatedAt() != null ? job.getCreatedAt() : LocalDateTime.now(clock);
         String url = fileStorageService.shortDownloadUrl(job.getResultKey(),
-                downloadName(event.getName(), takenAt, job.getResultKey()));
+                downloadName(event.getName(), job.getCreatedAt(), job.getResultKey()));
         return new DownloadUrlResponse(url, offset(LocalDateTime.now(clock).plus(fileStorageService.shortTtl())));
     }
 
@@ -135,8 +134,8 @@ public class ResultService {
         if (job.getRetainUntil() != null) {
             return job.getRetainUntil();
         }
-        LocalDateTime base = job.getCreatedAt() != null ? job.getCreatedAt() : LocalDateTime.now(clock);
-        return base.plusDays(event.getResultRetentionDays());
+        // 약정 컬럼이 생기기 전의 작업 — 만든 시각(created_at 은 NOT NULL)에서 행사 보관 일수만큼
+        return job.getCreatedAt().plusDays(event.getResultRetentionDays());
     }
 
     // 그 job 에 고정된 경험 버전의 테마 — 결과 화면은 찍을 때의 디자인으로 그린다

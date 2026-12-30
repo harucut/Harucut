@@ -81,4 +81,22 @@ class ContractPaymentVerifierTest {
         assertThat(verifier.verify(contract)).isPresent();
         then(contractRepository).shouldHaveNoInteractions();
     }
+
+    @Test
+    @DisplayName("통화가 다르거나 조회 결과에 통화가 없으면 확인하지 않는다 — 대소문자만 다른 것은 같은 통화다")
+    void currencyMustMatch() {
+        given(client.get("pay-1")).willReturn(new PortOnePaymentClient.PortOnePayment("pay-1", "PAID", "store-1", 1_000_000L, "USD"));
+        assertThat(verifier.verify(contract)).hasValueSatisfying(reason -> assertThat(reason).contains("currency=USD"));
+
+        given(client.get("pay-1")).willReturn(new PortOnePaymentClient.PortOnePayment("pay-1", "PAID", "store-1", 1_000_000L, null));
+        assertThat(verifier.verify(contract)).hasValueSatisfying(reason -> assertThat(reason).contains("currency=null"));
+
+        given(client.get("pay-1")).willReturn(new PortOnePaymentClient.PortOnePayment("pay-1", "PAID", "store-1", null, "KRW"));
+        assertThat(verifier.verify(contract)).isPresent();
+        then(contractRepository).should(never()).markPaymentVerified(any(), any());
+
+        given(client.get("pay-1")).willReturn(new PortOnePaymentClient.PortOnePayment("pay-1", "PAID", "store-1", 1_000_000L, "Krw"));
+        given(contractRepository.markPaymentVerified(any(), any())).willReturn(1);
+        assertThat(verifier.verify(contract)).isEmpty();
+    }
 }

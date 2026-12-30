@@ -30,7 +30,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -299,10 +298,8 @@ public class AssetService {
         if (!asset.isVerified()) {
             return AssetResponse.of(asset, null, null);
         }
-        Instant expiresAt = clock.instant().plus(properties.download().getTtl());
-        return AssetResponse.of(asset,
-                fileStorageService.generatePresignedGetUrl(asset.getS3Key(), properties.download().getTtl()),
-                expiresAt);
+        return AssetResponse.of(asset, fileStorageService.shortGetUrl(asset.getS3Key()),
+                clock.instant().plus(fileStorageService.shortTtl()));
     }
 
     private static ContentType contentTypeOf(Asset asset) {

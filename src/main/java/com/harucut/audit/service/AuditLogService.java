@@ -65,7 +65,7 @@ public class AuditLogService {
         List<AuditLog> shown = more ? rows.subList(0, PAGE_SIZE) : rows;
         Map<Long, String> names = userRepository.findAllById(shown.stream().map(AuditLog::getActorUserId)
                         .filter(Objects::nonNull).distinct().toList()).stream()
-                .collect(Collectors.toMap(User::getId, User::getUsername, (a, b) -> a));
+                .collect(Collectors.toMap(User::getId, User::getUsername));
         Map<Long, String> events = eventRepository.findAllById(shown.stream().map(AuditLog::getEventId)
                         .filter(Objects::nonNull).distinct().toList()).stream()
                 .collect(Collectors.toMap(Event::getId, Event::getPublicId));

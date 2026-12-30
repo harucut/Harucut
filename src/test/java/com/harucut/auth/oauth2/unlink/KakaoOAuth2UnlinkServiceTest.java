@@ -37,7 +37,7 @@ class KakaoOAuth2UnlinkServiceTest {
 
     private static final String UNLINK_URL = "https://kapi.kakao.test/v1/user/unlink";
     private static final KakaoAuthProperties PROPERTIES =
-            new KakaoAuthProperties("test-admin-key", UNLINK_URL, "user_id");
+            new KakaoAuthProperties("test-admin-key", UNLINK_URL);
 
     private MockRestServiceServer server;
     private KakaoOAuth2UnlinkService service;
@@ -100,6 +100,23 @@ class KakaoOAuth2UnlinkServiceTest {
         assertThatThrownBy(() -> service.unlink(kakaoUser("kakao-12345")))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(AuthErrorCode.OAUTH2_UNLINK_FAILED);
+    }
+
+    @Test
+    @DisplayName("에러 응답의 본문이 JSON 이 아니거나 비어 있으면 이미 끊긴 것으로 보지 않는다 — AUTH-091")
+    void unreadableErrorBodyFails() {
+        server.expect(requestTo(UNLINK_URL))
+                .andRespond(withStatus(HttpStatus.BAD_GATEWAY).body("<html>Bad Gateway</html>").contentType(MediaType.TEXT_HTML));
+        server.expect(requestTo(UNLINK_URL))
+                .andRespond(withBadRequest());
+
+        assertThatThrownBy(() -> service.unlink(kakaoUser("kakao-12345")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(AuthErrorCode.OAUTH2_UNLINK_FAILED);
+        assertThatThrownBy(() -> service.unlink(kakaoUser("kakao-12345")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(AuthErrorCode.OAUTH2_UNLINK_FAILED);
+        server.verify();
     }
 
     @Test

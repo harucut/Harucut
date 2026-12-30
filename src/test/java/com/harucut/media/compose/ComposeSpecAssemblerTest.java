@@ -141,6 +141,26 @@ class ComposeSpecAssemblerTest {
         }
 
         @Test
+        @DisplayName("참조가 비었으면(없거나 공백뿐) 「구운 텍스트 없음」으로 끊는다 — 「S3 에 없는 자산」과 사유가 다르다")
+        void blankReferenceReportedAsUnbaked() {
+            for (FrameComponent blank : List.of(component(ComponentType.TEXT, "안 구운 텍스트", "   "),
+                    component(ComponentType.STICKER, "  ", null), component(ComponentType.PHOTO, null, null))) {
+                Frame frame = colorFrame();
+                frame.addComponent(blank);
+
+                assertThatThrownBy(() -> assembler.assemble(frame, null))
+                        .isInstanceOf(BusinessException.class)
+                        .hasMessageContaining("renderedKey")
+                        .extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+            }
+            Frame external = colorFrame();
+            external.addComponent(component(ComponentType.STICKER, "/static/stickers/heart.png", null));
+            assertThatThrownBy(() -> assembler.assemble(external, null))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessage("S3에 없는 자산은 합성할 수 없다: /static/stickers/heart.png");
+        }
+
+        @Test
         @DisplayName("관리 key가 아닌 스티커(외부 URL)는 GEN-002다")
         void externalStickerRejected() {
             Frame frame = colorFrame();

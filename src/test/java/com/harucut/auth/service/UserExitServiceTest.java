@@ -153,6 +153,55 @@ class UserExitServiceTest {
     }
 
     @Nested
+    @DisplayName("조회와 잠금 사이에 사라진 계정")
+    class Vanished {
+
+        @Test
+        @DisplayName("탈퇴 요청: id 는 읽혔는데 잠금 읽기에서 없으면 AUTH-020이고 토큰을 건드리지 않는다")
+        void requestExitLosesRow() {
+            given(userRepository.findIdByPublicId(PUBLIC_ID)).willReturn(Optional.of(7L));
+            given(userRepository.lockByPublicId(PUBLIC_ID)).willReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.requestExit(PUBLIC_ID))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(AuthErrorCode.USER_NOT_FOUND);
+
+            then(workspaceService).should().requireNotLastOwner(7L);
+            then(refreshTokenService).shouldHaveNoInteractions();
+        }
+
+        @Test
+        @DisplayName("복구: 없는 사용자는 AUTH-020이고 토큰을 건드리지 않는다")
+        void reActivateUnknownUser() {
+            given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.reActivate(PUBLIC_ID))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(AuthErrorCode.USER_NOT_FOUND);
+
+            then(refreshTokenService).shouldHaveNoInteractions();
+        }
+
+        @Test
+        @DisplayName("하드 삭제: 핸들러가 돈 뒤 다시 읽었는데 없으면 AUTH-020 — 연결 해제·토큰 삭제·S3 삭제로 넘어가지 않는다")
+        void exitLosesRowAfterHandlers() {
+            User user = UserFixtures.withId(UserFixtures.socialUser("kakao-exit@harucut.com", Provider.KAKAO, "kakao-123"), 7L);
+            user.deleteRequested(NOW.minusDays(8));
+            given(userRepository.findById(7L)).willReturn(Optional.of(user), Optional.empty());
+
+            assertThatThrownBy(() -> service.exit(7L))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(AuthErrorCode.USER_NOT_FOUND);
+
+            then(workspaceService).should().deleteForUser(7L);
+            then(unlinkService).shouldHaveNoInteractions();
+            then(refreshTokenService).shouldHaveNoInteractions();
+            then(s3Deleter).shouldHaveNoInteractions();
+            assertThat(user.getUserStatus()).isEqualTo(UserStatus.DELETED_REQUESTED);
+        }
+    }
+
+    @Nested
     @DisplayName("복구")
     class ReActivate {
 

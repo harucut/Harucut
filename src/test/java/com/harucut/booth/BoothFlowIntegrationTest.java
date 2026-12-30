@@ -67,6 +67,7 @@ class BoothFlowIntegrationTest {
     @Autowired private MockMvcTester mvc;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private BoothDeviceService boothDeviceService;
+    @Autowired private com.harucut.event.service.EventService eventService;
     @Autowired private UserRepository userRepository;
     @Autowired private AssetRepository assetRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -97,7 +98,7 @@ class BoothFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("등록 → 교환 → me → 다음 손님 → 회차(기기당 1개) → 합성 → current(version 대조) → 결과 토큰 → 닫기")
+    @DisplayName("등록 → 교환 → me → 다음 손님 → 회차(기기당 1개) → 합성 → current(version 대조) → 닫기")
     void boothFlow() {
         BoothDtos.DeviceResponse device = boothDeviceService.create(operator.getPublicId(), eventId, "입구 부스");
         assertThat(device.pairingCode()).matches("[A-Z2-7]{4}-[A-Z2-7]{4}");
@@ -141,18 +142,16 @@ class BoothFlowIntegrationTest {
                 403, "PART-006");
         assertCode(mvc.post().uri("/api/participant/compose-jobs/{id}/result-access/revoke", jobId).header(PARTICIPANT, guest).exchange(),
                 403, "PART-006");
-
-        JsonNode token = data(mvc.post().uri("/api/booth/capture-runs/{id}/result-access", runId).header(BOOTH, boothToken)
-                .contentType(MediaType.APPLICATION_JSON).content("{\"stateVersion\":1}").exchange(), 201);
-        assertThat(token.path("resultToken").asString()).isNotBlank();
+        // 자기 회차의 작업이어도 부스 세션은 다시 받기·결과 링크 발급을 못 한다(공용 기기에 이전 손님 결과를 열지 않는다)
+        assertCode(mvc.post().uri("/api/participant/compose-jobs/{id}/download", jobId).header(PARTICIPANT, guest).exchange(),
+                403, "PART-006");
+        assertCode(mvc.post().uri("/api/participant/compose-jobs/{id}/result-access", jobId).header(PARTICIPANT, guest).exchange(),
+                403, "PART-006");
 
         JsonNode closed = data(mvc.post().uri("/api/booth/capture-runs/{id}/close", runId).header(BOOTH, boothToken)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"stateVersion\":1}").exchange(), 200);
         assertThat(closed.path("status").asString()).isEqualTo("CLOSED");
         assertThat(closed.path("stateVersion").asInt()).isEqualTo(2);
-        // 닫은 회차의 결과 토큰은 다시 받지 못한다 — 공용 기기의 다음 사람이 앞 손님 사진을 받는 길(2026-11-30 보안 점검)
-        assertCode(mvc.post().uri("/api/booth/capture-runs/{id}/result-access", runId).header(BOOTH, boothToken)
-                .contentType(MediaType.APPLICATION_JSON).content("{\"stateVersion\":2}").exchange(), 404, "GEN-031");
         // 닫은 손님의 세션은 끝났다, 같은 version 으로 다시 닫으면 BOOTH-005
         assertCode(mvc.get().uri("/api/participant/session").header(PARTICIPANT, guest).exchange(), 401, "PART-001");
         assertCode(mvc.post().uri("/api/booth/capture-runs/{id}/close", runId).header(BOOTH, boothToken)
@@ -179,23 +178,47 @@ class BoothFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("부스 세션은 기기의 지금 회차 작업만 본다(R5 L604, O25) — 만료된 회차를 다음 손님이 비우면 떠난 손님의 세션도 끝난다")
-    void boothSeesOnlyCurrentRunJob() {
+    @DisplayName("만료된 회차를 다음 손님이 비우면 떠난 손님의 세션도 끝나고(R5 L223), 화면은 새 회차만 본다(이전 회차의 작업은 current 에 없다)")
+    void expiredRunIsReleasedByNextGuest() {
         String boothToken = data(redeem(boothDeviceService.create(operator.getPublicId(), eventId, "부스").pairingCode()), 200)
                 .path("boothToken").asString();
         String left = nextGuest(boothToken);
         String runId = participant.startRun(left, eventId);
         long jobId = compose(left, runId);
-        assertThat(mvc.get().uri("/api/participant/compose-jobs/{id}", jobId).header(PARTICIPANT, left).exchange()).hasStatus(200);
+        String leftBehind = participant.uploadIntent(left, eventId, runId, 0);
+        assertThat(data(mvc.get().uri("/api/booth/capture-runs/current?version=1").header(BOOTH, boothToken).exchange(), 200)
+                .path("job").path("jobId").asLong()).isEqualTo(jobId);
 
         entityManager.flush();
         jdbcTemplate.update("update capture_run set expires_at = ? where public_id = ?", LocalDateTime.now().minusMinutes(1), runId);
         entityManager.clear();
-        assertThat(mvc.get().uri("/api/participant/compose-jobs/{id}", jobId).header(PARTICIPANT, left).exchange()).hasStatus(404);
+        // 시간이 지난 회차는 지금 회차가 아니다 — 떠난 손님의 작업을 화면에 싣지 않는다
+        assertThat(body(mvc.get().uri("/api/booth/capture-runs/current?version=1").header(BOOTH, boothToken).exchange()).has("data")).isFalse();
 
         String next = nextGuest(boothToken);
-        assertThat(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId).header(PARTICIPANT, next).exchange()).hasStatus(201);
+        String nextRun = participant.startRun(next, eventId);
         assertCode(mvc.get().uri("/api/participant/session").header(PARTICIPANT, left).exchange(), 401, "PART-001");
+        // 떠난 손님이 올리다 만 입력도 함께 치운다, 만료 처리는 DB 에 반영돼 있다
+        assertThat(assetRepository.findByPublicId(leftBehind)).isEmpty();
+        assertThat(jdbcTemplate.queryForObject("select status from capture_run where public_id = ?", String.class, runId)).isEqualTo("EXPIRED");
+        JsonNode current = data(mvc.get().uri("/api/booth/capture-runs/current?version=1").header(BOOTH, boothToken).exchange(), 200);
+        assertThat(current.path("captureRunId").asString()).isEqualTo(nextRun);
+        assertThat(current.has("job")).isFalse();
+    }
+
+    @Test
+    @DisplayName("일시 중지한 행사는 다음 손님 세션을 내주지 않는다(409 EVENT-001) — 다시 열면 내준다")
+    void pausedEventRefusesNextGuest() {
+        String boothToken = data(redeem(boothDeviceService.create(operator.getPublicId(), eventId, "부스").pairingCode()), 200)
+                .path("boothToken").asString();
+        eventService.pause(operator.getPublicId(), eventId);
+
+        assertCode(mvc.post().uri("/api/booth/participant-sessions").header(BOOTH, boothToken).exchange(), 409, "EVENT-001");
+        entityManager.flush();
+        assertThat(jdbcTemplate.queryForObject("select count(*) from participant", Integer.class)).isZero();
+
+        eventService.resume(operator.getPublicId(), eventId);
+        assertThat(nextGuest(boothToken)).isNotBlank();
     }
 
     @Test
@@ -285,7 +308,35 @@ class BoothFlowIntegrationTest {
 
         User stranger = userRepository.save(User.localUser("s@harucut.com", "e", "s"));
         assertThatThrownBy(() -> boothDeviceService.list(stranger.getPublicId(), eventId))
-                .isInstanceOf(BusinessException.class);
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(com.harucut.common.exception.GlobalErrorCode.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("게시 전 행사에 등록한 기기: 연결은 되고 me 는 event 없이 답한다(대기 화면) — 부스를 켜고 게시하면 참가 정보가 실린다")
+    void deviceOnDraftEvent() {
+        String workspaceId = eventSetup.organization(operator, "준비 중인 팀").workspaceId();
+        Long draftFrame = eventSetup.publishedFrame(operator, workspaceId).frameVersionId();
+        var draft = eventService.create(operator.getPublicId(), workspaceId, EventFixtures.settings("준비 중", "booth-draft-" + UUID.randomUUID().toString().substring(0, 8)));
+        BoothDtos.DeviceResponse device = boothDeviceService.create(operator.getPublicId(), draft.eventId(), "미리 놓은 부스");
+        String boothToken = data(redeem(device.pairingCode()), 200).path("boothToken").asString();
+
+        JsonNode waiting = data(mvc.get().uri("/api/booth/me").header(BOOTH, boothToken).exchange(), 200);
+        assertThat(waiting.path("deviceId").asString()).isEqualTo(device.deviceId());
+        assertThat(waiting.path("status").asString()).isEqualTo("ACTIVE");
+        assertThat(waiting.has("event")).isFalse();
+        // 아직 부스 참가를 켜지 않은 초안이다
+        assertCode(mvc.post().uri("/api/booth/participant-sessions").header(BOOTH, boothToken).exchange(), 403, "EVENT-002");
+
+        eventService.patch(operator.getPublicId(), draft.eventId(), new com.harucut.event.dto.EventPatchRequest(draft.settingsVersion(),
+                objectMapper.valueToTree(EventSetup.with(EventFixtures.publishable(draftFrame), "boothEnabled", true))));
+        eventService.publish(operator.getPublicId(), draft.eventId());
+
+        JsonNode ready = data(mvc.get().uri("/api/booth/me").header(BOOTH, boothToken).exchange(), 200);
+        assertThat(ready.path("event").path("eventId").asString()).isEqualTo(draft.eventId());
+        assertThat(ready.path("event").path("boothEnabled").asBoolean()).isTrue();
+        assertThat(data(mvc.post().uri("/api/booth/participant-sessions").header(BOOTH, boothToken).exchange(), 201)
+                .path("participantToken").asString()).isNotBlank();
     }
 
     // ── helpers ──────────────────────────────

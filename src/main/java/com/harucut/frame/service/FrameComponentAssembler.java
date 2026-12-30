@@ -308,7 +308,7 @@ public class FrameComponentAssembler {
         Set<String> keys = new HashSet<>();
         frame.getComponents().forEach(c -> Stream.of(c.getType() == ComponentType.TEXT ? null : c.getSource(), c.getRenderedKey())
                 .filter(Objects::nonNull).map(S3Keys::normalizeManagedKey).forEach(keys::add));
-        if (frame.getBackground() instanceof BackgroundAttributes.Image image && image.key() != null) {
+        if (frame.getBackground() instanceof BackgroundAttributes.Image image) {
             keys.add(image.key());
         }
         keys.add(frame.getPreviewKey());

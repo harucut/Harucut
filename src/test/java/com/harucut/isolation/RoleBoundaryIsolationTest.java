@@ -45,6 +45,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -101,6 +102,9 @@ class RoleBoundaryIsolationTest {
     void oneWorkspace() {
         given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
         given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/get");
+        given(fileStorageService.shortGetUrl(anyString())).willReturn("https://s3/get");
+        given(fileStorageService.shortDownloadUrl(anyString(), anyString())).willReturn("https://s3/download");
+        given(fileStorageService.shortTtl()).willReturn(Duration.ofMinutes(5));
 
         owner = userRepository.save(User.localUser("owner@w.com", "e", "오너"));
         EventSetup.Org w = eventSetup.organization(owner, "웨딩홀W");

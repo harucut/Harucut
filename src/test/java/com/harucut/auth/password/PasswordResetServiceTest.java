@@ -236,6 +236,20 @@ class PasswordResetServiceTest {
             then(refreshTokenService).shouldHaveNoInteractions();
         }
 
+        // 토큰은 이메일 가입 계정에만 발급되지만(verifyResetCode 가 HARUCUT 으로만 찾는다), 쓰는 쪽에서도 한 번 더 거른다
+        @Test
+        @DisplayName("토큰이 소셜 계정에 매핑돼 있으면 AUTH-020 — 비밀번호를 만들지 않고 세션도 끊지 않는다")
+        void rejectsSocialAccount() {
+            User social = UserFixtures.socialUser("user@kakao.com", Provider.KAKAO);
+            given(repository.consumeToken(TOKEN)).willReturn(Optional.of(social.getPublicId()));
+            given(userRepository.findByPublicId(social.getPublicId())).willReturn(Optional.of(social));
+
+            assertCode(() -> service.resetPassword(TOKEN, RAW_PASSWORD), AuthErrorCode.USER_NOT_FOUND);
+
+            assertThat(social.getPassword()).isNull();
+            then(refreshTokenService).shouldHaveNoInteractions();
+        }
+
         private User givenTokenMapsToUser() {
             User user = UserFixtures.localUser(EMAIL, "$2a$04$oldhasholdhasholdhash");
             given(repository.consumeToken(TOKEN)).willReturn(Optional.of(user.getPublicId()));

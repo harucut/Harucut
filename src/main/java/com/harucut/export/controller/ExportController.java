@@ -53,15 +53,6 @@ public class ExportController {
         return Response.ok(exportService.mine(principal.publicId(), eventId));
     }
 
-    @Operation(summary = "묶음 상태")
-    @ApiErrors({"PHOTO-001: 묶음 권한 없음", "GEN-031: 없는 묶음이거나 내 것이 아니다"})
-    @GetMapping("/{exportId}")
-    public Response<ExportDtos.Export> get(@AuthenticationPrincipal AuthenticatedUser principal,
-                                           @Parameter(description = "행사 public id") @PathVariable String eventId,
-                                           @Parameter(description = "묶음 public id") @PathVariable String exportId) {
-        return Response.ok(exportService.get(principal.publicId(), eventId, exportId));
-    }
-
     @Operation(summary = "묶음 받기",
             description = """
                     5분 URL, 파일 이름 「{행사명}-{YYYYMMDD}.zip」(접수 날짜). 받을 때마다 권한·기한·담긴 사진을 다시 본다 —

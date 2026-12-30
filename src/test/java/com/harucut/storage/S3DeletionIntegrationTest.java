@@ -7,6 +7,7 @@ import com.harucut.storage.repository.S3DeletionRepository;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
 import com.harucut.storage.service.S3DeletionAttempt;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -53,6 +54,7 @@ class S3DeletionIntegrationTest {
     @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private S3DeletionAttempt deletionAttempt;
+    @Autowired private MeterRegistry meterRegistry;
 
     @MockitoBean private FileStorageService fileStorageService;
 
@@ -198,7 +200,9 @@ class S3DeletionIntegrationTest {
         transaction.executeWithoutResult(status -> s3Deleter.deleteAfterCommit(List.of(KEY, OTHER)));
         awaitRows(rows -> assertThat(rows).extracting(S3Deletion::getAttempts).containsExactly(1, 1));   // 첫 시도가 둘 다 실패했다
 
+        retrier.run();   // 예약 실행의 입구 — 차례가 안 된 행은 건드리지 않는다
         assertThat(retrier.retryDue().tried()).isZero();   // 아직 다음 시각 전
+        then(fileStorageService).should(times(1)).delete(KEY);
 
         makeDue(KEY);
         makeDue(OTHER);
@@ -209,6 +213,11 @@ class S3DeletionIntegrationTest {
 
         assertThat(result.tried()).isEqualTo(2);
         assertThat(result.deleted()).isEqualTo(1);
+        assertThat(result.pending()).isEqualTo(1);
+        assertThat(result.abandoned()).isZero();
+        // 게이지는 방금 센 값을 든다 — 스크레이프 때 쿼리를 돌리지 않는다
+        assertThat(meterRegistry.get("harucut.s3.deletion.pending").gauge().value()).isEqualTo(1);
+        assertThat(meterRegistry.get("harucut.s3.deletion.abandoned").gauge().value()).isZero();
         assertThat(repository.findAll()).singleElement().satisfies(row -> {
             assertThat(row.getS3Key()).isEqualTo(OTHER);
             assertThat(row.getAttempts()).isEqualTo(2);
@@ -228,9 +237,12 @@ class S3DeletionIntegrationTest {
         S3DeletionRetrier.Result last = retrier.retryDue();
         assertThat(last.abandoned()).isEqualTo(1);
         assertThat(last.pending()).isZero();
+        assertThat(meterRegistry.get("harucut.s3.deletion.abandoned").gauge().value()).isEqualTo(1);
+        assertThat(meterRegistry.get("harucut.s3.deletion.pending").gauge().value()).isZero();
 
         makeDue(KEY);
-        assertThat(retrier.retryDue().tried()).isZero();   // 상한을 넘은 행은 다시 집지 않는다
+        retrier.run();   // 예약 실행의 입구 — 남은 행을 경고만 하고, 상한을 넘은 행은 다시 집지 않는다
+        assertThat(retrier.retryDue().tried()).isZero();
         then(fileStorageService).should(times(2)).delete(KEY);   // 커밋 뒤 1번 + 마지막 재시도 1번
         assertThat(repository.findAll()).extracting(S3Deletion::getAttempts).containsExactly(8);
     }

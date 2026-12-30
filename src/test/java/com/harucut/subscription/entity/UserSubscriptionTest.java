@@ -1,5 +1,7 @@
 package com.harucut.subscription.entity;
 
+import com.harucut.subscription.config.PlanPricingProperties;
+import com.harucut.subscription.enums.SubscriptionSource;
 import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.enums.SubscriptionStatus;
 import org.junit.jupiter.api.DisplayName;
@@ -177,5 +179,53 @@ class UserSubscriptionTest {
             assertThat(subscription.isAutoRenew()).isFalse();
         }
 
+    }
+
+    @Test
+    @DisplayName("activateStore — 같은 출처의 연장은 시작 시각을 남기고, 출처가 바뀌거나 시작이 비어 있으면 새 시작 시각을 쓴다")
+    void activateStoreKeepsStartWithinSameSource() {
+        LocalDateTime t0 = LocalDateTime.of(2026, 7, 1, 0, 0);
+        UserSubscription subscription = UserSubscription.createBasic(1L);
+
+        // 시작이 비어 있다(무료) → 새 시작
+        subscription.activateStore(SubscriptionSource.APP_STORE, PlanTier.PLUS, SubscriptionStatus.ACTIVE, t0, t0.plusMonths(1), true);
+        assertThat(subscription.getCurrentPeriodStart()).isEqualTo(t0);
+
+        // 같은 출처 → 시작은 그대로, 나머지는 모두 덮는다
+        subscription.activateStore(SubscriptionSource.APP_STORE, PlanTier.PRO, SubscriptionStatus.CANCELED, t0.plusDays(10), t0.plusMonths(2), false);
+        assertThat(subscription.getCurrentPeriodStart()).isEqualTo(t0);
+        assertThat(subscription.getPlanTier()).isEqualTo(PlanTier.PRO);
+        assertThat(subscription.getSubscriptionStatus()).isEqualTo(SubscriptionStatus.CANCELED);
+        assertThat(subscription.getCurrentPeriodEnd()).isEqualTo(t0.plusMonths(2));
+        assertThat(subscription.isAutoRenew()).isFalse();
+
+        // 다른 출처 → 새 시작
+        subscription.activateStore(SubscriptionSource.PLAY_STORE, PlanTier.PLUS, SubscriptionStatus.ACTIVE, t0.plusDays(20), t0.plusMonths(3), true);
+        assertThat(subscription.getCurrentPeriodStart()).isEqualTo(t0.plusDays(20));
+        assertThat(subscription.getSource()).isEqualTo(SubscriptionSource.PLAY_STORE);
+
+        // 같은 출처인데 시작이 비어 있는 행(옛 데이터) → 새 시작
+        org.springframework.test.util.ReflectionTestUtils.setField(subscription, "currentPeriodStart", null);
+        subscription.activateStore(SubscriptionSource.PLAY_STORE, PlanTier.PLUS, SubscriptionStatus.ACTIVE, t0.plusDays(30), t0.plusMonths(3), true);
+        assertThat(subscription.getCurrentPeriodStart()).isEqualTo(t0.plusDays(30));
+    }
+
+    @Test
+    @DisplayName("출처가 스토어인가 — 앱스토어·플레이만 참, 웹과 출처 없음(null)은 거짓")
+    void isStore() {
+        assertThat(SubscriptionSource.isStore(SubscriptionSource.APP_STORE)).isTrue();
+        assertThat(SubscriptionSource.isStore(SubscriptionSource.PLAY_STORE)).isTrue();
+        assertThat(SubscriptionSource.isStore(SubscriptionSource.WEB)).isFalse();
+        assertThat(SubscriptionSource.isStore(null)).isFalse();
+    }
+
+    @Test
+    @DisplayName("요금제 가격 — 등급마다 제 값을 돌려준다")
+    void priceOf() {
+        PlanPricingProperties pricing = new PlanPricingProperties(1, 3900, 9900);
+
+        assertThat(pricing.priceOf(PlanTier.BASIC)).isEqualTo(1);
+        assertThat(pricing.priceOf(PlanTier.PLUS)).isEqualTo(3900);
+        assertThat(pricing.priceOf(PlanTier.PRO)).isEqualTo(9900);
     }
 }

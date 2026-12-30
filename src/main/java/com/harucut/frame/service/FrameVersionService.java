@@ -23,7 +23,6 @@ import com.harucut.frame.repository.FrameRepository;
 import com.harucut.frame.repository.FrameVersionAssetRepository;
 import com.harucut.frame.repository.FrameVersionRepository;
 import com.harucut.frame.version.FrameSpecV2;
-import com.harucut.storage.config.StorageProperties;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.user.entity.User;
@@ -73,7 +72,6 @@ public class FrameVersionService {
     private final WorkspaceService workspaceService;
     private final UserRepository userRepository;
     private final FileStorageService fileStorageService;
-    private final StorageProperties storageProperties;
     private final ObjectMapper objectMapper;
     private final AuditLogService auditLogService;
     private final Clock clock;
@@ -211,15 +209,6 @@ public class FrameVersionService {
                 .toList();
     }
 
-    /**
-     * 행사 참가자용 — 소유권을 묻지 않는다. 호출자가 "이 회차의 경험 버전이 이 발행본을 제공하는가"를 이미 확인했다.
-     */
-    @Transactional(readOnly = true)
-    public FrameVersionResponse view(Long frameVersionId) {
-        FrameVersion version = versionById(frameVersionId);
-        return FrameVersionResponse.full(version, withUrls(objectMapper.readValue(version.getSpecJson(), FrameSpecV2.class)));
-    }
-
     private FrameVersionResponse doPublish(Frame frame, Publisher publisher) {
         frameComponentAssembler.assertComposable(frame);
         Map<Long, Asset> referenced = new LinkedHashMap<>();
@@ -333,18 +322,9 @@ public class FrameVersionService {
         return asset;
     }
 
-    private FrameSpecV2 withUrls(FrameSpecV2 spec) {
-        List<String> publicIds = new ArrayList<>();
-        if (spec.background() instanceof BackgroundAttributes.Image image && image.assetId() != null) {
-            publicIds.add(image.assetId());
-        }
-        spec.layers().forEach(layer -> publicIds.add(layer.assetId()));
-        return withUrls(spec, assetRepository.findAllByPublicIdIn(publicIds));
-    }
-
     private FrameSpecV2 withUrls(FrameSpecV2 spec, Collection<Asset> assets) {
         Map<String, String> keyByPublicId = assets.stream()
-                .collect(Collectors.toMap(Asset::getPublicId, Asset::getS3Key, (a, b) -> a));
+                .collect(Collectors.toMap(Asset::getPublicId, Asset::getS3Key));
         BackgroundAttributes background = spec.background() instanceof BackgroundAttributes.Image image
                 ? image.withUrl(presign(image.key()))
                 : spec.background();
@@ -355,7 +335,7 @@ public class FrameVersionService {
     }
 
     private String presign(String key) {
-        return key == null ? null : fileStorageService.generatePresignedGetUrl(key, storageProperties.download().getTtl());
+        return key == null ? null : fileStorageService.shortGetUrl(key);
     }
 
     // 프레임 행의 카운터를 +1 한 값. 카운터가 생기기 전(배포 전후)에 매긴 번호가 더 크면 그 다음 번호로 카운터를 올린다

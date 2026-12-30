@@ -60,7 +60,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /*
  * 참가자 자유 문구(R5 D06) — 주최자 설정 → 공개 조회 → 서버 렌더 미리보기 → 합성(서버가 구운 PNG 를 TEXT_RENDER 로 기록·맨 위 레이어)
- * → 재생 대조 → 확정 때 PNG 정리 예약. S3 와 빈도 제한만 가짜다(ParticipantFlowIntegrationTest 와 같은 컨텍스트).
+ * → 재생 대조 → 확정 때 PNG 정리 예약. S3 와 빈도 제한만 가짜다(BoothFlowIntegrationTest·ParticipantRulesIntegrationTest 와 같은 컨텍스트).
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -246,7 +246,8 @@ class FreeTextIntegrationTest {
 
         patch(Map.of("theme", Map.of("branding", Map.of("outputLogo", "ORGANIZER_LOGO"))));
         assertThatThrownBy(() -> eventService.publish(operator.getPublicId(), eventId))
-                .isInstanceOf(BusinessException.class);
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(com.harucut.event.exception.EventErrorCode.PUBLISH_INVALID);
 
         patch(Map.of("freeText", FREE_TEXT,
                 "theme", Map.of("logoAssetId", logo.getPublicId(), "branding", Map.of("outputLogo", "ORGANIZER_LOGO"))));

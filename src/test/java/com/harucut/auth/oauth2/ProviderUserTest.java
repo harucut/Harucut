@@ -143,6 +143,13 @@ class ProviderUserTest {
                     .isEqualTo("a".repeat(20));
         }
 
+        @Test
+        @DisplayName("이메일에 @ 가 없거나 맨 앞이면 이메일 전체를 쓴다")
+        void emailWithoutLocalPart() {
+            assertThat(username(null, "no-at-sign")).isEqualTo("no-at-sign");
+            assertThat(username(null, "@kakao.com")).isEqualTo("@kakao.com");
+        }
+
         private String username(String nickname, String email) {
             return new ProviderUser(Provider.GOOGLE, "provider-id", email, nickname).username();
         }

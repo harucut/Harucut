@@ -141,6 +141,56 @@ class SecurityFilterChainTest extends SecurityBeansMockSupport {
     }
 
     @Nested
+    @DisplayName("토큰으로 치지 않는 값")
+    class NotAToken {
+
+        @Test
+        @DisplayName("Bearer 가 아닌 Authorization 헤더는 토큰이 없는 것이다 — 401 AUTH-010")
+        void nonBearerHeader() {
+            assertUnauthenticated(mockMvc.get().uri(PROTECTED_URI)
+                    .header(HttpHeaders.AUTHORIZATION, "Basic " + accessToken(activeUser())));
+            // 접두사는 대소문자·공백까지 그대로여야 한다
+            assertUnauthenticated(mockMvc.get().uri(PROTECTED_URI)
+                    .header(HttpHeaders.AUTHORIZATION, "bearer " + accessToken(activeUser())));
+        }
+
+        @Test
+        @DisplayName("Bearer 뒤가 비었으면 토큰이 없는 것이다 — AUTH-011 이 아니라 AUTH-010")
+        void emptyBearer() {
+            assertUnauthenticated(mockMvc.get().uri(PROTECTED_URI).header(HttpHeaders.AUTHORIZATION, "Bearer    "));
+        }
+
+        @Test
+        @DisplayName("값이 빈 accessToken 쿠키는 건너뛴다 — 같은 이름의 다음 쿠키나 Authorization 헤더를 쓴다")
+        void blankCookieIsSkipped() {
+            User user = activeUser();
+
+            assertThat(mockMvc.get().uri(PROTECTED_URI)
+                    .cookie(accessCookie(""), accessCookie(accessToken(user))))
+                    .hasStatusOk();
+            assertThat(mockMvc.get().uri(PROTECTED_URI)
+                    .cookie(accessCookie(""))
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken(user)))
+                    .hasStatusOk();
+            assertUnauthenticated(mockMvc.get().uri(PROTECTED_URI).cookie(accessCookie("")));
+        }
+
+        @Test
+        @DisplayName("다른 이름의 쿠키만 있으면 토큰이 없는 것이다")
+        void otherCookiesOnly() {
+            assertUnauthenticated(mockMvc.get().uri(PROTECTED_URI)
+                    .cookie(new Cookie("refreshToken", accessToken(activeUser()))));
+        }
+
+        private void assertUnauthenticated(MockMvcTester.MockMvcRequestBuilder request) {
+            assertThat(request)
+                    .hasStatus(HttpStatus.UNAUTHORIZED)
+                    .bodyJson()
+                    .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("AUTH-010"));
+        }
+    }
+
+    @Nested
     @DisplayName("@PreAuthorize 인가")
     class MethodSecurity {
 

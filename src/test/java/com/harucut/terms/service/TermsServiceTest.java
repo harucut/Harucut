@@ -211,6 +211,21 @@ class TermsServiceTest {
             then(termsAgreementHistoryRepository).shouldHaveNoInteractions();
         }
 
+        @Test
+        @DisplayName("상한(20개)까지는 항목 수로 막지 않는다 — 약관을 찾는 단계로 넘어간다")
+        void acceptsItemsUpToLimit() {
+            stubUser();
+            List<AgreementItem> atLimit = IntStream.range(0, TermsService.MAX_AGREEMENT_ITEMS)
+                    .mapToObj(i -> new AgreementItem("code-" + i, true)).toList();
+            given(termsRepository.findByCodeAndActiveTrue("code-0")).willReturn(Optional.empty());
+
+            assertThat(atLimit).hasSize(20);
+            assertThatThrownBy(() -> termsService.agree(PUBLIC_ID, atLimit))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(TermsErrorCode.TERMS_NOT_FOUND);
+        }
+
         // Codex 리뷰 #78 — 콜레이션이 같다고 보는 코드(대소문자·악센트)는 같은 약관이다. 글자가 아니라 찾아낸 약관으로 견준다
         @Test
         @DisplayName("다른 글자의 코드라도 같은 약관으로 찾아지면 GEN-002 이고 아무것도 저장하지 않는다")
@@ -255,6 +270,23 @@ class TermsServiceTest {
                     .isInstanceOf(BusinessException.class)
                     .extracting("errorCode")
                     .isEqualTo(TermsErrorCode.REQUIRED_TERMS_CANNOT_WITHDRAW);
+
+            then(termsAgreementRepository).shouldHaveNoInteractions();
+            then(termsAgreementHistoryRepository).shouldHaveNoInteractions();
+        }
+
+        @Test
+        @DisplayName("활성 약관인데 현재 버전 포인터가 없으면 TERMS-001이고 동의도 이력도 저장되지 않는다")
+        void missingCurrentVersion() {
+            stubUser();
+            Terms tos = TermsFixtures.terms(1L, "tos", true);
+            given(termsRepository.findByCodeAndActiveTrue("tos")).willReturn(Optional.of(tos));
+            given(currentTermsVersionRepository.findByTermsId(1L)).willReturn(Optional.empty());
+
+            assertThatThrownBy(() -> termsService.agree(PUBLIC_ID, List.of(new AgreementItem("tos", true))))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(TermsErrorCode.TERMS_NOT_FOUND);
 
             then(termsAgreementRepository).shouldHaveNoInteractions();
             then(termsAgreementHistoryRepository).shouldHaveNoInteractions();

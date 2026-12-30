@@ -22,7 +22,17 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.core.ResponseBytes;
+import software.amazon.awssdk.core.ResponseInputStream;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest;
+import software.amazon.awssdk.services.s3.model.CreateMultipartUploadResponse;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.UploadPartRequest;
+import software.amazon.awssdk.services.s3.model.UploadPartResponse;
 import software.amazon.awssdk.services.s3.model.ChecksumMode;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
@@ -31,9 +41,12 @@ import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -242,6 +255,28 @@ class FileStorageServiceTest {
             assertThat(dispositionOf(url)).isEqualTo(ContentDispositions.attachment("a1b2c3.png"));
         }
 
+        @Test
+        @DisplayName("공백뿐인 파일명도 없는 것으로 본다. key 에 폴더가 없으면 key 전체가, / 로 끝나면 key 전체가 이름이다")
+        void filenameFallbackEdges() {
+            assertThat(dispositionOf(service.generatePresignedDownloadUrl(KEY, "   ")))
+                    .isEqualTo(ContentDispositions.attachment("a1b2c3.png"));
+            assertThat(dispositionOf(service.generatePresignedDownloadUrl("plain.png", null)))
+                    .isEqualTo(ContentDispositions.attachment("plain.png"));
+            assertThat(dispositionOf(service.generatePresignedDownloadUrl("uploads/folder/", null)))
+                    .isEqualTo(ContentDispositions.attachment("uploads/folder/"));
+            assertThat(dispositionOf(service.generatePresignedDownloadUrl("uploads/x", null)))
+                    .isEqualTo(ContentDispositions.attachment("x"));
+            assertThat(dispositionOf(service.generatePresignedDownloadUrl("/rooted.png", null)))
+                    .isEqualTo(ContentDispositions.attachment("rooted.png"));
+        }
+
+        @Test
+        @DisplayName("24시간 판은 24시간으로 서명한다")
+        void defaultVariantSigns24Hours() {
+            assertThat(service.generatePresignedDownloadUrl(KEY, "a.png")).contains(BUCKET).contains(KEY)
+                    .contains("X-Amz-Expires=86400");
+        }
+
         // 수명을 받는 판은 24시간 판과 동작이 다르다 — 응답 Content-Type 을 강제하지 않고 이름 폴백도 없다
         @Test
         @DisplayName("수명을 받는 판: 요청한 TTL·attachment 이름으로 서명하고 응답 Content-Type 은 강제하지 않는다")
@@ -289,6 +324,75 @@ class FileStorageServiceTest {
             then(s3Client).should().deleteObject(captor.capture());
             assertThat(captor.getValue().bucket()).isEqualTo(BUCKET);
             assertThat(captor.getValue().key()).isEqualTo(KEY);
+        }
+    }
+
+    // 서버가 바이트를 직접 읽고 쓰는 길 — 묶음(ZIP) 만들기, 자산 검증, 참가자 문구 PNG. 다른 시험은 FileStorageService 를 목으로 둔다
+    @Nested
+    @DisplayName("바이트 읽기·쓰기")
+    class Bytes {
+
+        @Test
+        @DisplayName("openStream·downloadBytes 는 버킷·key 로 GET 한다")
+        void reads() throws Exception {
+            byte[] body = "jpeg-bytes".getBytes(StandardCharsets.UTF_8);
+            given(s3Client.getObject(any(GetObjectRequest.class))).willReturn(new ResponseInputStream<>(
+                    GetObjectResponse.builder().build(), new ByteArrayInputStream(body)));
+            given(s3Client.getObjectAsBytes(any(GetObjectRequest.class)))
+                    .willReturn(ResponseBytes.fromByteArray(GetObjectResponse.builder().build(), body));
+
+            try (InputStream in = service.openStream(KEY)) {
+                assertThat(in.readAllBytes()).isEqualTo(body);
+            }
+            assertThat(service.downloadBytes(KEY)).isEqualTo(body);
+
+            ArgumentCaptor<GetObjectRequest> stream = ArgumentCaptor.captor();
+            then(s3Client).should().getObject(stream.capture());
+            ArgumentCaptor<GetObjectRequest> bytes = ArgumentCaptor.captor();
+            then(s3Client).should().getObjectAsBytes(bytes.capture());
+            assertThat(List.of(stream.getValue(), bytes.getValue()))
+                    .allSatisfy(request -> {
+                        assertThat(request.bucket()).isEqualTo(BUCKET);
+                        assertThat(request.key()).isEqualTo(KEY);
+                    });
+        }
+
+        @Test
+        @DisplayName("uploadBytes 는 버킷·key·Content-Type 으로 그 바이트를 PUT 한다")
+        void uploads() throws Exception {
+            byte[] png = {1, 2, 3, 4};
+
+            service.uploadBytes(KEY, png, "image/png");
+
+            ArgumentCaptor<PutObjectRequest> request = ArgumentCaptor.captor();
+            ArgumentCaptor<RequestBody> body = ArgumentCaptor.captor();
+            then(s3Client).should().putObject(request.capture(), body.capture());
+            assertThat(request.getValue().bucket()).isEqualTo(BUCKET);
+            assertThat(request.getValue().key()).isEqualTo(KEY);
+            assertThat(request.getValue().contentType()).isEqualTo("image/png");
+            assertThat(body.getValue().contentStreamProvider().newStream().readAllBytes()).isEqualTo(png);
+        }
+
+        @Test
+        @DisplayName("openMultipartUpload 는 버킷·key·Content-Type 으로 multipart 업로드를 열고 8MB 파트로 흘려 올린다")
+        void opensMultipart() throws Exception {
+            given(s3Client.createMultipartUpload(any(CreateMultipartUploadRequest.class)))
+                    .willReturn(CreateMultipartUploadResponse.builder().uploadId("up-1").build());
+            given(s3Client.uploadPart(any(UploadPartRequest.class), any(RequestBody.class)))
+                    .willReturn(UploadPartResponse.builder().eTag("etag").build());
+
+            try (S3MultipartOutputStream out = service.openMultipartUpload("uploads/events/1/exports/a.zip", "application/zip")) {
+                out.write(new byte[S3MultipartOutputStream.PART_SIZE + 1]);
+            }
+
+            ArgumentCaptor<CreateMultipartUploadRequest> create = ArgumentCaptor.captor();
+            then(s3Client).should().createMultipartUpload(create.capture());
+            assertThat(create.getValue().bucket()).isEqualTo(BUCKET);
+            assertThat(create.getValue().key()).isEqualTo("uploads/events/1/exports/a.zip");
+            assertThat(create.getValue().contentType()).isEqualTo("application/zip");
+            // 8MB + 1바이트 → 파트 둘
+            then(s3Client).should(times(2)).uploadPart(any(UploadPartRequest.class), any(RequestBody.class));
+            assertThat(S3MultipartOutputStream.PART_SIZE).isEqualTo(8 * 1024 * 1024);
         }
     }
 

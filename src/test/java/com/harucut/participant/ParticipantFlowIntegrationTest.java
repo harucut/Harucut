@@ -150,9 +150,6 @@ class ParticipantFlowIntegrationTest {
         String runId = data(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId)
                 .header(TOKEN_HEADER, token).exchange(), 201).path("captureRunId").asString();
 
-        ok(mvc.get().uri("/api/participant/events/{id}/frame-versions/{fv}?captureRunId={run}", eventId, frameVersionId, runId)
-                .header(TOKEN_HEADER, token).exchange());
-
         List<String> assetIds = new ArrayList<>();
         for (int slot = 0; slot < 4; slot++) {
             String assetId = data(post("/api/participant/events/" + eventId + "/upload-intents", token,
@@ -355,6 +352,28 @@ class ParticipantFlowIntegrationTest {
     }
 
     @Test
+    @DisplayName("이용권의 화이트라벨 기능이 회수돼도 새 회차를 막는다(ENT-004) — 디자인을 바꾸지 않은 행사여도, 기능이 돌아오면 다시 열린다")
+    void revokedWhiteLabelBlocksNewRun() throws Exception {
+        willReturn(true).given(eventFeatures).allows(any(), eq(Feature.WHITE_LABEL));
+        entityManager.flush();
+        Integer version = jdbcTemplate.queryForObject("select settings_version from event where public_id = ?", Integer.class, eventId);
+        eventService.patch(operatorPublicId, eventId, new EventPatchRequest(version, objectMapper.valueToTree(Map.of(
+                "theme", Map.of("branding", Map.of("hideHarucutBranding", true))))));
+        eventService.publish(operatorPublicId, eventId);
+        String token = activeParticipant();
+        run(token);
+
+        // 디자인 기능(CUSTOM_THEME)이 없어도 이 행사는 색·글꼴을 바꾸지 않아 상관없다 — 화이트라벨만 본다
+        willReturn(false).given(eventFeatures).allows(any(), eq(Feature.CUSTOM_THEME));
+        run(token);
+        willReturn(false).given(eventFeatures).allows(any(), eq(Feature.WHITE_LABEL));
+        assertCode(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId).header(TOKEN_HEADER, token).exchange(), 403, "ENT-004");
+
+        willReturn(true).given(eventFeatures).allows(any(), eq(Feature.WHITE_LABEL));
+        run(token);
+    }
+
+    @Test
     @DisplayName("저장소에서 사라진 입력으로는 합성을 접수하지 않는다(R5 L552·L680) — 사용량을 예약하지 않고 PART-005")
     void missingObjectIsNotAccepted() throws Exception {
         String token = activeParticipant();
@@ -392,7 +411,7 @@ class ParticipantFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("프레임 긴급 회수(R5 L297·L302, F32) — 공개 목록에서 빠지고 발행본 조회·합성 접수는 PART-004, 대체 프레임 없음. 접수한 작업은 그대로 끝나고, 해제하면 다시 된다")
+    @DisplayName("프레임 긴급 회수(R5 L297·L302, F32) — 공개 목록에서 빠지고 합성 접수는 PART-004, 대체 프레임 없음. 접수한 작업은 그대로 끝나고, 해제하면 다시 된다")
     void revokedFrameVersion() throws Exception {
         String token = activeParticipant();
         String runId = run(token);
@@ -403,8 +422,6 @@ class ParticipantFlowIntegrationTest {
         assertThat(frameVersionService.revoke(operatorPublicId, frameId, 1, "저작권 문의").revokedReason()).isEqualTo("저작권 문의");
 
         assertThat(ok(mvc.get().uri("/api/public/events/{slug}", slug).exchange()).path("frames")).isEmpty();
-        assertCode(mvc.get().uri("/api/participant/events/{id}/frame-versions/{fv}?captureRunId={run}", eventId, frameVersionId, runId)
-                .header(TOKEN_HEADER, token).exchange(), 403, "PART-004");
         assertCode(post("/api/participant/events/" + eventId + "/compose-jobs", token, blocked), 403, "PART-004");
 
         // 이미 접수한 작업: 같은 요청을 다시 보내도 같은 작업이고, 끝까지 간다
@@ -526,12 +543,11 @@ class ParticipantFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("게시 전·없는 slug 는 404, BOOTH 채널은 세션 발급 경로에서 받지 않는다")
+    @DisplayName("없는 slug 는 404, BOOTH 채널은 세션 발급 경로에서 받지 않는다(403 EVENT-002)")
     void publicEventGuards() {
         assertThat(mvc.get().uri("/api/public/events/{slug}", "no-such-event").exchange()).hasStatus(404);
-        assertThat(mvc.post().uri("/api/public/events/{slug}/sessions", slug)
-                .contentType(MediaType.APPLICATION_JSON).content("{\"channel\":\"BOOTH\"}").exchange())
-                .hasStatus4xxClientError();
+        assertCode(mvc.post().uri("/api/public/events/{slug}/sessions", slug)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"channel\":\"BOOTH\"}").exchange(), 403, "EVENT-002");
     }
 
     // ── helpers ──────────────────────────────

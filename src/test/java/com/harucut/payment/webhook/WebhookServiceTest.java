@@ -76,4 +76,28 @@ class WebhookServiceTest {
         then(receiptRepository).should().recordOnce(any(), eq("portone"), eq("msg_2"), eq("BillingKey.Issued"));
         then(receiptRepository).should(org.mockito.Mockito.never()).recordOnce(any(), eq("mock"), isNull(), any());
     }
+
+    @Test
+    @DisplayName("수신 기록의 이벤트 종류는 60자까지만 남긴다, JSON 이 아닌 본문은 종류 없이(null) 기록한다")
+    void recordsTruncatedOrMissingType() {
+        String longType = "Transaction." + "A".repeat(60);
+        assertThat(service.handle("portone", "msg_1", "{\"type\":\"" + longType + "\"}")).isTrue();
+        then(receiptRepository).should().recordOnce(any(), eq("portone"), eq("msg_1"), eq(longType.substring(0, 60)));
+
+        assertThat(service.handle("portone", "msg_2", "not json")).isTrue();
+        then(receiptRepository).should().recordOnce(any(), eq("portone"), eq("msg_2"), isNull());
+        then(contractRepository).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("대조는 portone 의 Transaction.* 이벤트에 paymentId 가 있을 때만 — 다른 제공자의 같은 본문·paymentId 없는 이벤트는 계약을 찾지 않는다")
+    void verifiesOnlyPortOneTransactionsWithPaymentId() {
+        assertThat(service.handle("mock", "msg_1", PAID)).isTrue();
+        assertThat(service.handle("portone", "msg_2", "{\"type\":\"Transaction.Paid\",\"data\":{}}")).isTrue();
+        assertThat(service.handle("portone", "msg_3", "{\"data\":{\"paymentId\":\"pay-1\"}}")).isTrue();
+
+        then(contractRepository).shouldHaveNoInteractions();
+        then(paymentVerifier).shouldHaveNoInteractions();
+        then(receiptRepository).should().recordOnce(any(), eq("mock"), eq("msg_1"), eq("Transaction.Paid"));
+    }
 }

@@ -3,6 +3,8 @@ package com.harucut.frame.service;
 import com.harucut.asset.entity.Asset;
 import com.harucut.asset.enums.AssetPurpose;
 import com.harucut.common.exception.BusinessException;
+import com.harucut.common.exception.GlobalErrorCode;
+import com.harucut.frame.cell.PhotoCell;
 import com.harucut.frame.attributes.BackgroundAttributes;
 import com.harucut.frame.config.FrameLimitsProperties;
 import com.harucut.frame.dto.FrameCreateRequest;
@@ -36,6 +38,7 @@ import java.util.Set;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
@@ -179,6 +182,128 @@ class FrameComponentAssemblerTest {
             List<FrameComponent> components = assembleComponents(List.of(request));
 
             assertThat(components.get(0).getRenderedKey()).isNull();
+            // 빈 값은 key 로 다루지 않는다 — 정규화도, 자산 조회도 하지 않는다
+            then(frameAssetManager).should(never()).normalizeImageKey(eq("  "), any());
+            then(frameAssetResolver).should(never()).findByKey(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("TEXT 는 assetId 를 보내도 자산으로 묶지 않는다 — source 는 글자 내용이다")
+        void textIgnoresAssetId() {
+            given(frameAssetManager.normalizeSource(eq(ComponentType.TEXT), eq("봄"), any())).willReturn("봄");
+            FrameCreateRequest.ComponentRequest request = new FrameCreateRequest.ComponentRequest(
+                    null, ComponentType.TEXT, "봄", null, 0.0, 0.0, 10.0, 10.0, 1.0, 0.0, 1, null, "As7", null, null);
+
+            FrameComponent component = assembleComponents(List.of(request)).get(0);
+
+            assertThat(component.getSource()).isEqualTo("봄");
+            assertThat(component.getAssetId()).isNull();
+            then(frameAssetResolver).should(never()).require(any(), any(), any());
+        }
+    }
+
+    @Nested
+    @DisplayName("상한의 경계와 상한 검사가 세는 것")
+    class Limits {
+
+        @Test
+        @DisplayName("레이어는 상한(40)까지 받는다")
+        void exactlyMaxLayersPass() {
+            given(frameAssetManager.normalizeSource(eq(ComponentType.TEXT), anyString(), any()))
+                    .willAnswer(invocation -> invocation.getArgument(1));
+            List<FrameCreateRequest.ComponentRequest> max = IntStream.range(0, 40)
+                    .mapToObj(i -> new FrameCreateRequest.ComponentRequest(null, ComponentType.TEXT, "t" + i,
+                            null, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, i, null))
+                    .toList();
+
+            assertThat(assembleComponents(max)).hasSize(40);
+        }
+
+        @Test
+        @DisplayName("합성 스펙 글자 수가 상한과 같으면 받고, 한 글자라도 넘으면 FRAME-004")
+        void specSizeBoundary() {
+            // 단색 배경·레이어 없음이 직렬화되는 길이(키 순서와 무관)
+            int chars = JsonMapper.builder().build().writeValueAsString(
+                    Map.of("background", new BackgroundAttributes.Color("#FFFFFF"), "layers", List.of())).length();
+            lenient().when(frameAssetManager.normalizeImageKey(eq(PREVIEW_KEY), any())).thenReturn(PREVIEW_KEY);
+            FrameCreateRequest request = new FrameCreateRequest("제목", null, PREVIEW_KEY, FrameType.CLASSIC,
+                    null, null, new BackgroundAttributes.Color("#FFFFFF"), null, List.of());
+
+            assertThat(assemblerWith(new FrameLimitsProperties(40, chars, 200, 150_000_000L))
+                    .assembleOwned(owner, request, null).getPreviewKey()).isEqualTo(PREVIEW_KEY);
+            assertThatThrownBy(() -> assemblerWith(new FrameLimitsProperties(40, chars - 1, 200, 150_000_000L))
+                    .assembleOwned(owner, request, null))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(FrameErrorCode.SPEC_TOO_LARGE);
+        }
+
+        @Test
+        @DisplayName("픽셀 합이 상한과 같으면 받는다")
+        void pixelSumAtLimitPasses() {
+            given(frameAssetResolver.totalPixels(anyCollection())).willReturn(150_000_000L);
+
+            assertThatCode(() -> assembler.assertComposable(colorFrame())).doesNotThrowAnyException();
+        }
+
+        @Test
+        @DisplayName("픽셀 합은 PHOTO·STICKER 의 source, TEXT 의 구운 PNG key, 배경 이미지 key 로 묻는다 — 굽지 않은 TEXT 는 빠진다")
+        void pixelSumCountsImageKeys() {
+            Frame frame = Frame.system("제목", "설명", PREVIEW_KEY, FrameType.CLASSIC,
+                    ComposeFixtures.imageBackground(BG_KEY, 0.8));
+            frame.addComponent(component(ComponentType.PHOTO, PHOTO_KEY));
+            frame.addComponent(component(ComponentType.STICKER, STICKER_KEY));
+            frame.addComponent(textComponent("봄 여행", RENDERED_KEY));
+            frame.addComponent(textComponent("안 구운 텍스트", null));
+
+            assembler.assertComposable(frame);
+
+            then(frameAssetResolver).should().totalPixels(List.of(PHOTO_KEY, STICKER_KEY, RENDERED_KEY, BG_KEY));
+        }
+
+        @Test
+        @DisplayName("수정도 생성과 같은 상한을 본다 — 스펙이 넘치면 FRAME-004 이고 프레임은 그대로, 아무것도 지우지 않는다")
+        void replaceContentChecksLimits() {
+            FrameComponentAssembler tight = assemblerWith(new FrameLimitsProperties(40, 300, 200, 150_000_000L));
+            given(frameAssetManager.normalizeSource(any(), anyString(), any()))
+                    .willAnswer(invocation -> invocation.getArgument(1));
+            Frame frame = Frame.owned(owner, "옛 제목", "설명", PREVIEW_KEY, FrameType.CLASSIC,
+                    new BackgroundAttributes.Color("#FFE4E1"));
+            frame.addComponent(component(ComponentType.PHOTO, "uploads/old1.png"));
+            List<FrameCreateRequest.ComponentRequest> layers = IntStream.range(0, 5)
+                    .mapToObj(i -> new FrameCreateRequest.ComponentRequest(null, ComponentType.PHOTO,
+                            PHOTO_KEY, null, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, i, null))
+                    .toList();
+            FrameCreateRequest request = new FrameCreateRequest("새 제목", null, PREVIEW_KEY, FrameType.CLASSIC,
+                    null, null, new BackgroundAttributes.Color("#FFFFFF"), null, layers);
+
+            assertThatThrownBy(() -> tight.replaceContent(frame, request, owner))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(FrameErrorCode.SPEC_TOO_LARGE);
+
+            assertThat(frame.getTitle()).isEqualTo("옛 제목");
+            assertThat(frame.getComponents()).extracting(FrameComponent::getSource).containsExactly("uploads/old1.png");
+            then(frameAssetManager).should(never()).deleteAfterCommit(any());
+        }
+
+        @Test
+        @DisplayName("수정도 자유 칸을 검증한다 — 3칸이면 GEN-002 이고 프레임은 그대로다")
+        void replaceContentValidatesCells() {
+            lenient().when(frameAssetManager.normalizeImageKey(eq(PREVIEW_KEY), any())).thenReturn(PREVIEW_KEY);
+            Frame frame = Frame.owned(owner, "옛 제목", "설명", PREVIEW_KEY, FrameType.CLASSIC,
+                    new BackgroundAttributes.Color("#FFE4E1"));
+            PhotoCell.Shape rect = new PhotoCell.Shape(PhotoCell.ShapeType.RECT, null, null);
+            FrameCreateRequest request = new FrameCreateRequest("새 제목", null, PREVIEW_KEY, FrameType.CLASSIC,
+                    null, null, new BackgroundAttributes.Color("#FFFFFF"), null, null, null, null,
+                    List.of(new PhotoCell(150, 200, 1700, 1200, 0, rect, 0),
+                            new PhotoCell(150, 1480, 1700, 1200, 0, rect, 1),
+                            new PhotoCell(150, 2760, 1700, 1200, 0, rect, 2)));
+
+            assertThatThrownBy(() -> assembler.replaceContent(frame, request, owner))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+
+            assertThat(frame.getTitle()).isEqualTo("옛 제목");
+            assertThat(frame.getPhotoCells()).isNull();
         }
     }
 
@@ -333,7 +458,8 @@ class FrameComponentAssemblerTest {
         void responseCarriesNewFields() {
             given(frameAssetManager.resolveImageSource(anyString())).willAnswer(i -> "url:" + i.getArgument(0));
             given(frameAssetManager.resolveSource(any(), anyString())).willAnswer(i -> i.getArgument(1));
-            given(frameAssetResolver.publicIds(any())).willReturn(Map.of(7L, "As7", 8L, "As8"));
+            // 컴포넌트가 가진 자산 id(source·구운 PNG 둘 다)를 모아 한 번에 묻는다
+            given(frameAssetResolver.publicIds(Set.of(7L, 8L))).willReturn(Map.of(7L, "As7", 8L, "As8"));
             Frame frame = colorFrame();
             frame.addComponent(FrameComponent.builder().source(STICKER_KEY).type(ComponentType.STICKER)
                     .assetId(7L).locked(true).build());

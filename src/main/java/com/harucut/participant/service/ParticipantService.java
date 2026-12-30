@@ -3,7 +3,6 @@ package com.harucut.participant.service;
 import com.harucut.media.enums.ComposeStatus;
 import com.harucut.entitlement.enums.Feature;
 import com.harucut.common.utils.Times;
-import java.util.Optional;
 import com.harucut.entitlement.exception.EntitlementErrorCode;
 import com.harucut.event.service.EventFeatures;
 import com.harucut.event.service.ThemeResolver;
@@ -24,11 +23,8 @@ import com.harucut.event.exception.EventErrorCode;
 import com.harucut.event.repository.EventExperienceVersionRepository;
 import com.harucut.event.repository.EventFrameRepository;
 import com.harucut.event.repository.EventRepository;
-import com.harucut.frame.dto.FrameVersionResponse;
 import com.harucut.frame.entity.FrameVersion;
 import com.harucut.frame.repository.FrameVersionRepository;
-import com.harucut.frame.service.FrameVersionService;
-import com.harucut.media.dto.ComposeJobResponse;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.participant.config.ParticipationProperties;
@@ -87,7 +83,6 @@ public class ParticipantService {
     private final CaptureRunRepository captureRunRepository;
     private final ComposeJobRepository composeJobRepository;
     private final AssetService assetService;
-    private final FrameVersionService frameVersionService;
     private final FrameVersionRepository frameVersionRepository;
     private final ResultService resultService;
     private final RateLimiter rateLimiter;
@@ -225,17 +220,6 @@ public class ParticipantService {
         });
     }
 
-    @Transactional(readOnly = true)
-    public FrameVersionResponse offeredFrame(ParticipantPrincipal principal, String eventPublicId, Long frameVersionId,
-                                             String captureRunId) {
-        requireOwnEvent(principal, eventPublicId);
-        CaptureRun run = ownRun(principal, captureRunId);
-        if (!offers(run.getExperienceVersionId(), frameVersionId)) {
-            throw new BusinessException(ParticipantErrorCode.FRAME_NOT_OFFERED);
-        }
-        return frameVersionService.view(frameVersionId);
-    }
-
     // ── 업로드 ──────────────────────
 
     public UploadIntentResponse createUploadIntent(ParticipantPrincipal principal, String eventPublicId,
@@ -262,11 +246,6 @@ public class ParticipantService {
     }
 
     // ── 결과 ──────────────────────
-
-    @Transactional(readOnly = true)
-    public ComposeJobResponse job(ParticipantPrincipal principal, Long jobId) {
-        return ComposeJobResponse.from(ownJob(principal, jobId));
-    }
 
     @Transactional(readOnly = true)
     public List<ParticipantDtos.MyResult> myResults(ParticipantPrincipal principal, String eventPublicId) {
@@ -375,21 +354,11 @@ public class ParticipantService {
                 .orElseThrow(() -> new BusinessException(ParticipantErrorCode.CAPTURE_RUN_NOT_ACTIVE));
     }
 
+    // 부르는 쪽이 전부 requireByod 뒤다 — 부스 세션은 여기까지 오지 않는다
     private ComposeJob ownJob(ParticipantPrincipal principal, Long jobId) {
-        ComposeJob owned = composeJobRepository.findById(jobId)
+        return composeJobRepository.findById(jobId)
                 .filter(job -> principal.participantId().equals(job.getParticipantId()))
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
-        // 부스는 기기의 지금 회차 작업만 — 늦게 끝난 이전 회차를 지금 손님 화면에 보이지 않는다(R5 L604, O25)
-        if (principal.isBooth() && !activeBoothRunId(principal.boothDeviceId()).filter(id -> id.equals(owned.getCaptureRunId())).isPresent()) {
-            throw new BusinessException(GlobalErrorCode.NOT_FOUND);
-        }
-        return owned;
-    }
-
-    private Optional<Long> activeBoothRunId(Long boothDeviceId) {
-        return captureRunRepository.findByActiveBoothDeviceId(boothDeviceId)
-                .filter(run -> run.activeAt(LocalDateTime.now(clock)))
-                .map(CaptureRun::getId);
     }
 
     private void requireByod(ParticipantPrincipal principal) {

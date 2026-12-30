@@ -26,6 +26,7 @@ import java.util.List;
 
 import static com.harucut.support.ApiAssertions.assertCode;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.BDDMockito.given;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
 // 프레임 저장 경로의 소유권 관문. 어셈블러와 자산 관리자를 실제 객체로 묶어
@@ -173,6 +174,66 @@ class FrameAssetOwnershipTest {
 
         assertCode(() -> assembler.replaceContent(frame,
                 request(myRoot + "frames/p.png", color(), List.of(photo(othersKey))), owner), GlobalErrorCode.FORBIDDEN);
+    }
+
+    // ── 여러 멤버가 고치는 프레임: 이 저장이 보증하는 key ─────────────────────────
+
+    @Test
+    @DisplayName("프레임이 이미 쓰던 key 는 다른 멤버가 다시 저장해도 통과한다 — 배경·프리뷰·사진·스티커·구운 글자")
+    void carriedKeysPassForAnotherEditor() {
+        FrameCreateRequest request = request(myRoot + "frames/p.png",
+                ComposeFixtures.imageBackground(myRoot + "components/bg.png", 0.8),
+                List.of(photo(myRoot + "components/photo.png"), sticker(myRoot + "components/s.png"),
+                        text(myRoot + "components/text.png")));
+        Frame frame = assembler.assembleOwned(owner, request, null);
+        User designer = User.localUser("designer@harucut.com", "encoded", "디자이너");
+
+        assembler.replaceContent(frame, request, designer);
+
+        assertThat(frame.getComponents()).extracting(c -> c.getType() == ComponentType.TEXT ? c.getRenderedKey() : c.getSource())
+                .containsExactly(myRoot + "components/photo.png", myRoot + "components/s.png", myRoot + "components/text.png");
+        assertThat(frame.getPreviewKey()).isEqualTo(myRoot + "frames/p.png");
+    }
+
+    @Test
+    @DisplayName("프레임이 쓰지 않던 key 는 원래 소유자 폴더의 것이라도 다른 멤버가 새로 넣을 수 없다(403)")
+    void uncarriedKeyIsForbiddenForAnotherEditor() {
+        Frame frame = assembler.assembleOwned(owner,
+                request(myRoot + "frames/p.png", color(), List.of(photo(myRoot + "components/photo.png"))), null);
+        User designer = User.localUser("designer@harucut.com", "encoded", "디자이너");
+
+        assertCode(() -> assembler.replaceContent(frame, request(myRoot + "frames/p.png", color(),
+                List.of(photo(myRoot + "components/photo.png"), photo(myRoot + "components/never-used.png"))), designer),
+                GlobalErrorCode.FORBIDDEN);
+        assertCode(() -> assembler.replaceContent(frame, request(myRoot + "frames/other-preview.png", color(),
+                List.of(photo(myRoot + "components/photo.png"))), designer), GlobalErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    @DisplayName("TEXT 의 글자 내용은 쓰던 key 로 치지 않는다 — 내용이 남의 key 문자열이어도 그 key 를 이미지로 넣으면 403")
+    void textContentIsNotCarried() {
+        FrameCreateRequest.ComponentRequest textWithKeyAsContent = new FrameCreateRequest.ComponentRequest(
+                null, ComponentType.TEXT, othersKey, null, 0.0, 0.0, 100.0, 100.0, 1.0, 0.0, 0, null);
+        Frame frame = assembler.assembleOwned(owner,
+                request(myRoot + "frames/p.png", color(), List.of(textWithKeyAsContent)), null);
+
+        assertCode(() -> assembler.replaceContent(frame,
+                request(myRoot + "frames/p.png", color(), List.of(photo(othersKey))), owner), GlobalErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    @DisplayName("프레임 공간의 검증된 자산 key 는 다른 멤버 폴더의 것이어도 문자열로 받는다 — 그 공간의 자산이 아니면 403")
+    void workspaceAssetKeyPasses() {
+        given(frameAssetResolver.isWorkspaceAsset(othersKey, 10L)).willReturn(true);
+        FrameCreateRequest request = request(myRoot + "frames/p.png", ComposeFixtures.imageBackground(othersKey, 0.8),
+                List.of(photo(othersKey), sticker(othersKey), text(othersKey)));
+
+        Frame frame = assembler.assembleOwned(owner, request, 10L);
+
+        assertThat(frame.getComponents()).extracting(c -> c.getType() == ComponentType.TEXT ? c.getRenderedKey() : c.getSource())
+                .containsExactly(othersKey, othersKey, othersKey);
+        assertCode(() -> assembler.assembleOwned(owner, request, 11L), GlobalErrorCode.FORBIDDEN);
+        assertCode(() -> assembler.assembleOwned(owner, request, null), GlobalErrorCode.FORBIDDEN);
     }
 
     // ── 통과해야 하는 것 ─────────────────────────

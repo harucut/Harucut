@@ -19,7 +19,6 @@ import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.enums.ComposeStatus;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.result.dto.DownloadUrlResponse;
-import com.harucut.storage.config.StorageProperties;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
 import com.harucut.user.repository.UserRepository;
@@ -57,7 +56,6 @@ public class ExportService {
     private final ComposeJobRepository composeJobRepository;
     private final FileStorageService fileStorageService;
     private final S3Deleter s3Deleter;
-    private final StorageProperties storageProperties;
     private final UserRepository userRepository;
     private final AuditLogService auditLogService;
     private final ApplicationEventPublisher eventPublisher;
@@ -66,7 +64,7 @@ public class ExportService {
 
     public ExportService(EventAccessPolicy policy, ExportJobRepository exportJobRepository,
                          ExportJobItemRepository itemRepository, ComposeJobRepository composeJobRepository,
-                         FileStorageService fileStorageService, S3Deleter s3Deleter, StorageProperties storageProperties,
+                         FileStorageService fileStorageService, S3Deleter s3Deleter,
                          UserRepository userRepository, AuditLogService auditLogService,
                          ApplicationEventPublisher eventPublisher, EntitlementService entitlementService, Clock clock) {
         this.policy = policy;
@@ -75,7 +73,6 @@ public class ExportService {
         this.composeJobRepository = composeJobRepository;
         this.fileStorageService = fileStorageService;
         this.s3Deleter = s3Deleter;
-        this.storageProperties = storageProperties;
         this.userRepository = userRepository;
         this.auditLogService = auditLogService;
         this.eventPublisher = eventPublisher;
@@ -90,13 +87,6 @@ public class ExportService {
         List<ComposeJob> targets = targets(event, request);
         return view(accept(ExportJob.pending(event.getWorkspaceId(), event.getId(), event.getPublicId(), actorId, targets.size()),
                 targets, Map.of("photoCount", targets.size())));
-    }
-
-    @Transactional(readOnly = true)
-    public ExportDtos.Export get(String actorPublicId, String eventPublicId, String exportPublicId) {
-        Long actorId = userRepository.getByPublicId(actorPublicId).getId();
-        Event event = policy.requirePhoto(actorId, eventPublicId, PhotoPermission.BULK_DOWNLOAD);
-        return view(own(event, actorId, exportPublicId));
     }
 
     @Transactional(readOnly = true)
@@ -174,11 +164,10 @@ public class ExportService {
             throw new BusinessException(ExportErrorCode.GONE);
         }
         String filename = name + "-" + export.getCreatedAt().atZone(clock.getZone()).format(FILE_DATE) + ".zip";
-        String url = fileStorageService.generatePresignedDownloadUrl(export.getS3Key(), filename,
-                storageProperties.download().getTtl());
+        String url = fileStorageService.shortDownloadUrl(export.getS3Key(), filename);
         auditLogService.record(export.getRequestedByUserId(), export.getWorkspaceId(), export.getEventId(), "EXPORT_DOWNLOADED", "EXPORT",
                 export.getPublicId(), null);
-        return new DownloadUrlResponse(url, Times.offset(LocalDateTime.now(clock).plus(storageProperties.download().getTtl()), clock));
+        return new DownloadUrlResponse(url, Times.offset(LocalDateTime.now(clock).plus(fileStorageService.shortTtl()), clock));
     }
 
     private List<ComposeJob> targets(Event event, ExportDtos.ExportRequest request) {

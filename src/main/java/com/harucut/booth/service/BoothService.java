@@ -17,7 +17,6 @@ import com.harucut.event.dto.PublicEventResponse;
 import com.harucut.event.entity.Event;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.event.service.PublicEventService;
-import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.participant.config.ParticipationProperties;
 import com.harucut.participant.dto.ParticipantDtos;
@@ -26,9 +25,6 @@ import com.harucut.participant.enums.CaptureRunStatus;
 import com.harucut.participant.repository.CaptureRunRepository;
 import com.harucut.participant.repository.ParticipantSessionRepository;
 import com.harucut.participant.service.ParticipantService;
-import com.harucut.result.dto.ResultTokenResponse;
-import com.harucut.result.exception.ResultErrorCode;
-import com.harucut.result.service.ResultService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -61,7 +57,6 @@ public class BoothService {
     private final ParticipantService participantService;
     private final AssetService assetService;
     private final PublicEventService publicEventService;
-    private final ResultService resultService;
     private final RateLimiter rateLimiter;
     private final AuditLogService auditLogService;
     private final ParticipationProperties properties;
@@ -172,23 +167,6 @@ public class BoothService {
         sessionRepository.revokeAllByParticipantId(run.getParticipantId());
         assetService.discardUnboundInputs(run.getId());   // 어느 합성에도 묶이지 않은 입력을 치운다
         return view(run, false);
-    }
-
-    /** 결과 토큰 재발급 — 명시적으로 부를 때만(폴링으로 토큰 행이 쌓이지 않게). 원문은 해시로만 남아 다시 보여 줄 수 없다 */
-    public ResultTokenResponse resultAccess(BoothPrincipal principal, String captureRunId, int stateVersion) {
-        device(principal);
-        CaptureRun run = ownRun(principal, captureRunId, stateVersion);
-        /*
-         * 지금 손님의 열린 회차에만 준다(2026-11-30 보안 점검). 닫은 회차도 version 만 맞으면 받을 수 있어서, 같은 공용 부스
-         * 기기를 만지는 다음 사람이 앞 손님 사진의 수령 토큰을 새로 받을 수 있었다. 닫힌 회차는 없는 회차와 같이 답한다.
-         */
-        if (!run.activeAt(LocalDateTime.now(clock))) {
-            throw new BusinessException(GlobalErrorCode.NOT_FOUND);
-        }
-        ComposeJob job = composeJobRepository.findFirstByCaptureRunIdOrderByIdDesc(run.getId())
-                .orElseThrow(() -> new BusinessException(ResultErrorCode.NOT_READY));
-        Event event = eventRepository.findById(run.getEventId()).orElseThrow();
-        return resultService.issue(job, event);
     }
 
     private CaptureRun ownRun(BoothPrincipal principal, String captureRunId, int stateVersion) {

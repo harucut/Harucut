@@ -1,5 +1,6 @@
 package com.harucut.workspace.service;
 
+import static com.harucut.support.ApiAssertions.assertCode;
 import com.harucut.support.UserFixtures;
 import com.harucut.asset.repository.AssetRepository;
 import com.harucut.common.exception.BusinessException;
@@ -33,7 +34,9 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
@@ -218,5 +221,131 @@ class WorkspaceServiceTest {
         order.verify(membershipRepository).deleteByUserId(USER_ID);
         order.verify(workspaceRepository).deletePersonalByOwner(USER_ID);
         then(s3Deleter).should().deleteAfterCommit(List.of("uploads/users/x/assets/a.png"));
+    }
+
+    @Nested
+    @DisplayName("requireAccess·requireOrganizationAccess — 통과한 역할을 함께 돌려준다")
+    class RequireAccess {
+
+        @Test
+        @DisplayName("requireAccess 는 공간과 내 활성 역할을 돌려준다")
+        void returnsRole() {
+            given(workspaceRepository.findByPublicId("Ws")).willReturn(Optional.of(personal));
+            given(membershipRepository.findByWorkspaceIdAndUserIdAndStatus(10L, USER_ID, MembershipStatus.ACTIVE))
+                    .willReturn(Optional.of(WorkspaceMembership.member(10L, USER_ID, WorkspaceRole.DESIGNER)));
+
+            WorkspaceService.Access access = workspaceService.requireAccess("Ws", USER_ID, WorkspaceRole.ALL);
+
+            assertThat(access.workspace()).isSameAs(personal);
+            assertThat(access.role()).isEqualTo(WorkspaceRole.DESIGNER);
+        }
+
+        @Test
+        @DisplayName("조직 공간 관문: 조직 공간이면 통과(역할 포함), 개인 공간이면 넘겨받은 문구로 GEN-002")
+        void organizationOnly() {
+            Workspace organization = Workspace.organization("웨딩홀");
+            ReflectionTestUtils.setField(organization, "id", 20L);
+            given(workspaceRepository.findByPublicId("Org")).willReturn(Optional.of(organization));
+            given(workspaceRepository.findByPublicId("Ws")).willReturn(Optional.of(personal));
+            given(membershipRepository.findByWorkspaceIdAndUserIdAndStatus(20L, USER_ID, MembershipStatus.ACTIVE))
+                    .willReturn(Optional.of(WorkspaceMembership.member(20L, USER_ID, WorkspaceRole.ADMIN)));
+            given(membershipRepository.findByWorkspaceIdAndUserIdAndStatus(10L, USER_ID, MembershipStatus.ACTIVE))
+                    .willReturn(Optional.of(WorkspaceMembership.owner(10L, USER_ID)));
+
+            WorkspaceService.Access access = workspaceService.requireOrganizationAccess("Org", USER_ID, WorkspaceRole.ADMINS, "개인 공간 불가");
+            assertThat(access.workspace()).isSameAs(organization);
+            assertThat(access.role()).isEqualTo(WorkspaceRole.ADMIN);
+
+            assertThatThrownBy(() -> workspaceService.requireOrganizationAccess("Ws", USER_ID, WorkspaceRole.ALL, "개인 공간 불가"))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+                        assertThat(e.getMessage()).contains("개인 공간 불가");
+                    });
+        }
+
+        @Test
+        @DisplayName("조직 공간 관문도 권한을 먼저 본다 — 개인 공간이어도 멤버가 아니면 404, 역할이 모자라면 403(개인 공간 문구가 아니다)")
+        void organizationChecksMembershipFirst() {
+            given(workspaceRepository.findByPublicId("Ws")).willReturn(Optional.of(personal));
+            given(membershipRepository.findByWorkspaceIdAndUserIdAndStatus(10L, USER_ID, MembershipStatus.ACTIVE))
+                    .willReturn(Optional.empty(), Optional.of(WorkspaceMembership.member(10L, USER_ID, WorkspaceRole.VIEWER)));
+
+            assertCode(() -> workspaceService.requireOrganizationAccess("Ws", USER_ID, WorkspaceRole.ALL, "개인 공간 불가"), GlobalErrorCode.NOT_FOUND);
+            assertCode(() -> workspaceService.requireOrganizationAccess("Ws", USER_ID, WorkspaceRole.ADMINS, "개인 공간 불가"), GlobalErrorCode.FORBIDDEN);
+            assertCode(() -> workspaceService.requireOrganizationAccess("Nope", USER_ID, WorkspaceRole.ALL, "개인 공간 불가"), GlobalErrorCode.NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("내부 id 판정: 없는 공간은 404(멤버십을 보지 않는다), 있으면 같은 규칙으로 본다")
+        void byInternalId() {
+            given(workspaceRepository.findById(99L)).willReturn(Optional.empty());
+            given(workspaceRepository.findById(10L)).willReturn(Optional.of(personal));
+            given(membershipRepository.findByWorkspaceIdAndUserIdAndStatus(10L, USER_ID, MembershipStatus.ACTIVE))
+                    .willReturn(Optional.of(WorkspaceMembership.member(10L, USER_ID, WorkspaceRole.VIEWER)));
+
+            assertCode(() -> workspaceService.requireRole(99L, USER_ID, WorkspaceRole.ALL), GlobalErrorCode.NOT_FOUND);
+            assertThat(workspaceService.requireRole(10L, USER_ID, WorkspaceRole.ALL)).isSameAs(personal);
+            assertCode(() -> workspaceService.requireRole(10L, USER_ID, WorkspaceRole.ADMINS), GlobalErrorCode.FORBIDDEN);
+            then(membershipRepository).should(never()).findByWorkspaceIdAndUserIdAndStatus(
+                    org.mockito.ArgumentMatchers.eq(99L), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        }
+    }
+
+    @Test
+    @DisplayName("isMember: 공간 id 가 없으면(null) 조회 없이 거짓, 활성 멤버십이 있으면 참·없으면 거짓")
+    void isMember() {
+        given(membershipRepository.findByWorkspaceIdAndUserIdAndStatus(10L, USER_ID, MembershipStatus.ACTIVE))
+                .willReturn(Optional.of(WorkspaceMembership.owner(10L, USER_ID)));
+        given(membershipRepository.findByWorkspaceIdAndUserIdAndStatus(11L, USER_ID, MembershipStatus.ACTIVE)).willReturn(Optional.empty());
+
+        assertThat(workspaceService.isMember(null, USER_ID)).isFalse();
+        assertThat(workspaceService.isMember(10L, USER_ID)).isTrue();
+        assertThat(workspaceService.isMember(11L, USER_ID)).isFalse();
+        then(membershipRepository).should(never()).findByWorkspaceIdAndUserIdAndStatus(
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    @DisplayName("탈퇴 신청 관문: OWNER 가 아닌 멤버십은 세지 않는다 — 그 공간의 OWNER 를 잠그지도, 회원 잠금 쿼리(IN ())를 보내지도 않는다")
+    void notLastOwnerIgnoresNonOwnerMemberships() {
+        given(membershipRepository.findAllByUserIdAndStatus(USER_ID, MembershipStatus.ACTIVE))
+                .willReturn(List.of(WorkspaceMembership.member(20L, USER_ID, WorkspaceRole.ADMIN)));
+
+        assertThatCode(() -> workspaceService.requireNotLastOwner(USER_ID)).doesNotThrowAnyException();
+
+        then(membershipRepository).should(never()).lockActiveOwnerUserIds(any());
+        then(userRepository).should(never()).lockStayingIds(any());
+        then(workspaceRepository).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("조직 판정: id 가 null 이면 저장소를 보지 않고 빈 값, 개인 공간·없는 id 도 빈 값, 조직 공간이면 그 공간")
+    void organizationById() {
+        Workspace org = Workspace.organization("스튜디오");
+        given(workspaceRepository.findById(10L)).willReturn(Optional.of(personal));
+        given(workspaceRepository.findById(20L)).willReturn(Optional.of(org));
+        given(workspaceRepository.findById(30L)).willReturn(Optional.empty());
+
+        assertThat(workspaceService.organization(null)).isEmpty();
+        then(workspaceRepository).should(never()).findById(any());
+        assertThat(workspaceService.organization(10L)).isEmpty();
+        assertThat(workspaceService.organization(20L)).containsSame(org);
+        assertThat(workspaceService.organization(30L)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("응답 조립: 내부 id → public id, null·없는 id 면 null. 참여 중단: 쓸 수 있는 OWNER 가 0 명일 때만")
+    void publicIdAndParticipation() {
+        given(workspaceRepository.findById(10L)).willReturn(Optional.of(personal));
+        given(workspaceRepository.findById(30L)).willReturn(Optional.empty());
+        assertThat(workspaceService.publicIdOf(10L)).isEqualTo(personal.getPublicId()).isNotEmpty();
+        assertThat(workspaceService.publicIdOf(30L)).isNull();
+        assertThat(workspaceService.publicIdOf(null)).isNull();
+        then(workspaceRepository).should(never()).findById(org.mockito.ArgumentMatchers.isNull());
+
+        given(membershipRepository.countUsableOwners(10L)).willReturn(0L, 1L, 2L);
+        assertThat(workspaceService.participationSuspended(10L)).isTrue();
+        assertThat(workspaceService.participationSuspended(10L)).isFalse();
+        assertThat(workspaceService.participationSuspended(10L)).isFalse();
     }
 }

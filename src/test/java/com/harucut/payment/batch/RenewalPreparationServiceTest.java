@@ -178,4 +178,32 @@ class RenewalPreparationServiceTest {
     private BillingKey billingKey() {
         return PaymentFixtures.billingKey(USER_ID, "bk-1");
     }
+
+    @Test
+    @DisplayName("갱신 판정 진리표 — 웹·출처 없음의 ACTIVE·PAST_DUE 이고 기한이 기준 시각 정각 이전일 때만. 스토어·CANCELED·EXPIRED·기한 없음은 아니다")
+    void renewableTruthTable() {
+        for (SubscriptionSource source : new SubscriptionSource[] {SubscriptionSource.WEB, null}) {
+            for (SubscriptionStatus status : List.of(SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE)) {
+                assertThat(RenewalPreparationService.isRenewable(row(source, status, BASE_TIME), BASE_TIME)).as("%s %s 정각", source, status).isTrue();
+                assertThat(RenewalPreparationService.isRenewable(row(source, status, BASE_TIME.minusDays(5)), BASE_TIME)).isTrue();
+                assertThat(RenewalPreparationService.isRenewable(row(source, status, BASE_TIME.plusSeconds(1)), BASE_TIME)).isFalse();
+                assertThat(RenewalPreparationService.isRenewable(row(source, status, null), BASE_TIME)).isFalse();
+            }
+            assertThat(RenewalPreparationService.isRenewable(row(source, SubscriptionStatus.CANCELED, BASE_TIME.minusDays(1)), BASE_TIME)).isFalse();
+            assertThat(RenewalPreparationService.isRenewable(row(source, SubscriptionStatus.EXPIRED, BASE_TIME.minusDays(1)), BASE_TIME)).isFalse();
+        }
+        for (SubscriptionSource store : List.of(SubscriptionSource.APP_STORE, SubscriptionSource.PLAY_STORE)) {
+            assertThat(RenewalPreparationService.isRenewable(row(store, SubscriptionStatus.ACTIVE, BASE_TIME.minusDays(1)), BASE_TIME)).isFalse();
+            assertThat(RenewalPreparationService.isRenewable(row(store, SubscriptionStatus.PAST_DUE, BASE_TIME.minusDays(1)), BASE_TIME)).isFalse();
+        }
+    }
+
+    private static UserSubscription row(SubscriptionSource source, SubscriptionStatus status, LocalDateTime end) {
+        UserSubscription subscription = UserSubscription.createBasic(USER_ID);
+        ReflectionTestUtils.setField(subscription, "source", source);
+        ReflectionTestUtils.setField(subscription, "planTier", PlanTier.PLUS);
+        ReflectionTestUtils.setField(subscription, "subscriptionStatus", status);
+        ReflectionTestUtils.setField(subscription, "currentPeriodEnd", end);
+        return subscription;
+    }
 }

@@ -8,6 +8,7 @@ import com.harucut.auth.service.AuthTokenIssuer;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.auth.service.RefreshTokenService;
 import com.harucut.common.exception.BusinessException;
+import com.harucut.common.utils.OpaqueTokens;
 import com.harucut.support.AuthTestObjects;
 import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
@@ -66,7 +67,9 @@ class AppLoginServiceTest {
     void issueStoresHashOnly() {
         String code = service.issue(user.getPublicId(), CHALLENGE);
 
-        then(values).should().set(startsWith("oauth2:app:code:"), eq(user.getPublicId() + " " + CHALLENGE), eq(Duration.ofSeconds(60)));
+        // 돌려준 코드의 해시가 키다 — 앱이 받은 그 코드로만 꺼낼 수 있다
+        assertThat(code).isNotBlank();
+        then(values).should().set("oauth2:app:code:" + OpaqueTokens.hash(code), user.getPublicId() + " " + CHALLENGE, Duration.ofSeconds(60));
         then(values).should(never()).set(eq("oauth2:app:code:" + code), anyString(), eq(Duration.ofSeconds(60)));
     }
 
@@ -116,6 +119,18 @@ class AppLoginServiceTest {
     void unknownCode() {
         assertThatThrownBy(() -> service.exchange("nope", VERIFIER))
                 .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(AuthErrorCode.APP_LOGIN_CODE_INVALID);
+    }
+
+    @Test
+    @DisplayName("코드를 받은 뒤 계정이 사라졌으면 같은 AUTH-041 이고 토큰을 만들지 않는다")
+    void userGoneAfterIssue() {
+        given(values.getAndDelete(startsWith("oauth2:app:code:"))).willReturn("gone-public-id " + CHALLENGE);
+        given(userRepository.findByPublicId("gone-public-id")).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.exchange("code", VERIFIER))
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(AuthErrorCode.APP_LOGIN_CODE_INVALID);
+        then(jwtTokenService).shouldHaveNoInteractions();
+        then(refreshTokenService).shouldHaveNoInteractions();
     }
 
     @Test

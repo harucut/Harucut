@@ -22,7 +22,7 @@ public class EmailRateLimit {
     private final int dailyLimit;
 
     public EmailRateLimit(StringRedisTemplate redisTemplate, RateLimiter rateLimiter,
-                          @Value("${mail.daily-limit:400}") int dailyLimit) {
+                          @Value("${mail.daily-limit}") int dailyLimit) {
         this.redisTemplate = redisTemplate;
         this.rateLimiter = rateLimiter;
         this.dailyLimit = dailyLimit;

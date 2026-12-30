@@ -6,8 +6,15 @@ import com.harucut.user.enums.UserStatus;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.oidc.IdTokenClaimNames;
+import org.springframework.security.oauth2.core.oidc.OidcIdToken;
+import org.springframework.security.oauth2.core.oidc.OidcUserInfo;
+import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -35,6 +42,21 @@ class CustomOidcUserTest {
     void claimsAreDelegated() {
         assertThat(principal().getClaims())
                 .containsEntry(IdTokenClaimNames.SUB, "provider-sub-1");
+    }
+
+    @Test
+    @DisplayName("UserInfo 도 위임체 것 그대로다 — ID 토큰만으로 만든 위임체에는 없다(null)")
+    void userInfoIsDelegated() {
+        assertThat(principal().getUserInfo()).isNull();
+
+        OidcIdToken idToken = new OidcIdToken(OAuthFixtures.ID_TOKEN_VALUE, OAuthFixtures.ISSUED_AT, OAuthFixtures.EXPIRES_AT,
+                OAuthFixtures.DELEGATE_ATTRIBUTES);
+        OidcUserInfo userInfo = new OidcUserInfo(Map.of(IdTokenClaimNames.SUB, "provider-sub-1", "email", "user@kakao.com"));
+        CustomOidcUser withUserInfo = new CustomOidcUser(
+                new DefaultOidcUser(List.of(new SimpleGrantedAuthority("ROLE_DELEGATE_ONLY")), idToken, userInfo),
+                new AuthenticatedUser("public-id-1", UserRole.ROLE_USER, UserStatus.ACTIVE));
+
+        assertThat(withUserInfo.getUserInfo()).isSameAs(userInfo);
     }
 
     @Test

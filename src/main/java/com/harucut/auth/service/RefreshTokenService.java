@@ -64,12 +64,7 @@ public class RefreshTokenService {
         repository.delete(refreshClaims.publicId(), refreshClaims.sessionId());
     }
 
-    /** 이 refresh 토큰이 지금 살아 있는 기기 세션의 것인가 */
-    public boolean isCurrent(JwtClaims refreshClaims, String presented) {
-        return repository.isCurrent(refreshClaims.publicId(), refreshClaims.sessionId(), presented);
-    }
-
-    /** 모든 기기 세션을 끊는다 — 전체 로그아웃·비밀번호 변경·탈퇴 */
+    /** 모든 기기 세션을 끊는다 — 비밀번호 변경·재설정·탈퇴·관리자 정지 */
     public void revokeAll(String publicId) {
         repository.deleteAll(publicId);
     }

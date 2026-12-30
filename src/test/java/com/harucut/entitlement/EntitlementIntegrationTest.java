@@ -71,6 +71,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -583,5 +584,282 @@ class EntitlementIntegrationTest {
         entityManager.clear();
         EntitlementDtos.EventUsage usage = entitlementService.usage(event, false);
         return List.of(usage.composeQuota(), usage.used(), usage.reserved(), usage.remaining());
+    }
+
+    @Test
+    @DisplayName("계약 만들기 거절: 없는 공간 GEN-031, 개인 공간·행사 없는 행사 범위·종료가 시작보다 뒤가 아님은 GEN-002 — 통화는 없으면 KRW, 있으면 대문자")
+    void contractCreateRules() {
+        OffsetDateTime from = OffsetDateTime.now().minusDays(1);
+        assertCode(() -> contractService.create(admin.getPublicId(), contractRequest("no-such-workspace", EntitlementScope.WORKSPACE, null, "KRW",
+                from, from.plusDays(10))), GlobalErrorCode.NOT_FOUND);
+        String personal = workspaceService.personalWorkspaceOf(owner.getId()).getPublicId();
+        assertCode(() -> contractService.create(admin.getPublicId(), contractRequest(personal, EntitlementScope.WORKSPACE, null, "KRW",
+                from, from.plusDays(10))), GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertCode(() -> contractService.create(admin.getPublicId(), contractRequest(org.workspaceId(), EntitlementScope.EVENT, null, "KRW",
+                from, from.plusDays(10))), GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertCode(() -> contractService.create(admin.getPublicId(), contractRequest(org.workspaceId(), EntitlementScope.EVENT, List.of(), "KRW",
+                from, from.plusDays(10))), GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertCode(() -> contractService.create(admin.getPublicId(), contractRequest(org.workspaceId(), EntitlementScope.EVENT, List.of("no-such-event"),
+                "KRW", from, from.plusDays(10))), GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertCode(() -> contractService.create(admin.getPublicId(), contractRequest(org.workspaceId(), EntitlementScope.WORKSPACE, null, "KRW",
+                from, from)), GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertCode(() -> contractService.create(admin.getPublicId(), contractRequest(org.workspaceId(), EntitlementScope.WORKSPACE, null, "KRW",
+                from, from.minusSeconds(1))), GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertThat(contractService.list()).isEmpty();
+
+        assertThat(contractService.create(admin.getPublicId(), contractRequest(org.workspaceId(), EntitlementScope.WORKSPACE, null, null,
+                from, from.plusDays(10))).currency()).isEqualTo("KRW");
+        EntitlementDtos.Contract usd = contractService.create(admin.getPublicId(), contractRequest(org.workspaceId(), EntitlementScope.WORKSPACE,
+                null, "usd", from, from.plusDays(10)));
+        assertThat(usd.currency()).isEqualTo("USD");
+        assertThat(usd.paymentEvidence()).isNull();
+        assertThat(usd.workspaceName()).isEqualTo("웨딩홀");
+
+        // 목록은 최신순, 단건은 public id 로 — 없는 id 는 조회·상태 변경 모두 GEN-031
+        assertThat(contractService.list()).extracting(EntitlementDtos.Contract::currency).containsExactly("USD", "KRW");
+        assertThat(contractService.get(usd.contractId())).isEqualTo(usd);
+        assertCode(() -> contractService.get("no-such-contract"), GlobalErrorCode.NOT_FOUND);
+        assertCode(() -> contractService.changeStatus(admin.getPublicId(), "no-such-contract", ContractStatus.ACTIVE), GlobalErrorCode.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("행사 범위 계약: 같은 행사를 두 번 적어도 한 번만 담고, ACTIVE 로 바꾸면 행사마다 이용권이 하나씩 생긴다")
+    void eventScopeContract() {
+        Event first = eventRepository.findByPublicId(ready("scope-1").eventId()).orElseThrow();
+        Event second = eventRepository.findByPublicId(ready("scope-2").eventId()).orElseThrow();
+        Event outside = eventRepository.findByPublicId(ready("scope-3").eventId()).orElseThrow();
+        EntitlementDtos.Contract contract = contractService.create(admin.getPublicId(), contractRequest(org.workspaceId(), EntitlementScope.EVENT,
+                List.of(first.getPublicId(), second.getPublicId(), first.getPublicId()), "KRW",
+                OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(10)));
+        assertThat(contract.eventIds()).containsExactly(first.getPublicId(), second.getPublicId());
+
+        contractService.changeStatus(admin.getPublicId(), contract.contractId(), ContractStatus.ACTIVE);
+
+        assertThat(entitlementService.applicable(first).orElseThrow().getScope()).isEqualTo(EntitlementScope.EVENT);
+        assertThat(entitlementService.applicable(second).orElseThrow().getEventId()).isEqualTo(second.getId());
+        assertThat(entitlementService.applicable(outside)).isEmpty();
+        assertThat(entitlementRepository.findAll()).filteredOn(e -> e.getContractId() != null).hasSize(2);
+        // 행사 범위 이용권의 영향: 그 행사가 운영 중(LIVE)이 아니면 비어 있다
+        String firstEntitlement = entitlementService.applicable(first).orElseThrow().getPublicId();
+        assertThat(contractService.impact(firstEntitlement).liveEvents()).isEmpty();
+        eventService.publish(owner.getPublicId(), first.getPublicId());
+        assertThat(contractService.impact(firstEntitlement).liveEvents()).containsExactly(first.getPublicId());
+    }
+
+    @Test
+    @DisplayName("계약 상태 전이 경합: 읽은 뒤 다른 관리자가 먼저 바꿨으면 ENT-003 — 이용권을 만들지 않는다")
+    void contractTransitionLosesRace() {
+        EntitlementDtos.Contract contract = contractService.create(admin.getPublicId(), contractRequest(org.workspaceId(), EntitlementScope.WORKSPACE,
+                null, "KRW", OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(10)));
+        entityManager.flush();
+        // 영속성 컨텍스트는 DRAFT 로 알고 있는데 DB 는 이미 CANCELLED — 다른 트랜잭션이 먼저 커밋한 것과 같다
+        entityManager.createNativeQuery("update contract set status = 'CANCELLED' where public_id = :id")
+                .setParameter("id", contract.contractId()).executeUpdate();
+
+        assertThatThrownBy(() -> contractService.changeStatus(admin.getPublicId(), contract.contractId(), ContractStatus.ACTIVE))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo(EntitlementErrorCode.INVALID_TRANSITION);
+                    assertThat(e.getMessage()).contains("다른 변경이 먼저 반영됐다");
+                });
+        assertThat(entitlementRepository.findAll()).filteredOn(e -> e.getContractId() != null).isEmpty();
+    }
+
+    @Test
+    @DisplayName("수동 부여 거절: 유효기간 끝이 시작보다 뒤가 아니면 GEN-002, 없는 이용권의 영향·회수·배분·배분량 변경은 GEN-031")
+    void manualGrantRules() {
+        OffsetDateTime from = OffsetDateTime.now().minusDays(1);
+        assertCode(() -> contractService.grantManually(admin.getPublicId(), new EntitlementDtos.ManualGrantRequest(org.workspaceId(), null,
+                from, from, terms(1), "체험")), GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertCode(() -> contractService.grantManually(admin.getPublicId(), new EntitlementDtos.ManualGrantRequest(org.workspaceId(), null,
+                from, from.minusSeconds(1), terms(1), "체험")), GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertThat(contractService.entitlements()).isEmpty();
+        // 사유는 앞뒤 공백을 떼고 남긴다
+        assertThat(manualGrant(null, 1, "  체험  ").grantorNote()).isEqualTo("체험");
+
+        assertCode(() -> contractService.impact("no-such"), GlobalErrorCode.NOT_FOUND);
+        assertCode(() -> contractService.revoke(admin.getPublicId(), "no-such", "x"), GlobalErrorCode.NOT_FOUND);
+        assertCode(() -> contractService.allocate(admin.getPublicId(), "no-such", new EntitlementDtos.AllocationRequest("e", 1)), GlobalErrorCode.NOT_FOUND);
+        assertCode(() -> contractService.resize(admin.getPublicId(), "no-such", new EntitlementDtos.AllocationResizeRequest(1)), GlobalErrorCode.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("배분 거절(GEN-002): 부모가 회수됨·행사 범위·배분 자신, 다른 공간 행사·없는 행사, 기간이 지난 부모 — 어느 것도 부모 합을 바꾸지 않는다")
+    void allocationRejections() {
+        String parentId = manualParent(10);
+        Event event = published("alloc-rej");
+        String child = contractService.allocate(admin.getPublicId(), parentId, new EntitlementDtos.AllocationRequest(event.getPublicId(), 2)).entitlementId();
+        Event another = eventRepository.findByPublicId(ready("alloc-rej-2").eventId()).orElseThrow();
+
+        // 배분에서 다시 배분할 수 없다, 행사 범위 이용권에서도
+        assertCode(() -> contractService.allocate(admin.getPublicId(), child, new EntitlementDtos.AllocationRequest(another.getPublicId(), 1)),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+        String eventScoped = manualGrant(another.getPublicId(), 5, "행사 범위").entitlementId();
+        assertCode(() -> contractService.allocate(admin.getPublicId(), eventScoped, new EntitlementDtos.AllocationRequest(another.getPublicId(), 1)),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+        // 없는 행사, 다른 공간의 행사
+        assertCode(() -> contractService.allocate(admin.getPublicId(), parentId, new EntitlementDtos.AllocationRequest("no-such-event", 1)),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+        User other = userRepository.save(User.localUser("o2@harucut.com", "e", "o2"));
+        WorkspaceResponse otherOrg = workspaceService.createOrganization(other.getPublicId(), "다른 곳");
+        String foreignEvent = eventService.create(other.getPublicId(), otherOrg.workspaceId(), EventFixtures.settings("남의 행사", "foreign")).eventId();
+        assertCode(() -> contractService.allocate(admin.getPublicId(), parentId, new EntitlementDtos.AllocationRequest(foreignEvent, 1)),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+        // 상태는 ACTIVE 지만 기간이 이미 끝난 부모
+        String expired = contractService.grantManually(admin.getPublicId(), new EntitlementDtos.ManualGrantRequest(org.workspaceId(), null,
+                OffsetDateTime.now().minusDays(10), OffsetDateTime.now().minusDays(1), terms(10), "지난 총량")).entitlementId();
+        assertThatThrownBy(() -> contractService.allocate(admin.getPublicId(), expired, new EntitlementDtos.AllocationRequest(another.getPublicId(), 1)))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+                    assertThat(e.getMessage()).contains("지금 유효하지 않습니다");
+                });
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(contractService.entitlements()).filteredOn(e -> e.entitlementId().equals(parentId)).singleElement()
+                .satisfies(parent -> assertThat(parent.allocatedQuota()).isEqualTo(2));
+
+        // 회수된 부모
+        contractService.revoke(admin.getPublicId(), parentId, "끝");
+        assertCode(() -> contractService.allocate(admin.getPublicId(), parentId, new EntitlementDtos.AllocationRequest(another.getPublicId(), 1)),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+    }
+
+    @Test
+    @DisplayName("배분량 바꾸기: 배분이 아닌 이용권·이미 회수된 배분은 GEN-002, 같은 값이면 아무것도 바꾸지 않고 200, 줄이면 차이만큼 부모로 돌아간다")
+    void resizeRules() {
+        String parentId = manualParent(10);
+        Event event = published("resize");
+        String child = contractService.allocate(admin.getPublicId(), parentId, new EntitlementDtos.AllocationRequest(event.getPublicId(), 6)).entitlementId();
+
+        assertCode(() -> contractService.resize(admin.getPublicId(), parentId, new EntitlementDtos.AllocationResizeRequest(3)),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+
+        assertThat(contractService.resize(admin.getPublicId(), child, new EntitlementDtos.AllocationResizeRequest(6)).terms().composeQuota()).isEqualTo(6);
+        assertThat(allocated(parentId)).isEqualTo(6);
+        assertThat(contractService.resize(admin.getPublicId(), child, new EntitlementDtos.AllocationResizeRequest(9)).terms().composeQuota()).isEqualTo(9);
+        assertThat(allocated(parentId)).isEqualTo(9);
+        assertThat(contractService.resize(admin.getPublicId(), child, new EntitlementDtos.AllocationResizeRequest(4)).terms().composeQuota()).isEqualTo(4);
+        assertThat(allocated(parentId)).isEqualTo(4);
+        // 총량에 꼭 맞게 늘리는 것은 된다(경계)
+        assertThat(contractService.resize(admin.getPublicId(), child, new EntitlementDtos.AllocationResizeRequest(10)).terms().composeQuota()).isEqualTo(10);
+        assertThat(allocated(parentId)).isEqualTo(10);
+
+        contractService.revoke(admin.getPublicId(), child, "취소");
+        assertCode(() -> contractService.resize(admin.getPublicId(), child, new EntitlementDtos.AllocationResizeRequest(3)),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertThat(allocated(parentId)).isZero();
+    }
+
+    @Test
+    @DisplayName("사용량: 배분이 아닌 이용권은 OWNER·ADMIN 에게도 parent 가 없다, 한도가 0 인 회차 시작·이용권 없는 예약은 ENT-002")
+    void usageWithoutParentAndClosedGate() {
+        grant(1, EnumSet.noneOf(Feature.class));
+        Event event = published("usage-plain");
+        EntitlementDtos.EventUsage usage = entitlementService.usage(event, true);
+        assertThat(usage.parent()).isNull();
+        assertThat(usage.composeQuota()).isEqualTo(1);
+        assertThat(usage.entitlement().scope()).isEqualTo(EntitlementScope.WORKSPACE);
+
+        // 남은 한도 1 → 회차 시작 가능, 예약으로 0 이 되면 회차 시작도 다음 예약도 ENT-002
+        assertThatCode(() -> entitlementService.requireRemaining(event)).doesNotThrowAnyException();
+        Participant participant = participantRepository.save(Participant.byod(event.getId()));
+        entitlementService.reserve(job(event, participant, "gate-1").getId(), event);
+        assertCode(() -> entitlementService.requireRemaining(event), EntitlementErrorCode.QUOTA_REACHED);
+        Long second = job(event, participant, "gate-2").getId();
+        assertCode(() -> entitlementService.reserve(second, event), EntitlementErrorCode.QUOTA_REACHED);
+
+        // 적용 이용권이 아예 없어도 같은 ENT-002(참가자에게는 「마감」 하나로 보인다)
+        entitlementRepository.findAll().forEach(e -> entitlementRepository.revokeIfActive(e.getId(), java.time.LocalDateTime.now(), "시험"));
+        entityManager.flush();
+        entityManager.clear();
+        assertCode(() -> entitlementService.requireRemaining(event), EntitlementErrorCode.QUOTA_REACHED);
+        Long third = job(event, participant, "gate-3").getId();
+        assertCode(() -> entitlementService.reserve(third, event), EntitlementErrorCode.QUOTA_REACHED);
+        EntitlementDtos.EventUsage none = entitlementService.usage(event, true);
+        assertThat(none.entitlement()).isNull();
+        assertThat(List.of(none.composeQuota(), none.used(), none.reserved(), none.remaining())).containsExactly(0, 0, 0, 0);
+    }
+
+    @Test
+    @DisplayName("문의: 전화번호는 공백이면 비우고 있으면 앞뒤 공백을 뗀다, 이름·메일·본문도 뗀다 — 없는 문의 수정은 GEN-031, 상태만 보내면 메모는 그대로")
+    void inquiryNormalization() {
+        String blankPhone = inquiryService.create(new EntitlementDtos.InquiryRequest(" 김신부 ", " bride@example.com ", "   ", OrganizerType.PERSONAL,
+                Set.of(ParticipantChannel.BYOD), null, null, " 문의 "), "1.2.3.4").inquiryId();
+        String withPhone = inquiryService.create(new EntitlementDtos.InquiryRequest("김신랑", "groom@example.com", " 010-1234-5678 ", OrganizerType.BUSINESS,
+                Set.of(ParticipantChannel.BOOTH), java.time.LocalDate.of(2027, 5, 1), 200, "문의"), "1.2.3.4").inquiryId();
+
+        List<EntitlementDtos.Inquiry> listed = inquiryService.list();
+        assertThat(listed).extracting(EntitlementDtos.Inquiry::inquiryId).containsExactly(withPhone, blankPhone);   // 최신순
+        assertThat(listed.get(0).phone()).isEqualTo("010-1234-5678");
+        assertThat(listed.get(0).expectedDate()).isEqualTo(java.time.LocalDate.of(2027, 5, 1));
+        assertThat(listed.get(0).expectedCount()).isEqualTo(200);
+        assertThat(listed.get(1).phone()).isNull();
+        assertThat(listed.get(1).contactName()).isEqualTo("김신부");
+        assertThat(listed.get(1).email()).isEqualTo("bride@example.com");
+        assertThat(listed.get(1).message()).isEqualTo("문의");
+
+        assertCode(() -> inquiryService.update("no-such-inquiry", new EntitlementDtos.InquiryUpdateRequest(InquiryStatus.QUOTED, null)),
+                GlobalErrorCode.NOT_FOUND);
+        inquiryService.update(withPhone, new EntitlementDtos.InquiryUpdateRequest(null, "메모"));
+        EntitlementDtos.Inquiry updated = inquiryService.update(withPhone, new EntitlementDtos.InquiryUpdateRequest(InquiryStatus.QUOTED, null));
+        assertThat(updated.status()).isEqualTo(InquiryStatus.QUOTED);
+        assertThat(updated.assigneeNote()).isEqualTo("메모");
+    }
+
+    private static EntitlementDtos.ContractRequest contractRequest(String workspaceId, EntitlementScope scope, List<String> eventIds, String currency,
+                                                                   OffsetDateTime from, OffsetDateTime to) {
+        return new EntitlementDtos.ContractRequest(workspaceId, "웨딩홀", scope, eventIds, 1000L, currency, from, to, null, terms(10));
+    }
+
+    private int allocated(String parentId) {
+        entityManager.flush();
+        entityManager.clear();
+        return contractService.entitlements().stream().filter(e -> e.entitlementId().equals(parentId)).findFirst().orElseThrow().allocatedQuota();
+    }
+
+    @Test
+    @DisplayName("계약 초안을 취소하면 이용권이 생기지도 끝나지도 않는다 — 상태만 CANCELLED")
+    void cancelDraftContract() {
+        String untouched = manualParent(10);
+        EntitlementDtos.Contract contract = contractService.create(admin.getPublicId(), contractRequest(org.workspaceId(), EntitlementScope.WORKSPACE,
+                null, "KRW", OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(10)));
+
+        EntitlementDtos.Contract cancelled = contractService.changeStatus(admin.getPublicId(), contract.contractId(), ContractStatus.CANCELLED);
+
+        assertThat(cancelled.status()).isEqualTo(ContractStatus.CANCELLED);
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(entitlementRepository.findAll()).filteredOn(e -> e.getContractId() != null).isEmpty();
+        assertThat(contractService.entitlements()).singleElement().satisfies(e -> {
+            assertThat(e.entitlementId()).isEqualTo(untouched);
+            assertThat(e.status()).isEqualTo(EntitlementStatus.ACTIVE);
+        });
+        assertCode(() -> contractService.changeStatus(admin.getPublicId(), contract.contractId(), ContractStatus.ACTIVE),
+                EntitlementErrorCode.INVALID_TRANSITION);
+    }
+
+    @Test
+    @DisplayName("회수 영향: 공간 범위 이용권은 그 공간의 운영 중(LIVE) 행사만 센다 — 아직 공개하지 않은 행사는 빠진다")
+    void impactCountsOnlyLiveEvents() {
+        String parent = manualParent(10);
+        Event live = published("impact-live");
+        ready("impact-draft");
+
+        assertThat(contractService.impact(parent).liveEvents()).containsExactly(live.getPublicId());
+    }
+
+    @Test
+    @DisplayName("배분 행은 범위 값이 무엇이든 부모가 될 수 없다 — 범위가 WORKSPACE 로 잘못 적힌 배분 행에서도 배분을 거절한다(GEN-002)")
+    void allocationRowIsNeverAParent() {
+        String parentId = manualParent(10);
+        Event event = published("alloc-parent");
+        String child = contractService.allocate(admin.getPublicId(), parentId, new EntitlementDtos.AllocationRequest(event.getPublicId(), 2)).entitlementId();
+        Event another = eventRepository.findByPublicId(ready("alloc-parent-2").eventId()).orElseThrow();
+        entityManager.flush();
+        entityManager.createNativeQuery("update entitlement set scope = 'WORKSPACE' where public_id = :id").setParameter("id", child).executeUpdate();
+        entityManager.clear();
+
+        assertCode(() -> contractService.allocate(admin.getPublicId(), child, new EntitlementDtos.AllocationRequest(another.getPublicId(), 1)),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertThat(allocated(parentId)).isEqualTo(2);
     }
 }

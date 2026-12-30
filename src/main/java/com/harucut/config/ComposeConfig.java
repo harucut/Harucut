@@ -4,7 +4,6 @@ import com.harucut.storage.config.AwsProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
-import software.amazon.awssdk.core.retry.RetryPolicy;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.lambda.LambdaClient;
 
@@ -14,8 +13,8 @@ import java.time.Duration;
 public class ComposeConfig {
 
     // ⚠️ 타임아웃을 SDK 기본값에 맡기면 안 된다. 이 클라이언트의 invoke 는 AFTER_COMMIT 리스너를 통해
-    //    HTTP 요청 스레드에서 실행된다 (ComposeWorker 주석 참고). 기본값은 재시도 4회 ×
-    //    (연결 2초 + 소켓 30초) ≈ 128초라, Lambda 가 느려지는 순간 그 시간이 그대로 요청 스레드에 붙는다.
+    //    HTTP 요청 스레드에서 실행된다 (ComposeWorker 주석 참고). 기본값은 시도 3회 ×
+    //    (연결 2초 + 소켓 30초) ≈ 96초라, Lambda 가 느려지는 순간 그 시간이 그대로 요청 스레드에 붙는다.
     //    톰캣 기본 200 스레드에서 합성이 초당 10건이면 20초 만에 스레드가 전부 잠기고,
     //    합성 장애 하나가 로그인·결제까지 멈춘다.
     //
@@ -27,7 +26,7 @@ public class ComposeConfig {
     //    둘 다 준다 — 앞의 것만 주면 재시도 횟수만큼 곱해진다.
     private static final Duration ATTEMPT_TIMEOUT = Duration.ofSeconds(2);
     private static final Duration TOTAL_TIMEOUT = Duration.ofSeconds(5);
-    private static final int MAX_RETRIES = 2;
+    private static final int MAX_ATTEMPTS = 3;   // 첫 시도 + 재시도 2회
 
     @Bean
     public LambdaClient lambdaClient(AwsProperties properties) {
@@ -36,7 +35,7 @@ public class ComposeConfig {
                 .overrideConfiguration(ClientOverrideConfiguration.builder()
                         .apiCallAttemptTimeout(ATTEMPT_TIMEOUT)
                         .apiCallTimeout(TOTAL_TIMEOUT)
-                        .retryPolicy(RetryPolicy.builder().numRetries(MAX_RETRIES).build())
+                        .retryStrategy(retry -> retry.maxAttempts(MAX_ATTEMPTS))
                         .build())
                 .build();
     }

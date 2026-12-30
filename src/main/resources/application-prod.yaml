@@ -25,7 +25,10 @@ management:
 server:
   # nginx 가 HTTPS 를 풀고 http 로 넘긴다. X-Forwarded-* 를 믿지 않으면
   # 스프링이 자기를 http://localhost:8080 으로 알고, OAuth2 redirect-uri({baseUrl})가 틀어진다
-  forward-headers-strategy: native
+  request:
+    header:
+      forwarded:
+        strategy: web-server
 
 # 아래 기본값은 전부 닫힌 쪽이다 — env 가 빠져도 mock·공개 명세로 뜨지 않는다. 여는 값은 deploy/prod/.env.example 에 적었다
 cors:

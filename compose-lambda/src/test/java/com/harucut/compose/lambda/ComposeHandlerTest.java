@@ -244,7 +244,7 @@ class ComposeHandlerTest {
         then(s3Client).should(times(2)).putObject(requests.capture(), bodies.capture());
         for (int i = 0; i < 2; i++) {
             PutObjectRequest request = requests.getAllValues().get(i);
-            assertThat(request.overrideConfiguration().orElseThrow().headers()).containsEntry("If-None-Match", List.of("*"));
+            assertThat(request.ifNoneMatch()).isEqualTo("*");
             assertThat(request.checksumAlgorithm()).isEqualTo(ChecksumAlgorithm.SHA256);
             assertThat(request.checksumSHA256()).isEqualTo(ComposeHandler.sha256(bytes(bodies.getAllValues().get(i))));
         }

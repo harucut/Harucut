@@ -19,7 +19,7 @@ COPY compose-core/src compose-core/src
 RUN ./gradlew bootJar -x test --no-daemon -q
 
 # ── Run stage ─────────────────────────────────────────────────
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:21-jre-alpine AS runtime
 WORKDIR /app
 
 # 이 구현은 KST 일관이다: Clock 빈이 Asia/Seoul 고정이고 @Scheduled cron 에 zone 지정이 없어
@@ -30,7 +30,9 @@ RUN addgroup -S app && adduser -S app -G app
 
 # 참가자 자유 문구 서버 렌더(TextRenderer)가 Java2D 로 글자를 그린다 — 글꼴 래스터라이저가 시스템 freetype 을 쓴다.
 # 글꼴 파일은 JAR 안의 Pretendard 라 시스템 글꼴은 필요 없다. ⚠️ 실제 이미지에서 렌더 확인 필요(실연동 미확인)
-RUN apk add --no-cache freetype fontconfig
+#
+# 베이스 이미지는 몇 주에 한 번 다시 나온다. 그 사이에 나온 OS 패키지 보안 수정(openssl·musl 등)은 여기서 받는다
+RUN apk upgrade --no-cache && apk add --no-cache freetype fontconfig
 
 USER app
 

@@ -9,10 +9,12 @@ import com.harucut.common.exception.BusinessException;
 import com.harucut.support.FixedClockConfig;
 import com.harucut.user.enums.UserRole;
 import com.harucut.user.enums.UserStatus;
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.JwtBuilder;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.security.Keys;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.PlainJWT;
+import com.nimbusds.jwt.SignedJWT;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -22,8 +24,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import javax.crypto.SecretKey;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -90,16 +90,16 @@ class JwtTokenServiceTest {
 
         @Test
         @DisplayName("클레임에 sub, iss, type, role, status가 담기고 exp - iat가 만료 시간과 같다")
-        void writesExpectedClaims() {
-            Claims claims = rawClaims(jwtTokenService.createAccessToken(PUBLIC_ID, ROLE, STATUS).value());
+        void writesExpectedClaims() throws Exception {
+            JWTClaimsSet claims = rawClaims(jwtTokenService.createAccessToken(PUBLIC_ID, ROLE, STATUS).value());
 
             assertThat(claims.getSubject()).isEqualTo(PUBLIC_ID);
             assertThat(claims.getIssuer()).isEqualTo("Harucut");
-            assertThat(claims.get("type", String.class)).isEqualTo("ACCESS");
-            assertThat(claims.get("role", String.class)).isEqualTo("ROLE_USER");
-            assertThat(claims.get("status", String.class)).isEqualTo("ACTIVE");
-            assertThat(claims.getIssuedAt()).isEqualTo(Date.from(BASE));
-            assertThat(claims.getExpiration().getTime() - claims.getIssuedAt().getTime())
+            assertThat(claims.getStringClaim("type")).isEqualTo("ACCESS");
+            assertThat(claims.getStringClaim("role")).isEqualTo("ROLE_USER");
+            assertThat(claims.getStringClaim("status")).isEqualTo("ACTIVE");
+            assertThat(claims.getIssueTime()).isEqualTo(Date.from(BASE));
+            assertThat(claims.getExpirationTime().getTime() - claims.getIssueTime().getTime())
                     .isEqualTo(ACCESS_EXPIRATION.toMillis());
         }
 
@@ -117,12 +117,12 @@ class JwtTokenServiceTest {
 
         @Test
         @DisplayName("refresh 토큰에는 인가 정보를 싣지 않는다")
-        void refreshCarriesNoAuthorizationClaims() {
+        void refreshCarriesNoAuthorizationClaims() throws Exception {
             String refresh = jwtTokenService.createRefreshToken(PUBLIC_ID).value();
 
-            Claims raw = rawClaims(refresh);
-            assertThat(raw.get("role")).isNull();
-            assertThat(raw.get("status")).isNull();
+            JWTClaimsSet raw = rawClaims(refresh);
+            assertThat(raw.getClaim("role")).isNull();
+            assertThat(raw.getClaim("status")).isNull();
 
             JwtClaims claims = jwtTokenService.parse(refresh);
             assertThat(claims.role()).isNull();
@@ -182,7 +182,7 @@ class JwtTokenServiceTest {
 
         @Test
         @DisplayName("서명은 맞지만 type 클레임이 없으면 AUTH-011이다")
-        void rejectsTokenWithoutTypeClaim() {
+        void rejectsTokenWithoutTypeClaim() throws Exception {
             String token = signedWithoutType(null);
 
             assertThatThrownBy(() -> jwtTokenService.parse(token))
@@ -193,7 +193,7 @@ class JwtTokenServiceTest {
 
         @Test
         @DisplayName("모르는 type 값이면 AUTH-011이다")
-        void rejectsUnknownTokenType() {
+        void rejectsUnknownTokenType() throws Exception {
             String token = signedWithoutType("BANANA");
 
             assertThatThrownBy(() -> jwtTokenService.parse(token))
@@ -215,7 +215,7 @@ class JwtTokenServiceTest {
                 "ROLE_USER,    ZOMBIE"
         })
         @DisplayName("access 토큰의 role/status가 없거나 모르는 값이면 AUTH-011이다")
-        void rejectsAccessTokenWithBadAuthorizationClaims(String role, String status) {
+        void rejectsAccessTokenWithBadAuthorizationClaims(String role, String status) throws Exception {
             String token = signedAccess("ACCESS", role, status);
 
             assertThatThrownBy(() -> jwtTokenService.parse(token))
@@ -227,7 +227,7 @@ class JwtTokenServiceTest {
         // role/status 없는 refresh 토큰이 통과하는 것은 refreshCarriesNoAuthorizationClaims 가 본다
         @Test
         @DisplayName("기기 세션(sid)이 없는 refresh 토큰은 AUTH-011이다")
-        void rejectsRefreshTokenWithoutSession() {
+        void rejectsRefreshTokenWithoutSession() throws Exception {
             String token = signedAccess("REFRESH", null, null);
 
             assertThatThrownBy(() -> jwtTokenService.parse(token))
@@ -237,6 +237,90 @@ class JwtTokenServiceTest {
         }
     }
 
+    /*
+     * 2026-12 까지 토큰은 JJWT 0.12.7 이 만들었다. 라이브러리를 바꾼 배포 순간에 이미 로그인한 사람(refresh 14일)이
+     * 로그아웃되지 않게, 그 라이브러리가 만든 실제 토큰을 그대로 읽는지 본다. 비밀의 길이마다 알고리즘이 다르다
+     */
+    @Nested
+    @DisplayName("JJWT 가 만든 토큰")
+    class IssuedByJjwt {
+
+        @ParameterizedTest(name = "비밀 {0}바이트 → {1}")
+        @CsvSource({
+                "64, HS512, eyJhbGciOiJIUzUxMiJ9.eyJzdWIiOiJBYkNkRWYxMjM0NTYiLCJpc3MiOiJIYXJ1Y3V0IiwiaWF0IjoxNzg0NjgyMDAwLCJleHAiOjE3ODQ2ODM4MDAsInR5cGUiOiJBQ0NFU1MiLCJyb2xlIjoiUk9MRV9BRE1JTiIsInN0YXR1cyI6IkFDVElWRSJ9.QhKzAIgFfICo4xfQ9pM4ei0FzZkTLK9TzQn2nBHAcIxvF9tc9zY6NY93Xpehi3K32HxzgLY_1rFzGN16UCmp6w",
+                "48, HS384, eyJhbGciOiJIUzM4NCJ9.eyJzdWIiOiJBYkNkRWYxMjM0NTYiLCJpc3MiOiJIYXJ1Y3V0IiwiaWF0IjoxNzg0NjgyMDAwLCJleHAiOjE3ODQ2ODM4MDAsInR5cGUiOiJBQ0NFU1MiLCJyb2xlIjoiUk9MRV9BRE1JTiIsInN0YXR1cyI6IkFDVElWRSJ9.K7UMwlTgVBlwKGIQw6NwU5fY-Tdh08eNqbnS9ttp4_m6_86mEkRrW_RuVLUiofVY",
+                "32, HS256, eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJBYkNkRWYxMjM0NTYiLCJpc3MiOiJIYXJ1Y3V0IiwiaWF0IjoxNzg0NjgyMDAwLCJleHAiOjE3ODQ2ODM4MDAsInR5cGUiOiJBQ0NFU1MiLCJyb2xlIjoiUk9MRV9BRE1JTiIsInN0YXR1cyI6IkFDVElWRSJ9.PJfW3NFX8xApf6kADS6OD6mLtLzDFT_wRlgBGquojho"
+        })
+        @DisplayName("access 토큰을 읽고, 새로 만드는 토큰도 같은 알고리즘으로 서명한다")
+        void readsAccessToken(int secretLength, String algorithm, String issued) throws Exception {
+            JwtTokenService service = serviceWith(SECRET.substring(0, secretLength));
+
+            assertThat(service.parse(issued))
+                    .isEqualTo(new JwtClaims(PUBLIC_ID, TokenType.ACCESS, UserRole.ROLE_ADMIN, UserStatus.ACTIVE, null));
+            String renewed = service.createAccessToken(PUBLIC_ID, UserRole.ROLE_ADMIN, UserStatus.ACTIVE).value();
+            assertThat(SignedJWT.parse(renewed).getHeader().getAlgorithm().getName()).isEqualTo(algorithm);
+        }
+
+        @Test
+        @DisplayName("refresh 토큰의 기기 세션이 이어진다")
+        void readsRefreshToken() {
+            String issued = "eyJhbGciOiJIUzUxMiJ9.eyJzdWIiOiJBYkNkRWYxMjM0NTYiLCJpc3MiOiJIYXJ1Y3V0IiwiaWF0IjoxNzg0NjgyMDAwLCJleHAiOjE3ODU4OTE2MDAsInR5cGUiOiJSRUZSRVNIIiwic2lkIjoic2Vzc2lvbi0xIn0.WN_y9EMKbygr6HxGB4J-fKv5a4twCuhFEkgOVj_FfnjkKvo4yTKLewZKoWSmny58V5I_sqz6ZPdL03hVjIDwvw";
+
+            assertThat(jwtTokenService.parse(issued))
+                    .isEqualTo(new JwtClaims(PUBLIC_ID, TokenType.REFRESH, null, null, "session-1"));
+        }
+    }
+
+    @Nested
+    @DisplayName("서명 방식")
+    class Algorithm {
+
+        @Test
+        @DisplayName("서명 없는 토큰(alg=none)은 AUTH-011이다")
+        void rejectsUnsignedToken() {
+            assertInvalid(new PlainJWT(claims("ACCESS", ROLE.name(), STATUS.name()).build()).serialize());
+        }
+
+        @Test
+        @DisplayName("비밀이 맞아도 우리가 쓰지 않는 알고리즘이면 AUTH-011이다")
+        void rejectsAnotherAlgorithm() throws Exception {
+            assertInvalid(sign(JWSAlgorithm.HS256, claims("ACCESS", ROLE.name(), STATUS.name())));
+        }
+
+        @Test
+        @DisplayName("만료가 없는 토큰은 AUTH-011이다 — 영원히 쓰이는 토큰을 받지 않는다")
+        void rejectsTokenWithoutExpiry() throws Exception {
+            assertInvalid(sign(JWSAlgorithm.HS512, claims("ACCESS", ROLE.name(), STATUS.name()).expirationTime(null)));
+        }
+
+        @Test
+        @DisplayName("암호화 토큰(JWE)은 풀어 보지 않고 AUTH-011이다")
+        void rejectsEncryptedToken() {
+            // {"alg":"dir","enc":"A256GCM","zip":"DEF"}
+            assertInvalid("eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIiwiemlwIjoiREVGIn0..AAAAAAAAAAAAAAAA.AAAA.AAAAAAAAAAAAAAAAAAAAAA");
+        }
+
+        @Test
+        @DisplayName("256비트보다 짧은 비밀로는 기동하지 않는다")
+        void rejectsShortSecret() {
+            assertThatThrownBy(() -> serviceWith("short-secret")).isInstanceOf(IllegalStateException.class);
+        }
+
+        private void assertInvalid(String token) {
+            assertThatThrownBy(() -> jwtTokenService.parse(token))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(AuthErrorCode.INVALID_TOKEN);
+        }
+    }
+
+    private static JwtTokenService serviceWith(String secret) {
+        return new JwtTokenService(
+                new JwtProperties(secret, ACCESS_EXPIRATION, REFRESH_EXPIRATION),
+                Clock.fixed(BASE, ZONE)
+        );
+    }
+
     private static JwtTokenService serviceAt(Instant instant) {
         return new JwtTokenService(
                 new JwtProperties(SECRET, ACCESS_EXPIRATION, REFRESH_EXPIRATION),
@@ -244,39 +328,33 @@ class JwtTokenServiceTest {
         );
     }
 
-    private static SecretKey secretKey() {
-        return Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8));
+    private static JWTClaimsSet rawClaims(String token) throws Exception {
+        return SignedJWT.parse(token).getJWTClaimsSet();
     }
 
-    private static Claims rawClaims(String token) {
-        return Jwts.parser()
-                .verifyWith(secretKey())
-                .clock(() -> Date.from(BASE))
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
-    }
-
-    private static String signedWithoutType(String type) {
+    private static String signedWithoutType(String type) throws Exception {
         return signedAccess(type, ROLE.name(), STATUS.name());
     }
 
-    private static String signedAccess(String type, String role, String status) {
-        JwtBuilder builder = Jwts.builder()
+    private static String signedAccess(String type, String role, String status) throws Exception {
+        return sign(JWSAlgorithm.HS512, claims(type, role, status));
+    }
+
+    // null 인 클레임은 토큰에 실리지 않는다
+    private static JWTClaimsSet.Builder claims(String type, String role, String status) {
+        return new JWTClaimsSet.Builder()
                 .subject(PUBLIC_ID)
                 .issuer("Harucut")
-                .issuedAt(Date.from(BASE))
-                .expiration(Date.from(BASE.plus(ACCESS_EXPIRATION)));
+                .issueTime(Date.from(BASE))
+                .expirationTime(Date.from(BASE.plus(ACCESS_EXPIRATION)))
+                .claim("type", type)
+                .claim("role", role)
+                .claim("status", status);
+    }
 
-        if (type != null) {
-            builder.claim("type", type);
-        }
-        if (role != null) {
-            builder.claim("role", role);
-        }
-        if (status != null) {
-            builder.claim("status", status);
-        }
-        return builder.signWith(secretKey()).compact();
+    private static String sign(JWSAlgorithm algorithm, JWTClaimsSet.Builder claims) throws Exception {
+        SignedJWT jwt = new SignedJWT(new JWSHeader(algorithm), claims.build());
+        jwt.sign(new MACSigner(SECRET));
+        return jwt.serialize();
     }
 }

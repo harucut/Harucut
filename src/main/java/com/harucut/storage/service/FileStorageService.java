@@ -135,9 +135,8 @@ public class FileStorageService {
                 .contentType(mimeType)
                 .contentLength(size);
         if (conditional) {
-            // SDK 2.25.67 에는 ifNoneMatch() 가 없다. 헤더로 넣어도 서명 대상(signedHeaders)에 들어간다 —
-            // 가짜 자격증명 presign 으로 확인했고 FileStorageServiceTest(PresignPut)가 고정한다
-            put.overrideConfiguration(o -> o.putHeader(IF_NONE_MATCH, "*"));
+            // 서명 대상(signedHeaders)에 들어간다 — FileStorageServiceTest(PresignPut)가 고정한다
+            put.ifNoneMatch("*");
         }
 
         PresignedPutObjectRequest presigned = s3Presigner.presignPutObject(PutObjectPresignRequest.builder()

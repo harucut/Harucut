@@ -29,7 +29,7 @@ flowchart TB
 
             subgraph DOCKER["Docker Compose 네트워크"]
                 direction LR
-                APP["harucut-app<br/>Spring Boot 4.1 / Java 21<br/>API :8080<br/>관리 :8081 (미공개)"]
+                APP["harucut-app<br/>Spring Boot 4.2 / Java 21<br/>API :8080<br/>관리 :8081 (미공개)"]
                 MYSQL[("harucut-mysql<br/>MySQL 8.0 :3306")]
                 REDIS[("harucut-redis<br/>Redis 7 :6379")]
             end

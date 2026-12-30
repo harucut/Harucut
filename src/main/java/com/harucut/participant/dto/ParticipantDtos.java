@@ -45,7 +45,7 @@ public final class ParticipantDtos {
 
     @Schema(description = "동의 결정")
     public record ConsentRequest(
-            @NotEmpty @Valid @Schema(requiredMode = Schema.RequiredMode.REQUIRED) List<ConsentItem> items
+            @NotEmpty @Schema(requiredMode = Schema.RequiredMode.REQUIRED) List<@Valid ConsentItem> items
     ) {
         // EventSettings.ConsentItem(운영자가 쓰는 항목 정의)과 단순 이름이 같다 — 스키마 이름을 따로 준다
         @Schema(name = "ParticipantConsentItem", description = "참가자의 항목별 동의 결정")

@@ -401,8 +401,8 @@ class FileStorageServiceTest {
     }
 
     /*
-     * 새 자산 API 의 조건부 PUT. SDK 2.25.67 에는 ifNoneMatch() 가 없어 헤더로 넣는다 —
-     * 그 헤더가 실제로 서명 대상에 들어가야 브라우저가 빼고 보냈을 때 S3 가 거부한다.
+     * 새 자산 API 의 조건부 PUT. If-None-Match 가 실제로 서명 대상에 들어가야
+     * 브라우저가 빼고 보냈을 때 S3 가 거부한다.
      */
     @Nested
     @DisplayName("presignPut — 새 자산 API")
@@ -425,7 +425,9 @@ class FileStorageServiceTest {
         void unconditionalOmitsIfNoneMatch() {
             PresignedPut put = service.presignPut(ASSET_KEY, "image/png", 1234L, Duration.ofMinutes(10), false);
 
-            assertThat(signedHeaders(put.url())).doesNotContain("if-none-match");
+            // 브라우저는 여기 없는 헤더를 보낼 줄 모른다 — SDK 가 체크섬 헤더를 서명에 끼워 넣으면 업로드가 전부 403 이 된다
+            assertThat(signedHeaders(put.url())).isEqualTo("content-length;content-type;host");
+            assertThat(put.url()).doesNotContainIgnoringCase("checksum");
             assertThat(put.headers()).containsExactly(Map.entry("Content-Type", "image/png"));
         }
 

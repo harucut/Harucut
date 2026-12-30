@@ -13,8 +13,11 @@ import com.harucut.user.entity.User;
 import com.harucut.user.enums.UserRole;
 import com.harucut.user.enums.UserStatus;
 import com.harucut.user.repository.UserRepository;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.security.Keys;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -28,7 +31,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -208,16 +210,19 @@ class RefreshTokenServiceTest {
 
         @Test
         @DisplayName("기기 세션이 없는 refresh 토큰은 AUTH-011 — 저장소를 보지 않는다")
-        void tokenWithoutSessionRejected() {
+        void tokenWithoutSessionRejected() throws Exception {
             Instant now = CLOCK.instant();
-            String noSession = Jwts.builder()
+            // 알고리즘은 서비스가 이 비밀로 고르는 것을 따른다 — 다르면 세션이 아니라 서명에서 걸린다
+            JWSAlgorithm algorithm = SignedJWT.parse(jwtTokenService.createRefreshToken(PUBLIC_ID).value()).getHeader().getAlgorithm();
+            SignedJWT jwt = new SignedJWT(new JWSHeader(algorithm), new JWTClaimsSet.Builder()
                     .subject(PUBLIC_ID)
                     .issuer("Harucut")
-                    .issuedAt(Date.from(now))
-                    .expiration(Date.from(now.plus(AuthTestObjects.REFRESH_TTL)))
+                    .issueTime(Date.from(now))
+                    .expirationTime(Date.from(now.plus(AuthTestObjects.REFRESH_TTL)))
                     .claim("type", TokenType.REFRESH.name())
-                    .signWith(Keys.hmacShaKeyFor(AuthTestObjects.JWT_SECRET.getBytes(StandardCharsets.UTF_8)))
-                    .compact();
+                    .build());
+            jwt.sign(new MACSigner(AuthTestObjects.JWT_SECRET));
+            String noSession = jwt.serialize();
 
             assertThatThrownBy(() -> refreshTokenService.reissue(noSession))
                     .isInstanceOf(BusinessException.class)

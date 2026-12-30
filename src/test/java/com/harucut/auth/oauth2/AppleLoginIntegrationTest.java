@@ -41,7 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @CommitsRows
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "management.server.port=0", "server.forward-headers-strategy=framework"
+        "management.server.port=0", "server.request.header.forwarded.strategy=web-server"
 })
 @ActiveProfiles("test")
 class AppleLoginIntegrationTest {

@@ -67,9 +67,8 @@ public record FrameCreateRequest(
                 example = "[true, false, false, true]")
         List<Boolean> cellCutouts,
 
-        @Valid
         @Schema(description = "프레임 위에 얹히는 요소들. 생략하거나 빈 배열이어도 된다")
-        List<ComponentRequest> components,
+        List<@Valid ComponentRequest> components,
 
         @Schema(description = """
                 낙관적 잠금(PUT 에서만 의미가 있다). 마지막으로 받은 응답의 `version` 을 그대로 보낸다.

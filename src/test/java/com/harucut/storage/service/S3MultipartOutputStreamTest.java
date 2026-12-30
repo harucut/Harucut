@@ -8,7 +8,9 @@ import org.mockito.ArgumentMatchers;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.AbortMultipartUploadRequest;
+import software.amazon.awssdk.services.s3.model.ChecksumAlgorithm;
 import software.amazon.awssdk.services.s3.model.CompleteMultipartUploadRequest;
+import software.amazon.awssdk.services.s3.model.CompletedPart;
 import software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.CreateMultipartUploadResponse;
 import software.amazon.awssdk.services.s3.model.UploadPartRequest;
@@ -25,6 +27,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 
 @DisplayName("S3MultipartOutputStream")
 class S3MultipartOutputStreamTest {
@@ -40,7 +43,7 @@ class S3MultipartOutputStreamTest {
         given(s3Client.uploadPart(any(UploadPartRequest.class), any(RequestBody.class))).willAnswer(invocation -> {
             RequestBody body = invocation.getArgument(1);
             parts.add(body.contentStreamProvider().newStream().readAllBytes());
-            return UploadPartResponse.builder().eTag("etag-" + parts.size()).build();
+            return UploadPartResponse.builder().eTag("etag-" + parts.size()).checksumCRC32("crc-" + parts.size()).build();
         });
     }
 
@@ -57,6 +60,24 @@ class S3MultipartOutputStreamTest {
         assertThat(complete.getValue().uploadId()).isEqualTo("up-1");
         assertThat(complete.getValue().multipartUpload().parts()).extracting(p -> p.partNumber() + ":" + p.eTag())
                 .containsExactly("1:etag-1", "2:etag-2", "3:etag-3");
+    }
+
+    @Test
+    @DisplayName("시작·파트·완료가 같은 체크섬을 말한다 — 하나라도 빠지면 S3 가 완료를 거부한다")
+    void checksumsAgree() throws IOException {
+        S3MultipartOutputStream out = new S3MultipartOutputStream(s3Client, "bucket", "k.zip", "application/zip", 8);
+        out.write("0123456789".getBytes());
+        out.close();
+
+        ArgumentCaptor<CreateMultipartUploadRequest> create = ArgumentCaptor.forClass(CreateMultipartUploadRequest.class);
+        ArgumentCaptor<UploadPartRequest> part = ArgumentCaptor.forClass(UploadPartRequest.class);
+        ArgumentCaptor<CompleteMultipartUploadRequest> complete = ArgumentCaptor.forClass(CompleteMultipartUploadRequest.class);
+        then(s3Client).should().createMultipartUpload(create.capture());
+        then(s3Client).should(times(2)).uploadPart(part.capture(), any(RequestBody.class));
+        then(s3Client).should().completeMultipartUpload(complete.capture());
+        assertThat(create.getValue().checksumAlgorithm()).isEqualTo(ChecksumAlgorithm.CRC32);
+        assertThat(part.getAllValues()).allSatisfy(p -> assertThat(p.checksumAlgorithm()).isEqualTo(ChecksumAlgorithm.CRC32));
+        assertThat(complete.getValue().multipartUpload().parts()).extracting(CompletedPart::checksumCRC32).containsExactly("crc-1", "crc-2");
     }
 
     @Test

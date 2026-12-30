@@ -27,6 +27,7 @@ public final class SocialLoginHttp {
     }
 
     /** 인가 코드 → 토큰 */
+    @SuppressWarnings("removal")   // ResponseErrorHandler — Spring Security 7.2 의 기본 클라이언트도 이것을 쓴다. 그쪽이 바꾸면 따라간다
     public static RestClientAuthorizationCodeTokenResponseClient tokenClient() {
         RestClientAuthorizationCodeTokenResponseClient client = new RestClientAuthorizationCodeTokenResponseClient();
         client.setRestClient(RestClient.builder()
@@ -40,6 +41,7 @@ public final class SocialLoginHttp {
     }
 
     /** 사용자 정보 조회 */
+    @SuppressWarnings("removal")   // RestTemplate — DefaultOAuth2UserService 가 받는 것이 RestOperations 뿐이다(Spring Security 7.2)
     static DefaultOAuth2UserService userService() {
         RestTemplate restTemplate = new RestTemplate(requestFactory());
         restTemplate.setErrorHandler(new OAuth2ErrorResponseErrorHandler());

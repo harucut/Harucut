@@ -3,11 +3,13 @@ package com.harucut.storage.service;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.AbortMultipartUploadRequest;
+import software.amazon.awssdk.services.s3.model.ChecksumAlgorithm;
 import software.amazon.awssdk.services.s3.model.CompleteMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.CompletedMultipartUpload;
 import software.amazon.awssdk.services.s3.model.CompletedPart;
 import software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.UploadPartRequest;
+import software.amazon.awssdk.services.s3.model.UploadPartResponse;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -25,6 +27,10 @@ public class S3MultipartOutputStream extends OutputStream {
     // S3 의 파트 최소 크기는 5MB(마지막 파트 제외)
     static final int PART_SIZE = 8 * 1024 * 1024;
 
+    // 파트마다 체크섬을 보내 S3 가 받은 바이트를 확인하게 한다. SDK 가 파트에는 CRC32 를 알아서 붙이지만 시작·완료 요청에는
+    // 붙이지 않으므로, 셋이 어긋나지 않게 시작할 때 알고리즘을 정하고 완료할 때 파트별 값을 돌려준다
+    private static final ChecksumAlgorithm CHECKSUM = ChecksumAlgorithm.CRC32;
+
     private final S3Client s3Client;
     private final String bucket;
     private final String key;
@@ -41,7 +47,7 @@ public class S3MultipartOutputStream extends OutputStream {
         this.key = key;
         this.buffer = new byte[partSize];
         this.uploadId = s3Client.createMultipartUpload(CreateMultipartUploadRequest.builder()
-                .bucket(bucket).key(key).contentType(contentType).build()).uploadId();
+                .bucket(bucket).key(key).contentType(contentType).checksumAlgorithm(CHECKSUM).build()).uploadId();
     }
 
     @Override
@@ -101,10 +107,12 @@ public class S3MultipartOutputStream extends OutputStream {
 
     private void flushPart() {
         int partNumber = parts.size() + 1;
-        String eTag = s3Client.uploadPart(UploadPartRequest.builder()
-                        .bucket(bucket).key(key).uploadId(uploadId).partNumber(partNumber).build(),
-                RequestBody.fromBytes(Arrays.copyOf(buffer, position))).eTag();
-        parts.add(CompletedPart.builder().partNumber(partNumber).eTag(eTag).build());
+        UploadPartResponse uploaded = s3Client.uploadPart(UploadPartRequest.builder()
+                        .bucket(bucket).key(key).uploadId(uploadId).partNumber(partNumber)
+                        .checksumAlgorithm(CHECKSUM).build(),
+                RequestBody.fromBytes(Arrays.copyOf(buffer, position)));
+        parts.add(CompletedPart.builder().partNumber(partNumber)
+                .eTag(uploaded.eTag()).checksumCRC32(uploaded.checksumCRC32()).build());
         position = 0;
     }
 

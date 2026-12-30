@@ -114,14 +114,13 @@ public class ComposeHandler implements RequestStreamHandler {
     }
 
     // If-None-Match: * — 이미 있으면 412. 그때는 저장된 객체의 체크섬(ChecksumMode)을 읽어 같은 바이트인지만 본다.
-    // SDK 2.25.67 에는 ifNoneMatch() 가 없어 헤더로 싣는다(서버 FileStorageService.presignPut 과 같은 방식)
     private void putIfAbsent(String bucket, String key, String contentType, byte[] bytes, String sha256) {
         try {
             s3Client.putObject(PutObjectRequest.builder()
                             .bucket(bucket).key(key).contentType(contentType)
                             .checksumAlgorithm(ChecksumAlgorithm.SHA256)
                             .checksumSHA256(sha256)
-                            .overrideConfiguration(o -> o.putHeader("If-None-Match", "*"))
+                            .ifNoneMatch("*")
                             .build(),
                     RequestBody.fromBytes(bytes));
         } catch (S3Exception e) {

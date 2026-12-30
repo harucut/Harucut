@@ -7,6 +7,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.http.client.ClientHttpRequestFactoryBuilder;
+import org.springframework.boot.http.client.JdkClientHttpRequestFactoryBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.test.context.ActiveProfiles;
@@ -50,12 +52,19 @@ class OutboundTimeoutTest {
     @Autowired private RateLimiter rateLimiter;
     @Autowired private KakaoOAuth2UnlinkService unlinkService;
     @Autowired private ClientRegistrationRepository clientRegistrations;
+    @Autowired private ClientHttpRequestFactoryBuilder<?> httpClients;
 
     @Test
     @DisplayName("시험 컨텍스트는 카카오·애플 OIDC 설정을 인터넷에서 읽지 않는다 — 그쪽이 느려도 CI 가 깨지지 않는다(LocalOidcDiscovery)")
     void oidcDiscoveryIsLocal() {
         assertThat(List.of("kakao", "apple")).allSatisfy(provider -> assertThat(clientRegistrations.findByRegistrationId(provider)
                 .getProviderDetails().getIssuerUri()).startsWith("http://127.0.0.1:").endsWith("/" + provider));
+    }
+
+    @Test
+    @DisplayName("바깥 HTTP 호출은 JDK 클라이언트로 나간다 — 딸려 온 라이브러리(AWS SDK 의 Apache)가 바꿔 놓지 않는다")
+    void httpClientIsJdk() {
+        assertThat(httpClients).isInstanceOf(JdkClientHttpRequestFactoryBuilder.class);
     }
 
     @Test

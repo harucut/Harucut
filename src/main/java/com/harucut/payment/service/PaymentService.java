@@ -23,6 +23,7 @@ import com.harucut.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -34,6 +35,8 @@ import java.util.Optional;
 @Service
 @RequiredArgsConstructor
 public class PaymentService {
+
+    private static final int DEADLOCK_ATTEMPTS = 3;
 
     private final PaymentGateway paymentGateway;
     private final PaymentTransactionService paymentTransactionService;
@@ -74,9 +77,7 @@ public class PaymentService {
 
         PaymentTransactionService.CreatedOrder created;
         try {
-            created = paymentTransactionService.createInitialOrder(
-                    user.getId(), request.planTier(), amount, request.idempotencyKey(), paymentGateway.provider(), issued
-            );
+            created = createInitialOrder(user.getId(), request, amount, issued);
         } catch (DataIntegrityViolationException e) {
             // 같은 키의 동시 요청이 먼저 주문을 커밋했다. 이쪽은 "처리 중"으로 응답한다.
             log.warn("[payment] 멱등 키 경쟁. userId={}", user.getId());
@@ -99,6 +100,22 @@ public class PaymentService {
         }
 
         return toResponse(applied.subscription(), publicId);
+    }
+
+    // 구독 행이 없으면 동시 요청이 같은 빈 구간에 gap lock 을 함께 잡고 서로의 insert 를 기다려 교착될 수 있다 — MySQL 이 한쪽을 롤백하면
+    // 트랜잭션 전체를 다시 한다. 청구 전이라 다시 해도 안전하고, 같은 회원이 앞섰으면 다시 읽어 「처리 중」으로 끝난다
+    private PaymentTransactionService.CreatedOrder createInitialOrder(Long userId, SubscribeRequest request, int amount, BillingKeyResult issued) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return paymentTransactionService.createInitialOrder(
+                        userId, request.planTier(), amount, request.idempotencyKey(), paymentGateway.provider(), issued);
+            } catch (PessimisticLockingFailureException e) {
+                if (attempt >= DEADLOCK_ATTEMPTS) {
+                    throw e;
+                }
+                log.info("[payment] 첫 결제 주문 교착 — 다시 시도 {}/{}", attempt + 1, DEADLOCK_ATTEMPTS);
+            }
+        }
     }
 
     private void requireNotSubscribed(Long userId) {

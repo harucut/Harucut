@@ -36,6 +36,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import java.time.LocalDateTime;
@@ -45,7 +46,10 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.BDDMockito.then;
 
 @ExtendWith(MockitoExtension.class)
@@ -254,6 +258,24 @@ class PaymentServiceTest {
             assertThatThrownBy(() -> service.subscribe(PUBLIC_ID, request()))
                     .isInstanceOf(BusinessException.class)
                     .extracting("errorCode").isEqualTo(PaymentErrorCode.DUPLICATE_PAYMENT);
+        }
+
+        @Test
+        @DisplayName("주문 생성이 세 번 다 교착으로 지면 그 예외가 나가고, 청구는 하지 않는다")
+        void deadlockRetriesAreBounded() {
+            givenUser();
+            givenNoExistingOrder();
+            givenBasicSubscription();
+            givenIssueSucceeds();
+            given(paymentGateway.provider()).willReturn(PgProvider.MOCK);
+            given(paymentTransactionService.createInitialOrder(eq(USER_ID), eq(PlanTier.PLUS), eq(3900),
+                    eq(IDEM_KEY), eq(PgProvider.MOCK), any(BillingKeyResult.class)))
+                    .willThrow(new CannotAcquireLockException("deadlock"));
+
+            assertThatThrownBy(() -> service.subscribe(PUBLIC_ID, request())).isInstanceOf(CannotAcquireLockException.class);
+
+            then(paymentTransactionService).should(times(3)).createInitialOrder(any(), any(), anyInt(), any(), any(), any());
+            then(paymentGateway).should(never()).charge(any());
         }
 
         @Test

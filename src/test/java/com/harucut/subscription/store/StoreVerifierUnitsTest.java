@@ -12,6 +12,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.Map;
@@ -24,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class StoreVerifierUnitsTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 7, 22, 10, 0);
-    private final MockStoreVerifier mock = new MockStoreVerifier(JsonMapper.builder().build());
+    private final MockStoreVerifier mock = new MockStoreVerifier(JsonMapper.builder().build(), Clock.systemDefaultZone());
 
     @Test
     @DisplayName("목 검증기 기동 가드 — mock 이면 허용 표시가 있어야 뜨고, real 이면 허용 표시와 상관없이 뜬다")

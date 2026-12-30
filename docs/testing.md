@@ -45,6 +45,9 @@
 - Mockito는 **BDD 스타일로 통일** — `given(...).willReturn(...)`, `then(mock).should()`.
   `when(...)`/`verify(...)`와 섞어 쓰지 않는다
 - 도메인 예외는 타입만이 아니라 **에러 코드까지** 확인한다
+- 앱 코드의 시각은 `Clock` 빈으로만 얻는다. 빈은 DB(`datetime(6)`)와 같은 마이크로초까지만 센다 — 리눅스 `now()` 는 나노초라 어기면 CI 에서만 깨진다(`ClockConventionTest`)
+- 시험이 직접 만든 `LocalDateTime.now()` 를 저장하고 다시 읽어 `isEqualTo` 로 비교하지 않는다. 고정 시각을 쓰거나 `truncatedTo(ChronoUnit.MICROS)` 로 만든다
+- 시험은 바깥 네트워크를 부르지 않는다. 카카오·애플 OIDC 설정은 `LocalOidcDiscovery` 가 대신 답한다
 
 ```java
 assertThatThrownBy(() -> service.assertHistoryAccessible(user, requestedAt))

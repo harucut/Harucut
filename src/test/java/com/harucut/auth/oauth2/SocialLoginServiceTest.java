@@ -18,6 +18,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 
+import java.time.Clock;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
@@ -43,7 +44,7 @@ class SocialLoginServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new SocialLoginService(userRepository, eventPublisher);
+        service = new SocialLoginService(userRepository, eventPublisher, Clock.systemDefaultZone());
     }
 
     @Nested

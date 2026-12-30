@@ -8,6 +8,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -16,6 +17,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.time.Duration;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -47,6 +49,14 @@ class OutboundTimeoutTest {
 
     @Autowired private RateLimiter rateLimiter;
     @Autowired private KakaoOAuth2UnlinkService unlinkService;
+    @Autowired private ClientRegistrationRepository clientRegistrations;
+
+    @Test
+    @DisplayName("시험 컨텍스트는 카카오·애플 OIDC 설정을 인터넷에서 읽지 않는다 — 그쪽이 느려도 CI 가 깨지지 않는다(LocalOidcDiscovery)")
+    void oidcDiscoveryIsLocal() {
+        assertThat(List.of("kakao", "apple")).allSatisfy(provider -> assertThat(clientRegistrations.findByRegistrationId(provider)
+                .getProviderDetails().getIssuerUri()).startsWith("http://127.0.0.1:").endsWith("/" + provider));
+    }
 
     @Test
     @DisplayName("Redis 가 멈추면 빈도 제한은 몇 초 안에 허용으로 넘어간다")

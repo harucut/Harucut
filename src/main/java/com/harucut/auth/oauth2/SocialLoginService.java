@@ -14,6 +14,7 @@ import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.Optional;
@@ -29,6 +30,7 @@ public class SocialLoginService {
 
     private final UserRepository userRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final Clock clock;
 
     /** 제공자가 이메일 인증을 확인해 주지 않는 경로(네이버) — 회원 번호가 바뀌어도 이메일로 잇지 않는다. */
     @Transactional
@@ -78,7 +80,7 @@ public class SocialLoginService {
                 .map(user -> {
                     log.info("[social-login] 회원 번호가 바뀐 계정을 잇는다. provider={}, userId={}",
                             providerUser.provider(), user.getId());
-                    user.relinkProviderId(providerUser.providerId(), LocalDateTime.now());
+                    user.relinkProviderId(providerUser.providerId(), LocalDateTime.now(clock));
                     return user;
                 });
     }

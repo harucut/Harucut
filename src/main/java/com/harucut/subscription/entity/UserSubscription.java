@@ -10,6 +10,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.Optional;
 
 @Entity
 @Table(
@@ -17,7 +18,8 @@ import java.time.LocalDateTime;
         uniqueConstraints = @UniqueConstraint(
                 name = "uk_user_subscription_user_id",
                 columnNames = "user_id"
-        )
+        ),
+        indexes = @Index(name = "idx_user_subscription_status_end", columnList = "subscription_status, current_period_end")
 )
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -85,14 +87,20 @@ public class UserSubscription extends BaseEntity {
         this.autoRenew = true;
     }
 
+    // 청구하는 사이 해지했으면(CANCELED) 낸 만큼 기간만 늘리고 해지는 그대로 둔다 — ACTIVE 로 되돌리면 다음 달 또 청구된다
     public void renew(LocalDateTime start, LocalDateTime end) {
-        this.subscriptionStatus = SubscriptionStatus.ACTIVE;
+        if (subscriptionStatus != SubscriptionStatus.CANCELED) {
+            this.subscriptionStatus = SubscriptionStatus.ACTIVE;
+        }
         this.currentPeriodStart = start;
         this.currentPeriodEnd = end;
     }
 
+    // 해지한 구독은 결제 재시도 대상이 아니다 — PAST_DUE 로 바꾸면 갱신 배치가 다시 집는다
     public void markPastDue() {
-        this.subscriptionStatus = SubscriptionStatus.PAST_DUE;
+        if (subscriptionStatus != SubscriptionStatus.CANCELED) {
+            this.subscriptionStatus = SubscriptionStatus.PAST_DUE;
+        }
     }
 
     // tier와 주기는 건드리지 않는다 — 이미 결제한 주기는 currentPeriodEnd까지 유료 등급 유지(환불 없음)
@@ -124,9 +132,17 @@ public class UserSubscription extends BaseEntity {
         this.autoRenew = autoRenew;
     }
 
-    /** 지금 유료 등급을 주고 있는 출처 — 기한이 지났으면(읽기 시점 강등) 없다 */
+    /** 지금 유료 등급을 주고 있는 출처 — 기한이 지났으면(읽기 시점 강등) 없다. 출처가 비어 있는 옛 유료 행은 웹 결제다(V24 이전) */
     public SubscriptionSource activeSourceAt(LocalDateTime now) {
-        return effectiveTier(now) == PlanTier.BASIC ? null : source;
+        if (effectiveTier(now) == PlanTier.BASIC) {
+            return null;
+        }
+        return source != null ? source : SubscriptionSource.WEB;
+    }
+
+    /** 구독 행이 없을 수 있는 회원의 지금 등급 — 행이 없으면 BASIC. 정책·구독·프로필 응답이 같은 값을 보게 여기 한 곳에서 정한다 */
+    public static PlanTier effectiveTierOf(Optional<UserSubscription> subscription, LocalDateTime now) {
+        return subscription.map(row -> row.effectiveTier(now)).orElse(PlanTier.BASIC);
     }
 
     // 모든 정책 판정의 기준. DB의 planTier를 그대로 믿지 않는다 —

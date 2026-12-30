@@ -134,8 +134,7 @@ public class Entitlement extends BaseEntity {
         this.retentionDays = terms.retentionDays();
         this.maxBoothDevices = terms.maxBoothDevices();
         this.maxLiveEvents = terms.maxLiveEvents();
-        this.features = terms.features() == null || terms.features().isEmpty()
-                ? EnumSet.noneOf(Feature.class) : EnumSet.copyOf(terms.features());
+        this.features = terms.features();
         this.validFrom = validFrom;
         this.validTo = validTo;
         this.status = EntitlementStatus.ACTIVE;
@@ -156,6 +155,10 @@ public class Entitlement extends BaseEntity {
                 parent.validFrom, parent.validTo, grantedByUserId, "배분");
         child.parentEntitlementId = parent.id;
         return child;
+    }
+
+    public Contract.Terms terms() {
+        return new Contract.Terms(composeQuota, retentionDays, maxBoothDevices, maxLiveEvents, features);
     }
 
     public boolean isAllocation() {

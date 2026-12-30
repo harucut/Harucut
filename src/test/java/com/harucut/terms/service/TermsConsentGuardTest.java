@@ -1,5 +1,6 @@
 package com.harucut.terms.service;
 
+import com.harucut.support.TermsFixtures;
 import com.harucut.terms.entity.CurrentTermsVersion;
 import com.harucut.terms.entity.TermsAgreement;
 import com.harucut.terms.repository.CurrentTermsVersionRepository;
@@ -8,27 +9,22 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.Answers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.mockito.junit.jupiter.MockitoSettings;
-import org.mockito.quality.Strictness;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.time.ZoneId;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 
 @ExtendWith(MockitoExtension.class)
-@MockitoSettings(strictness = Strictness.LENIENT)
 @DisplayName("TermsConsentGuard — 필수 약관 동의 판정")
 class TermsConsentGuardTest {
 
@@ -124,19 +120,11 @@ class TermsConsentGuardTest {
     }
 
     private static CurrentTermsVersion current(Long termsId, int version, boolean required) {
-        CurrentTermsVersion current = mock(CurrentTermsVersion.class, Answers.RETURNS_DEEP_STUBS);
-        given(current.getTerms().getId()).willReturn(termsId);
-        given(current.getTerms().isRequired()).willReturn(required);
-        given(current.getTermsVersion().getVersion()).willReturn(version);
-        return current;
+        return TermsFixtures.currentVersion(TermsFixtures.terms(termsId, "terms-" + termsId, required), version);
     }
 
     private static TermsAgreement agreement(Long termsId, int version, boolean agreed) {
-        TermsAgreement agreement = mock(TermsAgreement.class, Answers.RETURNS_DEEP_STUBS);
-        given(agreement.getTerms().getId()).willReturn(termsId);
-        given(agreement.getAgreedVersion()).willReturn(version);
-        given(agreement.isAgreed()).willReturn(agreed);
-        return agreement;
+        return TermsFixtures.agreement(7L, TermsFixtures.terms(termsId, "terms-" + termsId, true), version, agreed);
     }
 
     private static final class MutableClock extends Clock {

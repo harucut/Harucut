@@ -1,13 +1,15 @@
 package com.harucut.auth.oauth2.app;
 
 import com.harucut.auth.cookie.CookieManager;
-import com.harucut.auth.cookie.CookieProperties;
 import com.harucut.auth.dto.LoginResult;
 import com.harucut.auth.exception.AuthErrorCode;
 import com.harucut.auth.jwt.IssuedToken;
+import com.harucut.auth.service.AuthTokenIssuer;
 import com.harucut.auth.service.JwtTokenService;
 import com.harucut.auth.service.RefreshTokenService;
 import com.harucut.common.exception.BusinessException;
+import com.harucut.common.utils.OpaqueTokens;
+import com.harucut.support.AuthTestObjects;
 import com.harucut.support.UserFixtures;
 import com.harucut.user.entity.User;
 import com.harucut.user.enums.UserRole;
@@ -20,13 +22,14 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import java.time.Duration;
-import java.util.Optional;
 import java.time.LocalDateTime;
+import java.util.Optional;
 
 import static com.harucut.auth.oauth2.app.AppLoginFixtures.CHALLENGE;
 import static com.harucut.auth.oauth2.app.AppLoginFixtures.VERIFIER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
@@ -34,7 +37,6 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.ArgumentMatchers.any;
 
 @DisplayName("앱 로그인 — 일회용 코드·PKCE 교환")
 class AppLoginServiceTest {
@@ -51,8 +53,8 @@ class AppLoginServiceTest {
     @BeforeEach
     void setUp() {
         given(redis.opsForValue()).willReturn(values);
-        service = new AppLoginService(new AppLoginCodeRepository(redis), userRepository, jwtTokenService, refreshTokenService,
-                new CookieManager(new CookieProperties("localhost", false, "Lax")));
+        service = new AppLoginService(new AppLoginCodeRepository(redis), userRepository,
+                new AuthTokenIssuer(jwtTokenService, refreshTokenService, AuthTestObjects.cookieManager()));
         user = UserFixtures.localUser("app@harucut.com", "e", UserStatus.ACTIVE, UserRole.ROLE_USER);
         given(userRepository.findByPublicId(user.getPublicId())).willReturn(Optional.of(user));
         given(jwtTokenService.createAccessToken(user.getPublicId(), UserRole.ROLE_USER, UserStatus.ACTIVE))
@@ -65,7 +67,9 @@ class AppLoginServiceTest {
     void issueStoresHashOnly() {
         String code = service.issue(user.getPublicId(), CHALLENGE);
 
-        then(values).should().set(startsWith("oauth2:app:code:"), eq(user.getPublicId() + " " + CHALLENGE), eq(Duration.ofSeconds(60)));
+        // 돌려준 코드의 해시가 키다 — 앱이 받은 그 코드로만 꺼낼 수 있다
+        assertThat(code).isNotBlank();
+        then(values).should().set("oauth2:app:code:" + OpaqueTokens.hash(code), user.getPublicId() + " " + CHALLENGE, Duration.ofSeconds(60));
         then(values).should(never()).set(eq("oauth2:app:code:" + code), anyString(), eq(Duration.ofSeconds(60)));
     }
 
@@ -80,8 +84,8 @@ class AppLoginServiceTest {
         LoginResult result = service.exchange("code", VERIFIER);
 
         assertThat(result.userStatus()).isEqualTo(UserStatus.BLOCKED);
-        assertThat(result.accessTokenCookie().getValue()).isEqualTo("blocked-access");
-        assertThat(result.refreshTokenCookie().getValue()).isEqualTo("refresh");
+        assertThat(result.cookies().accessTokenCookie().getValue()).isEqualTo("blocked-access");
+        assertThat(result.cookies().refreshTokenCookie().getValue()).isEqualTo("refresh");
     }
 
     @Test
@@ -91,9 +95,9 @@ class AppLoginServiceTest {
 
         LoginResult result = service.exchange("code", VERIFIER);
 
-        assertThat(result.accessTokenCookie().getName()).isEqualTo(CookieManager.ACCESS_TOKEN);
-        assertThat(result.accessTokenCookie().getValue()).isEqualTo("access");
-        assertThat(result.refreshTokenCookie().getValue()).isEqualTo("refresh");
+        assertThat(result.cookies().accessTokenCookie().getName()).isEqualTo(CookieManager.ACCESS_TOKEN);
+        assertThat(result.cookies().accessTokenCookie().getValue()).isEqualTo("access");
+        assertThat(result.cookies().refreshTokenCookie().getValue()).isEqualTo("refresh");
         assertThat(result.userStatus()).isEqualTo(UserStatus.ACTIVE);
         then(refreshTokenService).should().save(eq(user.getPublicId()), any());
     }
@@ -115,6 +119,18 @@ class AppLoginServiceTest {
     void unknownCode() {
         assertThatThrownBy(() -> service.exchange("nope", VERIFIER))
                 .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(AuthErrorCode.APP_LOGIN_CODE_INVALID);
+    }
+
+    @Test
+    @DisplayName("코드를 받은 뒤 계정이 사라졌으면 같은 AUTH-041 이고 토큰을 만들지 않는다")
+    void userGoneAfterIssue() {
+        given(values.getAndDelete(startsWith("oauth2:app:code:"))).willReturn("gone-public-id " + CHALLENGE);
+        given(userRepository.findByPublicId("gone-public-id")).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.exchange("code", VERIFIER))
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(AuthErrorCode.APP_LOGIN_CODE_INVALID);
+        then(jwtTokenService).shouldHaveNoInteractions();
+        then(refreshTokenService).shouldHaveNoInteractions();
     }
 
     @Test

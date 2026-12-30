@@ -87,6 +87,24 @@ class FrameDtoSerializationTest {
         }
 
         @Test
+        @DisplayName("locked 는 true 를 보냈을 때만 true — 생략·null·false 는 false, 자산 참조는 보낸 대로")
+        void lockedDefaultsToFalse() {
+            assertThat(component("{ \"type\": \"STICKER\", \"source\": \"a\", \"locked\": true, \"assetId\": \"As8kLm2Pq9Xz\" }"))
+                    .satisfies(component -> {
+                        assertThat(component.locked()).isTrue();
+                        assertThat(component.assetId()).isEqualTo("As8kLm2Pq9Xz");
+                        assertThat(component.renderedAssetId()).isNull();
+                    });
+            assertThat(component("{ \"type\": \"STICKER\", \"source\": \"a\", \"locked\": false }").locked()).isFalse();
+            assertThat(component("{ \"type\": \"STICKER\", \"source\": \"a\", \"locked\": null }").locked()).isFalse();
+            assertThat(component("{ \"type\": \"STICKER\", \"source\": \"a\" }").locked()).isFalse();
+        }
+
+        private FrameCreateRequest.ComponentRequest component(String json) {
+            return objectMapper.readValue(json, FrameCreateRequest.ComponentRequest.class);
+        }
+
+        @Test
         @DisplayName("description이 없으면 descriptionOrEmpty가 빈 문자열을 준다")
         void descriptionFallsBackToEmpty() {
             FrameCreateRequest request = new FrameCreateRequest(

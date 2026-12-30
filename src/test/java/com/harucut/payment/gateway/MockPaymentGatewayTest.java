@@ -1,7 +1,7 @@
 package com.harucut.payment.gateway;
 
+import com.harucut.support.PaymentFixtures;
 import com.harucut.support.FixedClockConfig;
-import com.harucut.payment.config.PaymentProperties;
 import com.harucut.payment.gateway.dto.BillingChargeCommand;
 import com.harucut.payment.gateway.dto.BillingKeyResult;
 import com.harucut.payment.gateway.dto.IssueBillingKeyCommand;
@@ -10,9 +10,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
-import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -20,7 +18,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MockPaymentGatewayTest {
 
     private static final LocalDateTime FIXED_NOW = LocalDateTime.of(2026, 8, 18, 10, 0);
-    private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
 
     private final MockPaymentGateway gateway = gateway(false);
 
@@ -136,14 +133,6 @@ class MockPaymentGatewayTest {
     }
 
     private static MockPaymentGateway gateway(boolean failCharge) {
-        PaymentProperties properties = new PaymentProperties(
-                new PaymentProperties.Gateway("mock"),
-                new PaymentProperties.Mock(failCharge, false),
-                3,
-                new PaymentProperties.Webhook("mock", 300),
-                new PaymentProperties.PortOne(null, null, null, "https://api.portone.io")
-        );
-        Clock clock = FixedClockConfig.at(FIXED_NOW);
-        return new MockPaymentGateway(properties, clock);
+        return new MockPaymentGateway(PaymentFixtures.mockProperties(failCharge, false, "mock"), FixedClockConfig.at(FIXED_NOW));
     }
 }

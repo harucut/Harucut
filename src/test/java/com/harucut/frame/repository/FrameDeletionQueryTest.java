@@ -1,11 +1,7 @@
 package com.harucut.frame.repository;
 
 import com.harucut.config.JpaAuditingConfig;
-import com.harucut.frame.attributes.BackgroundAttributes;
 import com.harucut.frame.entity.Frame;
-import com.harucut.frame.entity.FrameComponent;
-import com.harucut.frame.enums.ComponentType;
-import com.harucut.frame.enums.FrameType;
 import com.harucut.support.FixedClockConfig;
 import com.harucut.user.entity.User;
 import org.hibernate.Hibernate;
@@ -21,6 +17,8 @@ import org.springframework.test.context.ActiveProfiles;
 
 import java.util.List;
 
+import static com.harucut.frame.repository.FrameQueryFixtures.frameWithComponents;
+import static com.harucut.frame.repository.FrameQueryFixtures.systemFrame;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -91,28 +89,5 @@ class FrameDeletionQueryTest {
                     assertThat(Hibernate.isInitialized(frame.getComponents())).isTrue();
                     assertThat(frame.getComponents()).hasSize(2);
                 });
-    }
-
-    // ── fixtures (FrameListQueryCountTest와 동일) ──────────────────────────────
-
-    private static Frame frameWithComponents(User user, int index) {
-        Frame frame = Frame.owned(user, "프레임" + index, "설명", "uploads/p" + index + ".png",
-                FrameType.CLASSIC, new BackgroundAttributes.Color("#FFF"));
-        addTwoComponents(frame);
-        return frame;
-    }
-
-    private static Frame systemFrame(String title) {
-        Frame frame = Frame.system(title, "설명", "uploads/s.png",
-                FrameType.CLASSIC, new BackgroundAttributes.Color("#FFF"));
-        addTwoComponents(frame);
-        return frame;
-    }
-
-    private static void addTwoComponents(Frame frame) {
-        for (int i = 1; i <= 2; i++) {
-            frame.addComponent(FrameComponent.builder()
-                    .source("uploads/c" + i + ".png").type(ComponentType.PHOTO).zIndex(i).build());
-        }
     }
 }

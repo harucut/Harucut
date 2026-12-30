@@ -46,6 +46,29 @@ public class EventGrantController {
         return Response.ok(eventGrantService.inviteCustomer(principal.publicId(), eventId, request));
     }
 
+    @Operation(summary = "행사 고객 초대 목록",
+            description = """
+                    INVITE_CUSTOMERS 권한. 이 행사의 열린 고객 초대만, 최신순 — 토큰 원문은 없다.
+                    공간의 멤버 초대와 다른 행사의 초대는 나오지 않는다(공간 전체 목록은 OWNER·ADMIN 의 `GET /api/auth/workspaces/{workspaceId}/invitations`).
+                    """)
+    @ApiErrors({"GEN-031: 없는 행사이거나 볼 수 없다", "GEN-021: INVITE_CUSTOMERS 가 없다"})
+    @GetMapping("/api/auth/events/{eventId}/invitations")
+    public Response<List<MemberDtos.Invitation>> invitations(@AuthenticationPrincipal AuthenticatedUser principal,
+                                                             @Parameter(description = "행사 public id") @PathVariable String eventId) {
+        return Response.ok(eventGrantService.invitations(principal.publicId(), eventId));
+    }
+
+    @Operation(summary = "행사 고객 초대 취소", description = "INVITE_CUSTOMERS 권한. 이 행사의 열린 고객 초대만 취소한다.")
+    @ApiErrors({"GEN-031: 없는 행사이거나 볼 수 없다, 또는 이 행사의 초대가 아니다", "GEN-021: INVITE_CUSTOMERS 가 없다",
+            "MEMBER-002: 이미 수락했거나 취소한 초대"})
+    @PostMapping("/api/auth/events/{eventId}/invitations/{invitationId}/revoke")
+    public Response<Void> revokeInvitation(@AuthenticationPrincipal AuthenticatedUser principal,
+                                           @Parameter(description = "행사 public id") @PathVariable String eventId,
+                                           @Parameter(description = "초대 public id") @PathVariable String invitationId) {
+        eventGrantService.revokeInvitation(principal.publicId(), eventId, invitationId);
+        return Response.ok();
+    }
+
     @Operation(summary = "행사 권한 목록",
             description = "INVITE_CUSTOMERS 권한. 사진 권한(permissions)과 OPERATOR 에게 배정한 운영 권한(operations)이 한 행에 같이 나온다.")
     @ApiErrors({"GEN-031: 없는 행사이거나 볼 수 없다", "GEN-021: INVITE_CUSTOMERS 가 없다"})

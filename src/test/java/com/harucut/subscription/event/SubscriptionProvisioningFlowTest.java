@@ -7,6 +7,7 @@ import com.harucut.subscription.entity.UserSubscription;
 import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.enums.SubscriptionStatus;
 import com.harucut.subscription.repository.UserSubscriptionRepository;
+import com.harucut.support.CommitsRows;
 import com.harucut.user.entity.User;
 import com.harucut.user.enums.Provider;
 import com.harucut.user.repository.UserRepository;
@@ -21,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 // 유닛 테스트는 "발행한다"와 "받으면 만든다"를 따로 증명한다. 이 테스트는 그 사이 —
 // 실제 발행된 이벤트에 영속 후의 진짜 user id가 실려 리스너까지 닿는지 — 를 잇는다
+@CommitsRows
 @SpringBootTest
 @ActiveProfiles("test")
 @DisplayName("가입 → 구독 프로비저닝 통합")

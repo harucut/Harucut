@@ -1,14 +1,15 @@
 package com.harucut.auth.oauth2;
 
 import com.harucut.user.enums.Provider;
-import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
-import java.util.HashMap;
 import java.util.Map;
 
+import static com.harucut.auth.oauth2.OAuthFixtures.googleAttributes;
+import static com.harucut.auth.oauth2.OAuthFixtures.kakaoAttributes;
+import static com.harucut.auth.oauth2.OAuthFixtures.naverAttributes;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 
@@ -142,6 +143,13 @@ class ProviderUserTest {
                     .isEqualTo("a".repeat(20));
         }
 
+        @Test
+        @DisplayName("이메일에 @ 가 없거나 맨 앞이면 이메일 전체를 쓴다")
+        void emailWithoutLocalPart() {
+            assertThat(username(null, "no-at-sign")).isEqualTo("no-at-sign");
+            assertThat(username(null, "@kakao.com")).isEqualTo("@kakao.com");
+        }
+
         private String username(String nickname, String email) {
             return new ProviderUser(Provider.GOOGLE, "provider-id", email, nickname).username();
         }
@@ -158,29 +166,4 @@ class ProviderUserTest {
                     .isInstanceOf(IllegalArgumentException.class);
         }
     }
-
-    private static Map<String, Object> googleAttributes(String sub, String email, String name) {
-        Map<String, Object> attributes = new HashMap<>();
-        attributes.put("sub", sub);
-        attributes.put("email", email);
-        attributes.put("name", name);
-        return attributes;
-    }
-
-    private static Map<String, Object> kakaoAttributes(String sub, String email, String nickname) {
-        Map<String, Object> attributes = new HashMap<>();
-        attributes.put("sub", sub);
-        attributes.put("email", email);
-        attributes.put("nickname", nickname);
-        return attributes;
-    }
-
-    private static Map<String, Object> naverAttributes(String id, String email, String nickname) {
-        Map<String, Object> response = new HashMap<>();
-        response.put("id", id);
-        response.put("email", email);
-        response.put("nickname", nickname);
-        return Map.of("response", response);
-    }
-
 }

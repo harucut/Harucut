@@ -41,7 +41,7 @@ public final class PhotoDtos {
 
     @Schema(name = "PhotoFailure", description = "실패 사유 — 내부 예외가 아니라 코드")
     public record Failure(
-            @Schema(description = "COMPOSE_FAILED · INPUT_MISSING · TIMEOUT") String code,
+            @Schema(description = "실패 종류 — ComposeJobResponse.failureCode 와 같은 값") String code,
             @Schema(description = "참가자가 새로 찍어 다시 시도하면 될 수 있는가") boolean retryable
     ) {
     }

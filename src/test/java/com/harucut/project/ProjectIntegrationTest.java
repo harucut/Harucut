@@ -42,8 +42,16 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import com.harucut.event.enums.OperationPermission;
+import com.harucut.event.enums.PhotoPermission;
+import com.harucut.workspace.entity.WorkspaceMembership;
+import com.harucut.workspace.enums.WorkspaceRole;
+import com.harucut.workspace.repository.WorkspaceMembershipRepository;
+import com.harucut.event.dto.InheritableSettings;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 /*
  * P3-1 — 프로젝트와 브랜드 기본값 상속을 실제 JPA 로 본다(ADR-0009 §2).
@@ -66,6 +74,7 @@ class ProjectIntegrationTest {
     @Autowired private UserRepository userRepository;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private EntityManager entityManager;
+    @Autowired private WorkspaceMembershipRepository membershipRepository;
 
     @MockitoBean private FileStorageService fileStorageService;
 
@@ -123,7 +132,7 @@ class ProjectIntegrationTest {
                 "theme", Map.of("colors", Map.of("bg", "#111111", "accent", "#222222"), "copy", Map.of("welcome", "공간 환영")))));
         ProjectDtos.Project project = projectService.create(owner.getPublicId(), org.workspaceId(), new ProjectDtos.CreateRequest("봄",
                 objectMapper.convertValue(Map.of("theme", Map.of("colors", Map.of("bg", "#333333"))),
-                        com.harucut.event.dto.InheritableSettings.class)));
+                        InheritableSettings.class)));
 
         EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(), EventFixtures.settings("행사", "inherit-1", project.projectId()));
         assertThat(created.settings().projectId()).isEqualTo(project.projectId());
@@ -219,6 +228,145 @@ class ProjectIntegrationTest {
                 objectMapper.readTree("{\"brandDefaults\":{\"allowedLayouts\":\"CLASSIC\"}}")), GlobalErrorCode.INVALID_INPUT_VALUE);
         assertCode(() -> patch(event, "{\"resultRetentionDays\":\"invalid\"}"), GlobalErrorCode.INVALID_INPUT_VALUE);
         assertCode(() -> patch(event, "{\"captureStartsAt\":\"not-a-time\"}"), GlobalErrorCode.INVALID_INPUT_VALUE);
+    }
+
+    @Test
+    @DisplayName("이름 규칙: 앞뒤 공백은 떼고 100자까지 — null·공백·101자는 GEN-002 이고 이름은 그대로다")
+    void nameRules() {
+        ProjectDtos.Project project = projectService.create(owner.getPublicId(), org.workspaceId(),
+                new ProjectDtos.CreateRequest("  봄 시즌  ", null));
+        assertThat(project.name()).isEqualTo("봄 시즌");
+        assertThat(projectService.patch(owner.getPublicId(), project.projectId(), json(Map.of("name", " " + "가".repeat(100) + " "))).name())
+                .isEqualTo("가".repeat(100));
+
+        assertCode(() -> projectService.patch(owner.getPublicId(), project.projectId(), json(Map.of("name", "가".repeat(101)))),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertCode(() -> projectService.patch(owner.getPublicId(), project.projectId(), json(Map.of("name", "   "))),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertCode(() -> projectService.patch(owner.getPublicId(), project.projectId(), objectMapper.readTree("{\"name\":null}")),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertCode(() -> projectService.create(owner.getPublicId(), org.workspaceId(), new ProjectDtos.CreateRequest(" ", null)),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertThat(projectService.list(owner.getPublicId(), org.workspaceId())).singleElement()
+                .satisfies(p -> assertThat(p.name()).isEqualTo("가".repeat(100)));
+    }
+
+    @Test
+    @DisplayName("PATCH: brandDefaults null 은 기본값을 통째로 지우고, 객체가 아니면 GEN-002. archived false 는 되살리고, 보관을 두 번 해도 보관이다. 보내지 않은 것은 그대로")
+    void patchBranches() {
+        ProjectDtos.Project project = projectService.create(owner.getPublicId(), org.workspaceId(), new ProjectDtos.CreateRequest("봄",
+                objectMapper.convertValue(Map.of("resultRetentionDays", 60), InheritableSettings.class)));
+        assertThat(project.brandDefaults().resultRetentionDays()).isEqualTo(60);
+
+        assertCode(() -> projectService.patch(owner.getPublicId(), project.projectId(), objectMapper.readTree("{\"brandDefaults\":\"x\"}")),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertCode(() -> projectService.patch(owner.getPublicId(), project.projectId(), objectMapper.readTree("{\"brandDefaults\":[]}")),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+
+        ProjectDtos.Project archived = projectService.patch(owner.getPublicId(), project.projectId(), json(Map.of("archived", true)));
+        assertThat(archived.archived()).isTrue();
+        assertThat(archived.name()).isEqualTo("봄");
+        assertThat(archived.brandDefaults().resultRetentionDays()).isEqualTo(60);
+        assertThat(projectService.patch(owner.getPublicId(), project.projectId(), json(Map.of("archived", true))).archived()).isTrue();
+
+        ProjectDtos.Project restored = projectService.patch(owner.getPublicId(), project.projectId(),
+                objectMapper.readTree("{\"archived\":false,\"brandDefaults\":null}"));
+        assertThat(restored.archived()).isFalse();
+        assertThat(restored.brandDefaults().resultRetentionDays()).isNull();
+        // 되살린 프로젝트에는 다시 행사를 지정할 수 있다
+        assertThat(eventService.create(owner.getPublicId(), org.workspaceId(),
+                EventFixtures.settings("행사", "restored-1", project.projectId())).settings().projectId()).isEqualTo(project.projectId());
+
+        assertCode(() -> projectService.patch(owner.getPublicId(), "NoSuchProject", json(Map.of("name", "x"))), GlobalErrorCode.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("공간 기본값: 조회는 정한 필드만, 패치는 머지 — 객체가 아니면 GEN-002 이고 값은 그대로다")
+    void workspaceDefaults() {
+        assertThat(projectService.workspaceDefaults(owner.getPublicId(), org.workspaceId()))
+                .satisfies(empty -> {
+                    assertThat(empty.workspaceId()).isEqualTo(org.workspaceId());
+                    assertThat(empty.brandDefaults().resultRetentionDays()).isNull();
+                });
+
+        ProjectDtos.WorkspaceDefaults patched = projectService.patchWorkspaceDefaults(owner.getPublicId(), org.workspaceId(),
+                json(Map.of("resultRetentionDays", 45)));
+        assertThat(patched.workspaceId()).isEqualTo(org.workspaceId());
+        assertThat(patched.brandDefaults().resultRetentionDays()).isEqualTo(45);
+
+        assertCode(() -> projectService.patchWorkspaceDefaults(owner.getPublicId(), org.workspaceId(), objectMapper.readTree("[1]")),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertCode(() -> projectService.patchWorkspaceDefaults(owner.getPublicId(), org.workspaceId(), objectMapper.readTree("\"x\"")),
+                GlobalErrorCode.INVALID_INPUT_VALUE);
+        assertThat(projectService.workspaceDefaults(owner.getPublicId(), org.workspaceId()).brandDefaults().resultRetentionDays())
+                .isEqualTo(45);
+
+        String personal = workspaceService.listMine(owner.getPublicId()).stream()
+                .filter(w -> w.type() == WorkspaceType.PERSONAL).findFirst().orElseThrow().workspaceId();
+        assertCode(() -> projectService.workspaceDefaults(owner.getPublicId(), personal), GlobalErrorCode.INVALID_INPUT_VALUE);
+    }
+
+    @Test
+    @DisplayName("프로젝트 멤버: 배정·통째 교체·목록(배정 순)·빈 권한으로 빼기·삭제 — 없던 멤버를 빈 권한으로 넣으면 아무것도 안 생기고, 없는 멤버 삭제·없는 프로젝트는 404")
+    void projectMembers() {
+        Long workspaceId = workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId();
+        User first = operator("op1@harucut.com", "운영 하나", workspaceId);
+        User second = operator("op2@harucut.com", "운영 둘", workspaceId);
+        ProjectDtos.Project project = projectService.create(owner.getPublicId(), org.workspaceId(), new ProjectDtos.CreateRequest("봄", null));
+        assertThat(projectService.members(owner.getPublicId(), project.projectId())).isEmpty();
+
+        ProjectDtos.Member added = projectService.putMember(owner.getPublicId(), project.projectId(), first.getPublicId(),
+                new ProjectDtos.MemberRequest(Set.of(OperationPermission.MANAGE_EVENT), Set.of(PhotoPermission.VIEW_PHOTOS)));
+        assertThat(added.userId()).isEqualTo(first.getPublicId());
+        assertThat(added.name()).isEqualTo("운영 하나");
+        assertThat(added.operations()).containsExactly(OperationPermission.MANAGE_EVENT);
+        assertThat(added.permissions()).containsExactly(PhotoPermission.VIEW_PHOTOS);
+        projectService.putMember(owner.getPublicId(), project.projectId(), second.getPublicId(),
+                new ProjectDtos.MemberRequest(Set.of(), Set.of(PhotoPermission.DOWNLOAD_PHOTOS)));
+
+        // 통째 교체 — 앞의 권한은 남지 않는다
+        projectService.putMember(owner.getPublicId(), project.projectId(), first.getPublicId(),
+                new ProjectDtos.MemberRequest(Set.of(OperationPermission.MANAGE_BOOTH), Set.of()));
+        assertThat(projectService.members(owner.getPublicId(), project.projectId()))
+                .extracting(ProjectDtos.Member::userId, ProjectDtos.Member::operations, ProjectDtos.Member::permissions)
+                .containsExactly(
+                        tuple(first.getPublicId(), Set.of(OperationPermission.MANAGE_BOOTH), Set.of()),
+                        tuple(second.getPublicId(), Set.of(), Set.of(PhotoPermission.DOWNLOAD_PHOTOS)));
+        // 프로젝트 멤버인 OPERATOR 는 그 프로젝트를 목록에서 본다
+        assertThat(projectService.list(first.getPublicId(), org.workspaceId())).extracting(ProjectDtos.Project::projectId)
+                .containsExactly(project.projectId());
+
+        // 둘 다 비우면 멤버에서 빠진다
+        ProjectDtos.Member emptied = projectService.putMember(owner.getPublicId(), project.projectId(), first.getPublicId(),
+                new ProjectDtos.MemberRequest(Set.of(), Set.of()));
+        assertThat(emptied.operations()).isEmpty();
+        assertThat(emptied.permissions()).isEmpty();
+        assertThat(projectService.members(owner.getPublicId(), project.projectId())).extracting(ProjectDtos.Member::userId)
+                .containsExactly(second.getPublicId());
+        assertThat(projectService.list(first.getPublicId(), org.workspaceId())).isEmpty();
+        // 없던 멤버를 빈 권한으로 넣어도 행이 생기지 않는다
+        projectService.putMember(owner.getPublicId(), project.projectId(), first.getPublicId(),
+                new ProjectDtos.MemberRequest(Set.of(), Set.of()));
+        assertThat(projectService.members(owner.getPublicId(), project.projectId())).hasSize(1);
+
+        assertCode(() -> projectService.deleteMember(owner.getPublicId(), project.projectId(), first.getPublicId()), GlobalErrorCode.NOT_FOUND);
+        projectService.deleteMember(owner.getPublicId(), project.projectId(), second.getPublicId());
+        assertThat(projectService.members(owner.getPublicId(), project.projectId())).isEmpty();
+
+        assertCode(() -> projectService.members(owner.getPublicId(), "NoSuchProject"), GlobalErrorCode.NOT_FOUND);
+        assertCode(() -> projectService.putMember(owner.getPublicId(), "NoSuchProject", first.getPublicId(),
+                new ProjectDtos.MemberRequest(Set.of(OperationPermission.MANAGE_EVENT), Set.of())), GlobalErrorCode.NOT_FOUND);
+        assertCode(() -> projectService.deleteMember(owner.getPublicId(), "NoSuchProject", first.getPublicId()), GlobalErrorCode.NOT_FOUND);
+        // 프로젝트 멤버 관리는 OWNER·ADMIN 만
+        assertCode(() -> projectService.putMember(first.getPublicId(), project.projectId(), second.getPublicId(),
+                new ProjectDtos.MemberRequest(Set.of(OperationPermission.MANAGE_EVENT), Set.of())), GlobalErrorCode.FORBIDDEN);
+        assertCode(() -> projectService.deleteMember(first.getPublicId(), project.projectId(), second.getPublicId()), GlobalErrorCode.FORBIDDEN);
+    }
+
+    private User operator(String email, String name, Long workspaceId) {
+        User user = userRepository.save(User.localUser(email, "e", name));
+        membershipRepository.save(WorkspaceMembership.member(workspaceId, user.getId(), WorkspaceRole.OPERATOR));
+        return user;
     }
 
     private EventResponse ready(String slug, String projectId) {

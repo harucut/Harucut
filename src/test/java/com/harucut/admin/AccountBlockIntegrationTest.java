@@ -1,5 +1,8 @@
 package com.harucut.admin;
 
+import static com.harucut.support.ApiAssertions.assertCode;
+import com.harucut.common.exception.GlobalErrorCode;
+import com.harucut.admin.service.AdminUserService;
 import com.harucut.support.AccessCookies;
 import com.harucut.audit.repository.AuditLogRepository;
 import com.harucut.auth.service.JwtTokenService;
@@ -140,7 +143,6 @@ class AccountBlockIntegrationTest {
             assertThat(json).extractingPath("$.data.email").isEqualTo("member@harucut.com");
         });
         assertThat(mvc.delete().uri("/api/harucut/logout").cookie(blocked)).hasStatusOk();
-        assertThat(mvc.delete().uri("/api/harucut/logout/all").cookie(blocked)).hasStatusOk();
 
         assertBlocked(mvc.get().uri("/api/auth/terms/consents/me").cookie(blocked).exchange());
         assertBlocked(mvc.get().uri("/api/auth/subscriptions").cookie(blocked).exchange());
@@ -272,5 +274,34 @@ class AccountBlockIntegrationTest {
 
     private Cookie cookie(String publicId, UserRole role, UserStatus status) {
         return AccessCookies.of(jwtTokenService, publicId, role, status);
+    }
+
+    @Autowired private AdminUserService adminUserService;
+
+    /*
+     * 보안 필터가 먼저 막지만(위 demotedOrBlockedAdminTokenStillAlive), 필터를 지난 뒤 잠금 아래에서 다시 보는 판정이다 —
+     * 필터와 잠금 사이에 관리자가 강등·정지·삭제된 경우. 서비스를 직접 불러 고정한다.
+     */
+    @Test
+    @DisplayName("잠금 아래 재확인: 행위자가 없거나·ADMIN 이 아니거나·ACTIVE 가 아니면 GEN-021, 대상이 삭제된 계정이면 GEN-031 — 정지·해제 모두")
+    void recheckUnderLock() {
+        assertCode(() -> adminUserService.block("no-such-admin", member.getPublicId(), "x"), GlobalErrorCode.FORBIDDEN);
+        assertCode(() -> adminUserService.block(member.getPublicId(), admin.getPublicId(), "x"), GlobalErrorCode.FORBIDDEN);
+        assertCode(() -> adminUserService.unblock(member.getPublicId(), admin.getPublicId(), "x"), GlobalErrorCode.FORBIDDEN);
+
+        jdbcTemplate.update("update users set user_status = 'BLOCKED' where user_id = ?", admin.getId());
+        entityManager.clear();
+        assertCode(() -> adminUserService.block(admin.getPublicId(), member.getPublicId(), "x"), GlobalErrorCode.FORBIDDEN);
+        assertCode(() -> adminUserService.unblock(admin.getPublicId(), member.getPublicId(), "x"), GlobalErrorCode.FORBIDDEN);
+        assertThat(status()).isEqualTo(UserStatus.ACTIVE);
+
+        jdbcTemplate.update("update users set user_status = 'ACTIVE' where user_id = ?", admin.getId());
+        jdbcTemplate.update("update users set user_status = 'DELETED' where user_id = ?", member.getId());
+        entityManager.clear();
+        assertCode(() -> adminUserService.block(admin.getPublicId(), member.getPublicId(), "x"), GlobalErrorCode.NOT_FOUND);
+        assertCode(() -> adminUserService.unblock(admin.getPublicId(), member.getPublicId(), "x"), GlobalErrorCode.NOT_FOUND);
+        assertCode(() -> adminUserService.unblock(admin.getPublicId(), "no-such-user", "x"), GlobalErrorCode.NOT_FOUND);
+        assertThat(actions("USER_BLOCKED")).isZero();
+        assertThat(actions("USER_UNBLOCKED")).isZero();
     }
 }

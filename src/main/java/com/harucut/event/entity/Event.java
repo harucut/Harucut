@@ -13,7 +13,9 @@ import java.time.LocalDateTime;
 
 // 행사 하나. 설정 초안은 settings_draft(JSON)에, 게시본은 event_experience_version 에 있다 (ADR-0007 §3)
 @Entity
-@Table(name = "event", indexes = @Index(name = "idx_event_workspace_id", columnList = "workspace_id"))
+@Table(name = "event", indexes = {
+        @Index(name = "idx_event_workspace_id", columnList = "workspace_id"),
+        @Index(name = "idx_event_cleanup", columnList = "status, cleaned_at, archived_at")})
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Event extends BaseEntity {
@@ -73,6 +75,10 @@ public class Event extends BaseEntity {
 
     @Column(name = "archived_at")
     private LocalDateTime archivedAt;
+
+    // 보관 종료 뒤 부가 행 정리를 마친 시각 — EventRetentionService 만 쓴다
+    @Column(name = "cleaned_at")
+    private LocalDateTime cleanedAt;
 
     @Column(name = "created_by_user_id", nullable = false)
     private Long createdByUserId;

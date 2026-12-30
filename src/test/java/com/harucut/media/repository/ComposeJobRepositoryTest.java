@@ -5,6 +5,7 @@ import com.harucut.frame.attributes.BackgroundAttributes;
 import com.harucut.frame.enums.FrameType;
 import com.harucut.media.compose.ComposeFailureCode;
 import com.harucut.media.compose.ComposeSpec;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.media.converter.ComposeSpecConverter;
 import com.harucut.media.entity.ComposeJob;
 import com.harucut.media.enums.ComposeStatus;
@@ -24,9 +25,9 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.ObjectMapper;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,13 +40,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ComposeJobRepositoryTest {
 
     private static final LocalDateTime FAR_PAST = LocalDateTime.of(2000, 1, 1, 0, 0);
-    private static final java.time.Duration STALE_AFTER = java.time.Duration.ofMinutes(10);
+    private static final Duration STALE_AFTER = Duration.ofMinutes(10);
 
-    private static final List<String> FOUR_KEYS = List.of(
-            "uploads/users/abc/fourcuts/sources/1.jpg",
-            "uploads/users/abc/fourcuts/sources/2.jpg",
-            "uploads/users/abc/fourcuts/sources/3.jpg",
-            "uploads/users/abc/fourcuts/sources/4.jpg");
+    private static final List<String> FOUR_KEYS = ComposeFixtures.SOURCE_KEYS;
 
     @Autowired
     private TestEntityManager em;
@@ -552,7 +549,7 @@ class ComposeJobRepositoryTest {
     }
 
     private int markDone(Long jobId, String resultKey) {
-        int affected = composeJobRepository.markDone(jobId, resultKey,
+        int affected = composeJobRepository.markDone(jobId, resultKey, null, null,
                 ComposeStatus.PENDING, ComposeStatus.DONE);
         em.clear();
         return affected;
@@ -578,6 +575,6 @@ class ComposeJobRepositoryTest {
                 List.of(true, false, false, false),
                 List.of(new ComposeSpec.Layer(
                         "uploads/users/abc/components/sticker.png",
-                        120.5, 220.0, 360.0, 480.0, 1.0, 45.0, 3, 1.0)));
+                        120.5, 220.0, 360.0, 480.0, 1.0, 45.0, 3, 1.0)), null);
     }
 }

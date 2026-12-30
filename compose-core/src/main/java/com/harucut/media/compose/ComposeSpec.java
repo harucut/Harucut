@@ -44,12 +44,6 @@ public record ComposeSpec(
         }
     }
 
-    // 고정 레이아웃(자유 칸이 없던 시절)의 생성자 — 옛 스냅샷·호출부 호환
-    public ComposeSpec(int canvasWidth, int canvasHeight, BackgroundAttributes background, List<FrameLayout.Slot> slots,
-                       List<Boolean> cellCutouts, List<Layer> layers) {
-        this(canvasWidth, canvasHeight, background, slots, cellCutouts, layers, null);
-    }
-
     /**
      * 자유 사진 칸 하나의 그리기 정보 — 사각형은 같은 순서의 slot 이다.
      * rotation 은 칸 중심 기준(도, 시계 방향), shape 는 칸 안의 클립, shotIndex 는 이 칸에 넣을 원본 순번

@@ -1,14 +1,15 @@
 package com.harucut.notice.controller;
 
+import org.springframework.http.HttpStatus;
+import com.harucut.notice.exception.NoticeErrorCode;
+import com.harucut.common.exception.BusinessException;
 import com.harucut.auth.security.AccountStateGuard;
 import com.harucut.terms.service.TermsConsentGuard;
 import com.harucut.common.response.PageResponse;
 import com.harucut.notice.dto.NoticeResponse;
 import com.harucut.notice.service.NoticeService;
-import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.mockito.BDDMockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -93,5 +94,32 @@ class NoticeControllerTest {
                         LocalDateTime.of(2026, 7, 22, 10, 0))),
                 12L, 2, 0, 10
         );
+    }
+
+    @Test
+    @DisplayName("단건은 경로의 publicId 로 조회해 공지 하나를 돌려준다")
+    void single() {
+        given(noticeService.getPublishedNotice("aB3dE7fG9h")).willReturn(
+                new NoticeResponse("aB3dE7fG9h", "서비스 점검 안내", "본문", true, LocalDateTime.of(2026, 7, 22, 10, 0)));
+
+        assertThat(mockMvc.get().uri("/api/notices/aB3dE7fG9h"))
+                .hasStatusOk()
+                .bodyJson()
+                .hasPathSatisfying("$.data.publicId", v -> assertThat(v).isEqualTo("aB3dE7fG9h"))
+                .hasPathSatisfying("$.data.title", v -> assertThat(v).isEqualTo("서비스 점검 안내"))
+                .hasPathSatisfying("$.data.content", v -> assertThat(v).isEqualTo("본문"))
+                .hasPathSatisfying("$.data.pinned", v -> assertThat(v).isEqualTo(true))
+                .hasPathSatisfying("$.data.publishedAt", v -> assertThat(v).isEqualTo("2026-07-22T10:00:00"));
+    }
+
+    @Test
+    @DisplayName("없거나 게시되지 않은 공지의 단건은 404 NOTICE-001 이다")
+    void singleNotFound() {
+        given(noticeService.getPublishedNotice("draft00001")).willThrow(new BusinessException(NoticeErrorCode.NOTICE_NOT_FOUND));
+
+        assertThat(mockMvc.get().uri("/api/notices/draft00001"))
+                .hasStatus(HttpStatus.NOT_FOUND)
+                .bodyJson()
+                .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("NOTICE-001"));
     }
 }

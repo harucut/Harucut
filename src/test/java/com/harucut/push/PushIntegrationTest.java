@@ -1,5 +1,11 @@
 package com.harucut.push;
 
+import org.springframework.jdbc.core.JdbcTemplate;
+import com.harucut.push.service.DeviceTokenService;
+import com.harucut.push.sender.PushSender;
+import com.harucut.push.sender.LogPushSender;
+import com.harucut.push.dto.DeviceRegisterRequest;
+import com.harucut.common.exception.GlobalErrorCode;
 import static com.harucut.support.ApiAssertions.assertCode;
 import com.harucut.support.AccessCookies;
 import com.harucut.auth.service.JwtTokenService;
@@ -172,5 +178,47 @@ class PushIntegrationTest {
         User saved = userRepository.save(User.localUser(email, "e", email.substring(0, 8)));
         subscriptionRepository.save(UserSubscription.createBasic(saved.getId()));
         return saved;
+    }
+
+    // 운영 기본값 PUSH_SENDER=log 에서도 만료 예고 배치는 돌고 「보냄」으로 기록한다 — 나중에 expo 로 바꿔도 이미 기록된 기간에는
+    // 다시 보내지 않는다. 고치려면 동작이 바뀌므로(발송기가 실제로 보냈는지를 장부가 알아야 한다) 지금 동작을 고정해 둔다
+    @Test
+    @DisplayName("로그 발송기(기본값)에서도 만료 예고는 push_dedup 에 한 번 기록되고, 같은 기간에는 다시 요청하지 않는다")
+    void logSenderStillRecordsDedup(@Autowired PushSender pushSender, @Autowired JdbcTemplate jdbcTemplate) {
+        assertThat(pushSender).isInstanceOf(LogPushSender.class);
+        LocalDate today = LocalDate.now(clock);
+        UserSubscription canceled = subscriptionRepository.findByUserId(user.getId()).orElseThrow();
+        canceled.activatePaid(PlanTier.PLUS, today.minusDays(27).atStartOfDay(), today.plusDays(3).atTime(15, 0));
+        canceled.cancelAutoRenew();
+        subscriptionRepository.flush();
+        String key = "SUBSCRIPTION_EXPIRING:" + canceled.getId() + ":" + canceled.getCurrentPeriodEnd();
+
+        assertThat(noticeService.notify(canceled.getId(), today)).isTrue();
+
+        assertThat(jdbcTemplate.queryForObject("select count(*) from push_dedup where dedup_key = ?", Integer.class, key)).isEqualTo(1);
+        assertThat(noticeService.notify(canceled.getId(), today)).isFalse();
+        assertThat(jdbcTemplate.queryForObject("select count(*) from push_dedup where dedup_key = ?", Integer.class, key)).isEqualTo(1);
+        assertThat(events.stream(PushRequestedEvent.class)).hasSize(1);
+
+        // 기간이 바뀌면(재구독 뒤 다시 해지) 새 기간에서 다시 알린다 — 키에 기한이 들어간다
+        canceled.activatePaid(PlanTier.PLUS, today.atStartOfDay(), today.plusDays(3).atTime(18, 0));
+        canceled.cancelAutoRenew();
+        subscriptionRepository.flush();
+        assertThat(noticeService.notify(canceled.getId(), today)).isTrue();
+        assertThat(events.stream(PushRequestedEvent.class)).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("만료 예고: 그사이 지워진 구독 id 는 조용히 건너뛴다(false) — 기록도 요청도 없다")
+    void notifyMissingSubscription() {
+        assertThat(noticeService.notify(Long.MAX_VALUE, LocalDate.now(clock))).isFalse();
+        assertThat(events.stream(PushRequestedEvent.class)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("없는 계정의 기기 등록은 404 GEN-031")
+    void registerUnknownUser(@Autowired DeviceTokenService deviceTokenService) {
+        assertCode(() -> deviceTokenService.register("NoSuchUser01", new DeviceRegisterRequest(TOKEN, "ios")), GlobalErrorCode.NOT_FOUND);
+        assertThat(deviceTokenRepository.count()).isZero();
     }
 }

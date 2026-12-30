@@ -58,6 +58,7 @@ P3 로 넘기는 것: 프로젝트·상시 캠페인·기업 총량과 행사 �
   설정 변경은 EventGrant 가 아니라 공간 역할(OWNER·ADMIN)이 맡는다.
 - 행사 고객(신랑신부 등)은 **공간 멤버가 아니다** — 공간의 다른 행사 이름·사진 수도 보지 못한다(R5 3절).
 - `POST /api/auth/events/{eventId}/invitations { permissions[], note? }` (OWNER·ADMIN) → 초대 토큰(위와 같은 규칙, kind EVENT)
+- 2026-12-30 추가: `GET /api/auth/events/{eventId}/invitations`(이 행사의 열린 고객 초대), `POST …/invitations/{invitationId}/revoke`(취소). 권한은 초대와 같은 INVITE_CUSTOMERS.
 - 수락하면 EventGrant 만 생긴다. 이미 같은 행사 권한이 있으면 권한을 합친다.
 - `GET /api/auth/events/{eventId}/grants`, `PATCH …/grants/{grantId} { permissions[] }`, `DELETE …/grants/{grantId}` (OWNER·ADMIN)
 - `GET /api/auth/me/events` → 내가 권한을 가진 행사(멤버로서 운영하는 행사 + EventGrant 받은 행사)
@@ -83,7 +84,7 @@ P3 로 넘기는 것: 프로젝트·상시 캠페인·기업 총량과 행사 �
   - 응답 `{ items: [{ photoId(=jobId), status: PENDING|DONE|FAILED, createdAt, channel: BYOD|BOOTH, frameVersionId,
     thumbnailUrl?, failure?: { code, retryable } }], nextCursor? }`
   - thumbnailUrl 은 presigned GET **5분**(`storage.download.get-ttl`). 목록을 다시 부르면 새 URL.
-  - 실패 사유는 내부 예외 문자열이 아니라 코드(`COMPOSE_FAILED · INPUT_MISSING · TIMEOUT`)와 재시도 가능 여부만.
+  - 실패 사유는 내부 예외 문자열이 아니라 코드와 재시도 가능 여부만. 2026-12-30 부터 코드는 작업의 `failureCode`(`ComposeFailureCode`) 그대로다 — 이전 값은 `COMPOSE_FAILED · INPUT_MISSING · TIMEOUT`.
 - `POST /api/auth/events/{eventId}/photos/{photoId}/download` (`DOWNLOAD_PHOTOS`) → `{ url, expiresAt }` 5분.
   URL 에 `response-content-disposition`(RFC 5987 `filename*`)으로 「{행사명}-{photoId}.jpg」를 붙인다.
 - `DELETE /api/auth/events/{eventId}/photos/{photoId}` (`DELETE_PHOTOS`) → 삭제 요청
@@ -98,6 +99,7 @@ P3 로 넘기는 것: 프로젝트·상시 캠페인·기업 총량과 행사 �
 - `POST /api/auth/events/{eventId}/exports { photoIds?: [], filter?: { from, to, channel, frameVersionId } }` (`BULK_DOWNLOAD`)
   → 202 `{ exportId, status: PENDING }`. 대상은 접수 시점의 DONE·미삭제 사진. 최대 2,000장(넘으면 400 `EXPORT-003`).
 - `GET /api/auth/events/{eventId}/exports/{exportId}` → `{ exportId, status: PENDING|RUNNING|DONE|FAILED|EXPIRED, photoCount, sizeBytes?, expiresAt? }`
+  (FE 가 쓰지 않아 2026-12-30 에 뺐다 — 상태는 목록 `GET …/exports` 로 본다)
 - `POST /api/auth/events/{eventId}/exports/{exportId}/download` → `{ url, expiresAt }` 5분. 준비 전 409 `EXPORT-001`, 만료·무효 410 `EXPORT-002`.
   파일 이름은 「{행사명}-{YYYYMMDD}.zip」(접수 날짜, `response-content-disposition`·RFC 5987).
 - `GET /api/auth/events/{eventId}/exports` — 내가 만든 최근 작업(다른 사람의 작업은 보이지 않는다).
@@ -193,7 +195,7 @@ P3 로 넘기는 것: 프로젝트·상시 캠페인·기업 총량과 행사 �
   커밋된 보관 종료는 접수에서 보여 409 `EVENT-001` 이 된다(작업 접수는 행사 @Version 을 올리지 않으므로 낙관적 잠금으로는 못 막는다).
 - 결과가 확정(DONE·FAILED)된 job 의 촬영 입력 asset 행을 지운다 — S3 객체는 이미 지웠다(지금은 행이 남는다).
   같은 합성 요청의 재생(멱등)이 보낸 입력 id 를 이 행으로 대조하므로, 재생 기간(30일, `EventRetentionService` 상수)이 지난 job 의 행만 지운다.
-- 부스 기기·참가자 세션·결과 토큰 행은 행사 ARCHIVED 뒤 30일에 정리한다.
+- 부스 기기·참가자 세션·결과 토큰 행은 행사 ARCHIVED 뒤 30일에 정리한다. 정리를 마치면 `event.cleaned_at`(V45)을 적어 다음 배치가 다시 훑지 않는다.
 
 ## 8. PortOne V2 웹훅 (P2B-7) — 실연동 미확인
 

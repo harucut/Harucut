@@ -33,7 +33,6 @@ import java.util.stream.Stream;
 @RequiredArgsConstructor
 public class FrameService {
 
-
     private final FrameRepository frameRepository;
     private final WorkspaceRepository workspaceRepository;
     private final UserRepository userRepository;
@@ -84,9 +83,7 @@ public class FrameService {
     public List<FrameResponse> getWorkspaceFrames(String publicId, String workspacePublicId) {
         User user = userRepository.getByPublicId(publicId);
         Workspace workspace = workspaceService.requireRole(workspacePublicId, user.getId(), WorkspaceRole.ALL);
-        return frameRepository.findAllWithComponentsByWorkspaceId(workspace.getId()).stream()
-                .map(frameComponentAssembler::toFrameResponse)
-                .toList();
+        return frameComponentAssembler.toFrameResponses(frameRepository.findAllWithComponentsByWorkspaceId(workspace.getId()));
     }
 
     @Transactional(readOnly = true)
@@ -103,9 +100,8 @@ public class FrameService {
         }
 
         // 최종 순서 계약: [내 개인 프레임(최신순)] + [시스템 프레임(최신순)]. 조직 공간 프레임은 공간 목록에서 본다
-        return Stream.concat(myFrames, frameRepository.findAllWithComponentsBySystem().stream())
-                .map(frameComponentAssembler::toFrameResponse)
-                .toList();
+        return frameComponentAssembler.toFrameResponses(
+                Stream.concat(myFrames, frameRepository.findAllWithComponentsBySystem().stream()).toList());
     }
 
     @Transactional(readOnly = true)
@@ -132,7 +128,7 @@ public class FrameService {
         // 수정에도 조회와 같은 관문 — 안 보이는 프레임은 덮어쓸 수도 없다(조직 공간이면 편집 역할)
         assertEditable(frame, user);
 
-        // 교체와 잃은 참조 수집은 관리자와 같은 규칙이라 어셈블러가 소유한다
+        // 교체와 잃은 참조 수집은 어셈블러가 소유한다
         FrameVersions.assertExpected(frame, request.version());
         frameComponentAssembler.replaceContent(frame, request, user);
 

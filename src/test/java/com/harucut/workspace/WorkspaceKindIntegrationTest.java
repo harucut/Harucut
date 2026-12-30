@@ -1,5 +1,7 @@
 package com.harucut.workspace;
 
+import com.harucut.common.exception.GlobalErrorCode;
+import com.harucut.admin.service.AdminWorkspaceService;
 import com.harucut.support.EventFixtures;
 import static com.harucut.support.ApiAssertions.assertCode;
 import static com.harucut.support.ApiAssertions.data;
@@ -45,7 +47,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.ObjectMapper;
 
 import java.util.Set;
 import java.util.UUID;
@@ -65,7 +66,6 @@ import static org.mockito.BDDMockito.given;
 class WorkspaceKindIntegrationTest {
 
     @Autowired private MockMvcTester mvc;
-    @Autowired private ObjectMapper objectMapper;
     @Autowired private EventService eventService;
     @Autowired private EventGrantService eventGrantService;
     @Autowired private InvitationService invitationService;
@@ -211,5 +211,20 @@ class WorkspaceKindIntegrationTest {
 
     private Cookie cookie(User user, UserRole role) {
         return AccessCookies.of(jwtTokenService, user.getPublicId(), role, UserStatus.ACTIVE);
+    }
+
+    @Autowired private AdminWorkspaceService adminWorkspaceService;
+
+    @Test
+    @DisplayName("공간 종류 바꾸기: 없는 공간은 GEN-031, 행위자 계정이 없으면 GEN-021 — 종류가 바뀌지 않는다. 행사 사용량: 없는 행사는 404 GEN-031")
+    void missingWorkspaceActorAndEvent() {
+        assertCode(patchKind("no-such-workspace", "ENTERPRISE", adminCookie), 404, "GEN-031");
+        assertCode(() -> adminWorkspaceService.changeKind("no-such-admin", workspaceId, WorkspaceKind.ENTERPRISE, "계약"), GlobalErrorCode.FORBIDDEN);
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(workspaceRepository.findByPublicId(workspaceId).orElseThrow().isEnterprise()).isFalse();
+        assertThat(auditLogRepository.findAll()).filteredOn(log -> "WORKSPACE_KIND_CHANGED".equals(log.getAction())).isEmpty();
+
+        assertCode(mvc.get().uri("/api/auth/events/{id}/usage", "no-such-event").cookie(ownerCookie).exchange(), 404, "GEN-031");
     }
 }

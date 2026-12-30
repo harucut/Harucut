@@ -20,6 +20,9 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import com.harucut.asset.entity.Asset;
+import java.util.NoSuchElementException;
+import java.util.Optional;
 
 /**
  * 참가자 자유 문구 — 행사 발행본의 정책으로 검사하고 서버가 굽는다(R5 D06). 미리보기와 합성이 이 한 곳을 쓴다.
@@ -66,11 +69,11 @@ public class ParticipantFreeTextService {
      * 같은 멱등키 재요청의 문구 대조 — 저장된 스냅샷(정규화된 문구·스타일)과 같은가. 둘 다 없으면 같다.
      * 정규화는 렌더와 같은 규칙으로(줄바꿈·앞뒤 공백 차이는 같은 요청), 정책 한도는 보지 않는다(이미 접수된 문구다)
      */
-    public boolean matches(java.util.Optional<com.harucut.asset.entity.Asset> snapshot, ParticipantDtos.FreeText request) {
+    public boolean matches(Optional<Asset> snapshot, ParticipantDtos.FreeText request) {
         if (snapshot.isEmpty() || request == null) {
             return snapshot.isEmpty() && request == null;
         }
-        com.harucut.asset.entity.Asset saved = snapshot.get();
+        Asset saved = snapshot.get();
         if (!saved.getTextStyleId().equals(request.styleId())) {
             return false;
         }
@@ -78,7 +81,7 @@ public class ParticipantFreeTextService {
             TextStyle style = TextStyle.byId(request.styleId()).orElseThrow();
             return saved.getTextSnapshot().equals(textRenderer.normalize(request.text(), style,
                     Integer.MAX_VALUE, Integer.MAX_VALUE).text());
-        } catch (FreeTextException | java.util.NoSuchElementException e) {
+        } catch (FreeTextException | NoSuchElementException e) {
             return false;
         }
     }
@@ -86,7 +89,7 @@ public class ParticipantFreeTextService {
     private FreeTextPolicy policy(Long experienceVersionId) {
         EventExperienceVersion version = experienceVersionRepository.findById(experienceVersionId)
                 .orElseThrow(() -> new BusinessException(ParticipantErrorCode.FREE_TEXT_NOT_OFFERED));
-        return objectMapper.readValue(version.getSettingsJson(), EventExperienceDocument.class).offeredFreeText()
+        return EventExperienceDocument.of(version, objectMapper).offeredFreeText()
                 .orElseThrow(() -> new BusinessException(ParticipantErrorCode.FREE_TEXT_NOT_OFFERED));
     }
 

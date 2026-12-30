@@ -181,6 +181,20 @@ class FrameControllerTest extends SecurityBeansMockSupport {
     class GetOne {
 
         @Test
+        @DisplayName("단건 응답에 프레임 전체가 실린다 — 컴포넌트의 URL 과 원본 key 가 따로 나간다")
+        void getOk() {
+            given(frameService.getFrame(PUBLIC_ID, 1L)).willReturn(frameResponse());
+
+            assertThat(mockMvc.get().uri(BASE_URI + "/1").cookie(accessCookie()))
+                    .hasStatusOk()
+                    .bodyJson()
+                    .hasPathSatisfying("$.data.frameId", id -> assertThat(id).isEqualTo(1))
+                    .hasPathSatisfying("$.data.isSystem", s -> assertThat(s).isEqualTo(false))
+                    .hasPathSatisfying("$.data.components[0].source",
+                            v -> assertThat(v).isEqualTo("https://photo.example/1.png"));
+        }
+
+        @Test
         @DisplayName("보관 기간이 지난 프레임은 403 SUBS-002다")
         void retentionExpired() {
             willThrow(new BusinessException(SubscriptionErrorCode.PLAN_HISTORY_RETENTION_EXCEEDED))

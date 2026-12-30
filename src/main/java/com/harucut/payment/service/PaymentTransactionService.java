@@ -5,6 +5,9 @@ import com.harucut.payment.entity.BillingKey;
 import com.harucut.payment.entity.Payment;
 import com.harucut.payment.entity.PaymentOrder;
 import com.harucut.payment.enums.BillingKeyStatus;
+import com.harucut.payment.enums.OrderStatus;
+import com.harucut.payment.enums.OrderType;
+import com.harucut.payment.exception.PaymentErrorCode;
 import com.harucut.payment.gateway.PgProvider;
 import com.harucut.payment.gateway.dto.BillingKeyResult;
 import com.harucut.payment.gateway.dto.PaymentResult;
@@ -24,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -31,6 +35,8 @@ import java.util.Optional;
 @Service
 @RequiredArgsConstructor
 public class PaymentTransactionService {
+
+    private static final List<OrderStatus> UNRESOLVED = List.of(OrderStatus.CREATED, OrderStatus.IN_PROGRESS);
 
     private final BillingKeyRepository billingKeyRepository;
     private final PaymentOrderRepository paymentOrderRepository;
@@ -59,13 +65,24 @@ public class PaymentTransactionService {
     public CreatedOrder createInitialOrder(Long userId, PlanTier planTier, int amount,
                                            String idempotencyKey, PgProvider provider,
                                            BillingKeyResult issued) {
-        // 스토어 등록과 줄을 세운다 — 구독 행 → 빌링키 → 주문 행(ADR-0011 §2). 출처 검사 뒤 스토어로 구독했으면 청구하지 않는다
-        userSubscriptionRepository.lockByUserId(userId)
-                .filter(subscription -> SubscriptionSource.isStore(subscription.activeSourceAt(LocalDateTime.now(clock))))
-                .ifPresent(subscription -> {
-                    throw new BusinessException(SubscriptionErrorCode.SUBSCRIBED_ELSEWHERE, "스토어로 구독 중",
-                            Map.of("source", subscription.getSource()));
-                });
+        // 스토어 등록과 줄을 세운다 — 구독 행 → 빌링키 → 주문 행(ADR-0011 §2). 출처 검사 뒤 스토어로 구독했으면 청구하지 않는다.
+        // 행이 없으면 만들어 유니크(user_id)로 줄을 세운다 — 없는 행은 잠글 수 없어 동시 요청이 둘 다 지나간다
+        LocalDateTime now = LocalDateTime.now(clock);
+        UserSubscription subscription = userSubscriptionRepository.lockByUserId(userId)
+                .orElseGet(() -> userSubscriptionRepository.saveAndFlush(UserSubscription.createBasic(userId)));
+        if (SubscriptionSource.isStore(subscription.activeSourceAt(now))) {
+            throw new BusinessException(SubscriptionErrorCode.SUBSCRIBED_ELSEWHERE, "스토어로 구독 중",
+                    Map.of("source", subscription.getSource()));
+        }
+        // 다른 멱등키로 동시에 온 첫 구독 — 잠금 안에서 다시 본다. 앞의 것이 끝났으면 이미 구독 중이고, 청구 중이면 결과를 모르는 채
+        // 또 긁지 않는다(갱신 배치와 같은 규칙). 프로세스가 죽어 청구 중으로 남은 주문은 사람이 확인해야 풀린다
+        if (subscription.effectiveTier(now) != PlanTier.BASIC) {
+            throw new BusinessException(PaymentErrorCode.ALREADY_SUBSCRIBED);
+        }
+        if (paymentOrderRepository.existsByUserIdAndOrderTypeAndStatusIn(userId, OrderType.INITIAL, UNRESOLVED)) {
+            log.warn("[payment] userId={} 결과 미확정 첫 결제 주문이 있다 — 새로 청구하지 않는다", userId);
+            throw new BusinessException(PaymentErrorCode.DUPLICATE_PAYMENT);
+        }
         billingKeyRepository.findAllByUserIdAndStatus(userId, BillingKeyStatus.ACTIVE)
                 .forEach(BillingKey::delete);
 

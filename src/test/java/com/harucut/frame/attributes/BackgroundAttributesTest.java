@@ -1,5 +1,6 @@
 package com.harucut.frame.attributes;
 
+import com.harucut.support.ComposeFixtures;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -58,7 +59,7 @@ class BackgroundAttributesTest {
                     "{\"type\":\"IMAGE\",\"key\":\"" + IMAGE_KEY + "\",\"opacity\":0.8}",
                     BackgroundAttributes.class);
 
-            assertThat(result).isEqualTo(new BackgroundAttributes.Image(IMAGE_KEY, 0.8, null));
+            assertThat(result).isEqualTo(ComposeFixtures.imageBackground(IMAGE_KEY, 0.8));
         }
 
         @Test
@@ -69,14 +70,14 @@ class BackgroundAttributesTest {
                             + "\",\"opacity\":0.8,\"url\":\"https://attacker.example/x.png\"}",
                     BackgroundAttributes.class);
 
-            assertThat(result).isEqualTo(new BackgroundAttributes.Image(IMAGE_KEY, 0.8, null));
+            assertThat(result).isEqualTo(ComposeFixtures.imageBackground(IMAGE_KEY, 0.8));
         }
 
         @Test
         @DisplayName("url이 null이면 직렬화에서 빠진다 — DB JSON에 url:null이 저장되지 않는다")
         void omitsNullUrl() {
             String json = objectMapper.writeValueAsString(
-                    new BackgroundAttributes.Image(IMAGE_KEY, 0.8, null));
+                    ComposeFixtures.imageBackground(IMAGE_KEY, 0.8));
 
             assertThat(json).isEqualTo(
                     "{\"type\":\"IMAGE\",\"key\":\"" + IMAGE_KEY + "\",\"opacity\":0.8}");
@@ -85,14 +86,14 @@ class BackgroundAttributesTest {
         @Test
         @DisplayName("withUrl로 주입한 url은 나가기만 하고 되읽으면 다시 null이다 — 응답 전용 필드")
         void urlIsOneWay() {
-            BackgroundAttributes.Image withUrl = new BackgroundAttributes.Image(IMAGE_KEY, 0.8, null)
+            BackgroundAttributes.Image withUrl = ComposeFixtures.imageBackground(IMAGE_KEY, 0.8)
                     .withUrl("https://bucket.s3.example/presigned");
 
             String json = objectMapper.writeValueAsString(withUrl);
             assertThat(json).contains("\"url\":\"https://bucket.s3.example/presigned\"");
 
             BackgroundAttributes reread = objectMapper.readValue(json, BackgroundAttributes.class);
-            assertThat(reread).isEqualTo(new BackgroundAttributes.Image(IMAGE_KEY, 0.8, null));
+            assertThat(reread).isEqualTo(ComposeFixtures.imageBackground(IMAGE_KEY, 0.8));
         }
     }
 
@@ -136,7 +137,7 @@ class BackgroundAttributesTest {
         void rejectsBlankValues() {
             assertThatThrownBy(() -> new BackgroundAttributes.Color(" "))
                     .isInstanceOf(IllegalArgumentException.class);
-            assertThatThrownBy(() -> new BackgroundAttributes.Image(" ", 0.8, null))
+            assertThatThrownBy(() -> ComposeFixtures.imageBackground(" ", 0.8))
                     .isInstanceOf(IllegalArgumentException.class);
         }
     }

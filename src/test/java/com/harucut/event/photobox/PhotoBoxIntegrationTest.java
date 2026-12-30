@@ -46,20 +46,22 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.harucut.result.dto.DownloadUrlResponse;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import com.harucut.audit.repository.AuditLogRepository;
+import com.harucut.media.compose.ComposeFailureCode;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
-import static org.mockito.Mockito.never;
 
 /*
  * P2B-2 — 행사 사진함(목록·커서·필터·다운로드·삭제)과 행사 복제를 실제 JPA 로 본다(ADR-0008 §3).
@@ -81,7 +83,7 @@ class PhotoBoxIntegrationTest {
     @Autowired private ComposeJobRepository composeJobRepository;
     @Autowired private ResultService resultService;
     @Autowired private ResultAccessRepository resultAccessRepository;
-    @Autowired private com.harucut.audit.repository.AuditLogRepository auditLogRepository;
+    @Autowired private AuditLogRepository auditLogRepository;
     @Autowired private UserRepository userRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private EntityManager entityManager;
@@ -100,8 +102,9 @@ class PhotoBoxIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willAnswer(i -> "https://s3/thumb/" + i.getArgument(0));
-        given(fileStorageService.generatePresignedDownloadUrl(anyString(), anyString(), any())).willReturn("https://s3/download");
+        given(fileStorageService.shortGetUrl(anyString())).willAnswer(i -> "https://s3/thumb/" + i.getArgument(0));
+        given(fileStorageService.shortDownloadUrl(anyString(), anyString())).willReturn("https://s3/download");
+        given(fileStorageService.shortTtl()).willReturn(Duration.ofMinutes(7));
 
         owner = userRepository.save(User.localUser("owner@harucut.com", "e", "오너"));
         customer = userRepository.save(User.localUser("customer@harucut.com", "e", "신부"));
@@ -116,9 +119,9 @@ class PhotoBoxIntegrationTest {
         byodDone = job(byod, "k1", 41L);
         boothDone = job(booth, "k2", 42L);
         failed = job(byod, "k3", 41L);
-        composeJobRepository.markDone(byodDone.getId(), "uploads/events/e/results/1.jpg", ComposeStatus.PENDING, ComposeStatus.DONE);
-        composeJobRepository.markDone(boothDone.getId(), "uploads/events/e/results/2.jpg", ComposeStatus.PENDING, ComposeStatus.DONE);
-        composeJobRepository.markFailed(failed.getId(), "S3 NoSuchKey: input missing", null, null, ComposeStatus.PENDING, ComposeStatus.FAILED);
+        composeJobRepository.markDone(byodDone.getId(), "uploads/events/e/results/1.jpg", null, null, ComposeStatus.PENDING, ComposeStatus.DONE);
+        composeJobRepository.markDone(boothDone.getId(), "uploads/events/e/results/2.jpg", null, null, ComposeStatus.PENDING, ComposeStatus.DONE);
+        composeJobRepository.markFailed(failed.getId(), "S3 NoSuchKey: input missing", ComposeFailureCode.SOURCE_MISSING, null, ComposeStatus.PENDING, ComposeStatus.FAILED);
         // 생성 순서를 시각으로 고정한다(같은 마이크로초에 만들어져도 커서 정렬이 흔들리지 않게)
         entityManager.flush();
         age(byodDone, 3);
@@ -132,7 +135,7 @@ class PhotoBoxIntegrationTest {
     void pageAndFilters() {
         PhotoDtos.PhotoPage first = page(owner, null, 2, null, null, null);
         assertThat(first.items()).extracting(PhotoDtos.Photo::photoId).containsExactly(failed.getId(), boothDone.getId());
-        assertThat(first.items().get(0).failure().code()).isEqualTo("INPUT_MISSING");
+        assertThat(first.items().get(0).failure().code()).isEqualTo("SOURCE_MISSING");
         assertThat(first.items().get(0).thumbnailUrl()).isNull();
         assertThat(first.items().get(1).thumbnailUrl()).startsWith("https://s3/thumb/");
         assertThat(first.items().get(1).channel()).isEqualTo(ParticipantChannel.BOOTH);
@@ -163,11 +166,14 @@ class PhotoBoxIntegrationTest {
     }
 
     @Test
-    @DisplayName("다운로드: 5분 URL 에 「{행사명}-{photoId}.jpg」, 준비 안 된 사진은 RESULT-003")
+    @DisplayName("다운로드: 짧은 수명 URL 에 「{행사명}-{photoId}.jpg」, 만료 시각은 지금 + 그 수명, 준비 안 된 사진은 RESULT-003")
     void download() {
-        assertThat(photoService.download(owner.getPublicId(), event.getPublicId(), byodDone.getId()).url()).isEqualTo("https://s3/download");
-        then(fileStorageService).should().generatePresignedDownloadUrl(eq("uploads/events/e/results/1.jpg"),
-                eq("민지 ♥ 준호-" + byodDone.getId() + ".jpg"), eq(Duration.ofMinutes(5)));
+        OffsetDateTime before = OffsetDateTime.now();
+        DownloadUrlResponse response = photoService.download(owner.getPublicId(), event.getPublicId(), byodDone.getId());
+        assertThat(response.url()).isEqualTo("https://s3/download");
+        // 만료 시각은 저장소의 짧은 수명(여기서는 7분으로 둔 shortTtl)에서 온다
+        assertThat(response.expiresAt()).isBetween(before.plusMinutes(7).minusSeconds(1), OffsetDateTime.now().plusMinutes(7).plusSeconds(1));
+        then(fileStorageService).should().shortDownloadUrl("uploads/events/e/results/1.jpg", "민지 ♥ 준호-" + byodDone.getId() + ".jpg");
         assertCode(() -> photoService.download(owner.getPublicId(), event.getPublicId(), failed.getId()),
                 ResultErrorCode.NOT_READY);
     }
@@ -190,7 +196,7 @@ class PhotoBoxIntegrationTest {
         then(s3Deleter).should().deleteAfterCommit((Collection<String>) argThat(keys ->
                 ((Collection<String>) keys).contains("uploads/events/e/results/1.jpg") && ((Collection<String>) keys).size() == 2),
                 eq(ComposeService.LATE_WRITE_WINDOW));
-        assertThat(resultService.status(new ResultPrincipal(accessId, byodDone.getId())).status()).isEqualTo("EXPIRED");
+        assertThat(resultService.status(new ResultPrincipal(accessId)).status()).isEqualTo("EXPIRED");
         assertCode(() -> photoService.delete(owner.getPublicId(), event.getPublicId(), byodDone.getId()), GlobalErrorCode.NOT_FOUND);
     }
 
@@ -265,7 +271,7 @@ class PhotoBoxIntegrationTest {
         entityManager.flush();
         long before = completedPhotoCount();
         assertThat(before).isPositive();
-        jdbcTemplate.update("update compose_job set retain_until = ? where compose_job_id = ?", java.time.LocalDateTime.now().minusMinutes(1), byodDone.getId());
+        jdbcTemplate.update("update compose_job set retain_until = ? where compose_job_id = ?", LocalDateTime.now().minusMinutes(1), byodDone.getId());
         entityManager.clear();
 
         assertThat(page(owner, null, null, null, null, null).items()).extracting(PhotoDtos.Photo::photoId).doesNotContain(byodDone.getId());

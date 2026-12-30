@@ -1,5 +1,6 @@
 package com.harucut.export;
 
+import com.harucut.support.EventSetup;
 import com.harucut.support.ComposeFixtures;
 import com.harucut.support.EventFixtures;
 import static com.harucut.support.ApiAssertions.assertCode;
@@ -11,7 +12,6 @@ import com.harucut.entitlement.exception.EntitlementErrorCode;
 import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventResponse;
 import com.harucut.event.entity.Event;
-import com.harucut.event.enums.OperationPermission;
 import com.harucut.event.enums.PhotoPermission;
 import com.harucut.event.exception.PhotoErrorCode;
 import com.harucut.event.repository.EventGrantRepository;
@@ -32,19 +32,16 @@ import com.harucut.media.repository.ComposeJobRepository;
 import com.harucut.participant.entity.Participant;
 import com.harucut.participant.repository.ParticipantRepository;
 import com.harucut.project.dto.ProjectDtos;
+import com.harucut.result.dto.DownloadUrlResponse;
 import com.harucut.project.service.ProjectService;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
-import com.harucut.storage.service.S3MultipartOutputStream;
-import com.harucut.support.TestEntitlements;
+import com.harucut.support.ZipUploads;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
-import com.harucut.workspace.dto.WorkspaceResponse;
 import com.harucut.workspace.entity.WorkspaceMembership;
 import com.harucut.workspace.enums.WorkspaceRole;
 import com.harucut.workspace.repository.WorkspaceMembershipRepository;
-import com.harucut.workspace.repository.WorkspaceRepository;
-import com.harucut.workspace.service.WorkspaceService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -54,36 +51,27 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
-import software.amazon.awssdk.core.sync.RequestBody;
-import software.amazon.awssdk.services.s3.S3Client;
-import software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest;
-import software.amazon.awssdk.services.s3.model.CreateMultipartUploadResponse;
-import software.amazon.awssdk.services.s3.model.UploadPartRequest;
-import software.amazon.awssdk.services.s3.model.UploadPartResponse;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.EnumSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
+import static com.harucut.support.ZipUploads.unzip;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
-import static org.mockito.Mockito.mock;
 
 /*
  * P3-5 — 여러 행사 묶음 다운로드(프로젝트·공간 범위, ADR-0009 §6). 압축은 행사 묶음과 같은 작업자다.
@@ -94,6 +82,7 @@ import static org.mockito.Mockito.mock;
 @DisplayName("여러 행사 묶음 다운로드 — 통합")
 class MultiExportIntegrationTest {
 
+    @Autowired private EventSetup eventSetup;
     @Autowired private MultiExportService multiExportService;
     @Autowired private ExportService exportService;
     @Autowired private ExportWorker exportWorker;
@@ -101,8 +90,6 @@ class MultiExportIntegrationTest {
     @Autowired private ProjectService projectService;
     @Autowired private EventService eventService;
     @Autowired private PhotoService photoService;
-    @Autowired private WorkspaceService workspaceService;
-    @Autowired private WorkspaceRepository workspaceRepository;
     @Autowired private WorkspaceMembershipRepository membershipRepository;
     @Autowired private EventRepository eventRepository;
     @Autowired private EventGrantRepository grantRepository;
@@ -117,7 +104,7 @@ class MultiExportIntegrationTest {
 
     private final ByteArrayOutputStream uploaded = new ByteArrayOutputStream();
     private User owner;
-    private WorkspaceResponse org;
+    private EventSetup.Org org;
     private Long workspaceId;
     private ProjectDtos.Project project;
     private Event a;
@@ -129,23 +116,15 @@ class MultiExportIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        S3Client s3Client = mock(S3Client.class);
-        given(s3Client.createMultipartUpload(any(CreateMultipartUploadRequest.class)))
-                .willReturn(CreateMultipartUploadResponse.builder().uploadId("up").build());
-        given(s3Client.uploadPart(any(UploadPartRequest.class), any(RequestBody.class))).willAnswer(invocation -> {
-            uploaded.write(((RequestBody) invocation.getArgument(1)).contentStreamProvider().newStream().readAllBytes());
-            return UploadPartResponse.builder().eTag("e").build();
-        });
-        given(fileStorageService.openMultipartUpload(anyString(), anyString()))
-                .willAnswer(invocation -> new S3MultipartOutputStream(s3Client, "bucket", invocation.getArgument(0), "application/zip", 1024));
+        ZipUploads.collectParts(fileStorageService, uploaded);
         given(fileStorageService.openStream(anyString()))
                 .willAnswer(invocation -> new ByteArrayInputStream(("photo:" + invocation.getArgument(0)).getBytes()));
-        given(fileStorageService.generatePresignedDownloadUrl(anyString(), anyString(), any())).willReturn("https://s3/zip");
+        given(fileStorageService.shortDownloadUrl(anyString(), anyString())).willReturn("https://s3/zip");
+        given(fileStorageService.shortTtl()).willReturn(Duration.ofMinutes(5));
 
         owner = userRepository.save(User.localUser("owner@harucut.com", "e", "오너"));
-        org = workspaceService.createOrganization(owner.getPublicId(), "웨딩홀");
-        workspaceId = workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId();
-        TestEntitlements.grant(entitlementRepository, workspaceId);
+        org = eventSetup.organization(owner, "웨딩홀");
+        workspaceId = org.id();
         project = projectService.create(owner.getPublicId(), org.workspaceId(), new ProjectDtos.CreateRequest("봄 시즌", null));
         a = event("multi-a", project.projectId());
         b = event("multi-b", project.projectId());
@@ -178,7 +157,7 @@ class MultiExportIntegrationTest {
                 "multi-a/0001-" + a2.getId() + ".jpg", "multi-a/0002-" + a1.getId() + ".jpg", "multi-b/0001-" + b1.getId() + ".jpg");
         assertThat(download(export).url()).isEqualTo("https://s3/zip");
         String today = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
-        then(fileStorageService).should().generatePresignedDownloadUrl(anyString(), eq("봄 시즌-" + today + ".zip"), any());
+        then(fileStorageService).should().shortDownloadUrl(anyString(), eq("봄 시즌-" + today + ".zip"));
 
         ExportDtos.Export later = multiExportService.create(owner.getPublicId(), ExportScope.PROJECT, project.projectId(),
                 new ExportDtos.MultiExportRequest(List.of(b.getPublicId())));
@@ -187,9 +166,14 @@ class MultiExportIntegrationTest {
         // 프로젝트 밖 행사는 GEN-002, 행사 묶음 API 로는 보이지 않는다
         assertCode(() -> multiExportService.create(owner.getPublicId(), ExportScope.PROJECT, project.projectId(),
                 new ExportDtos.MultiExportRequest(List.of(a.getPublicId(), outside.getPublicId()))), GlobalErrorCode.INVALID_INPUT_VALUE);
-        assertCode(() -> exportService.get(owner.getPublicId(), a.getPublicId(), export.exportId()), GlobalErrorCode.NOT_FOUND);
-        assertThat(exportService.get(owner.getPublicId(), a.getPublicId(),
-                exportService.create(owner.getPublicId(), a.getPublicId(), new ExportDtos.ExportRequest(null, null)).exportId()).scope()).isNull();
+        assertCode(() -> exportService.download(owner.getPublicId(), a.getPublicId(), export.exportId()), GlobalErrorCode.NOT_FOUND);
+        assertThat(exportService.mine(owner.getPublicId(), a.getPublicId())).isEmpty();
+        ExportDtos.Export single = exportService.create(owner.getPublicId(), a.getPublicId(), new ExportDtos.ExportRequest(null, null));
+        assertThat(exportService.mine(owner.getPublicId(), a.getPublicId())).singleElement().satisfies(listed -> {
+            assertThat(listed.exportId()).isEqualTo(single.exportId());
+            assertThat(listed.scope()).isNull();
+            assertThat(listed.events()).isNull();
+        });
     }
 
     @Test
@@ -269,26 +253,15 @@ class MultiExportIntegrationTest {
         ComposeJob job = composeJobRepository.save(ComposeJob.forParticipant(participant.getId(), "uploads/events/e/", 1L, key,
                 List.of("a", "b", "c", "d"), ComposeFixtures.spec(),
                 event.getId(), null, null, 41L));
-        composeJobRepository.markDone(job.getId(), resultKey, ComposeStatus.PENDING, ComposeStatus.DONE);
+        composeJobRepository.markDone(job.getId(), resultKey, null, null, ComposeStatus.PENDING, ComposeStatus.DONE);
         return job;
     }
 
-    private com.harucut.result.dto.DownloadUrlResponse download(ExportDtos.Export export) {
+    private DownloadUrlResponse download(ExportDtos.Export export) {
         return multiExportService.download(owner.getPublicId(), ExportScope.PROJECT, project.projectId(), export.exportId());
     }
 
     private Long id(ExportDtos.Export export) {
         return exportJobRepository.findByPublicId(export.exportId()).orElseThrow().getId();
-    }
-
-    private static Map<String, String> unzip(byte[] zip) throws IOException {
-        Map<String, String> entries = new LinkedHashMap<>();
-        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(zip))) {
-            ZipEntry entry;
-            while ((entry = in.getNextEntry()) != null) {
-                entries.put(entry.getName(), new String(in.readAllBytes()));
-            }
-        }
-        return entries;
     }
 }

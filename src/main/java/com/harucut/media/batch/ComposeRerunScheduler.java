@@ -31,7 +31,7 @@ public class ComposeRerunScheduler {
 
     public ComposeRerunScheduler(ComposeService composeService, ComposeWorker composeWorker,
                                  ComposeMetrics metrics,
-                                 @Value("${compose.stale-after:10m}") Duration staleAfter,
+                                 @Value("${compose.stale-after}") Duration staleAfter,
                                  @Value("${compose.rerun.batch-size:20}") int batchSize) {
         this.composeService = composeService;
         this.composeWorker = composeWorker;

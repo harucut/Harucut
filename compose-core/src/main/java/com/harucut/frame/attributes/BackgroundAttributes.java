@@ -52,11 +52,6 @@ public sealed interface BackgroundAttributes permits BackgroundAttributes.Color,
             requireUnit("focalY", focalY);
         }
 
-        // 배치 필드가 없던 시절의 생성자 — 기본 배치(COVER·중앙·전체)
-        public Image(String key, Double opacity, String url) {
-            this(key, opacity, url, null, null, null, null, null);
-        }
-
         public Image withUrl(String url) {
             return new Image(key, opacity, url, assetId, fit, focalX, focalY, crop);
         }

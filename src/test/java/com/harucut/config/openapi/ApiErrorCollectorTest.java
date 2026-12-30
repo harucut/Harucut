@@ -105,4 +105,35 @@ class ApiErrorCollectorTest {
             return "pong";
         }
     }
+
+    @Test
+    @DisplayName("@Validated @RequestBody 도 GEN-003 을 붙이고, 본문이 아닌 @Valid 파라미터·검증 없는 본문은 붙이지 않는다")
+    void validatedBodyVariants() throws Exception {
+        assertThat(ApiErrorCollector.declaredOn(collectFrom(Variants.class, new Variants(), "validated"))).contains("GEN-003: 요청 본문 검증 실패");
+        assertThat(ApiErrorCollector.declaredOn(collectFrom(Variants.class, new Variants(), "validNotBody")))
+                .noneMatch(declared -> declared.startsWith("GEN-003"));
+        assertThat(ApiErrorCollector.declaredOn(collectFrom(Variants.class, new Variants(), "bodyNotValidated")))
+                .noneMatch(declared -> declared.startsWith("GEN-003"));
+    }
+
+    private Operation collectFrom(Class<?> type, Object bean, String methodName) throws Exception {
+        Operation operation = new Operation();
+        collector.customize(operation, handlerMethod(type, bean, methodName));
+        return operation;
+    }
+
+    static class Variants {
+
+        public String validated(@RequestBody @org.springframework.validation.annotation.Validated String body) {
+            return body;
+        }
+
+        public String validNotBody(@Valid String model) {
+            return model;
+        }
+
+        public String bodyNotValidated(@RequestBody String body) {
+            return body;
+        }
+    }
 }

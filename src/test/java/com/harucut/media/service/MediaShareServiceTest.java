@@ -9,7 +9,6 @@ import com.harucut.media.exception.MediaErrorCode;
 import com.harucut.media.policy.MediaSubscriptionPolicy;
 import com.harucut.media.repository.MediaShareRepository;
 import com.harucut.media.repository.UserMediaRepository;
-import com.harucut.storage.config.StorageProperties;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.user.entity.User;
 import com.harucut.user.enums.UserStatus;
@@ -25,16 +24,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.BeanUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
-import static org.mockito.BDDMockito.never;
 import static org.mockito.BDDMockito.then;
 
 @ExtendWith(MockitoExtension.class)
@@ -45,7 +40,6 @@ class MediaShareServiceTest {
     private static final Long MEDIA_ID = 7L;
     private static final String KEY = "uploads/users/AbCdEf12Gh01/fourcuts/job-7.jpg";
     private static final LocalDateTime CREATED = LocalDateTime.of(2026, 11, 15, 10, 0);
-    private static final Duration TTL = Duration.ofMinutes(5);
 
     @Mock private UserMediaRepository userMediaRepository;
     @Mock private MediaShareRepository mediaShareRepository;
@@ -59,9 +53,9 @@ class MediaShareServiceTest {
     @BeforeEach
     void setUp() {
         service = new MediaShareService(userMediaRepository, mediaShareRepository, mediaSubscriptionPolicy,
-                fileStorageService, new StorageProperties(null, new StorageProperties.Download(TTL), null));
+                fileStorageService);
         owner = UserFixtures.withId(User.localUser("owner@harucut.com", "encoded", "주인"), 1L);
-        media = UserMedia.of(owner, KEY, "나의 기록.jpg");
+        media = UserMedia.of(owner, KEY, null, "나의 기록.jpg");
         ReflectionTestUtils.setField(media, "id", MEDIA_ID);
         ReflectionTestUtils.setField(media, "createdAt", CREATED);
     }
@@ -78,8 +72,8 @@ class MediaShareServiceTest {
             given(mediaShareRepository.findById(3L)).willReturn(Optional.of(share(3L, "t")));
             given(userMediaRepository.findById(MEDIA_ID)).willReturn(Optional.of(media));
             given(mediaSubscriptionPolicy.isHistoryAccessible(1L, CREATED)).willReturn(true);
-            given(fileStorageService.generatePresignedGetUrl(KEY, TTL)).willReturn("https://s3/view");
-            given(fileStorageService.generatePresignedDownloadUrl(KEY, "나의 기록.jpg", TTL)).willReturn("https://s3/save");
+            given(fileStorageService.shortGetUrl(KEY)).willReturn("https://s3/view");
+            given(fileStorageService.shortDownloadUrl(KEY, "나의 기록.jpg")).willReturn("https://s3/save");
 
             SharedMediaResponse response = service.open(principal);
 
@@ -125,8 +119,7 @@ class MediaShareServiceTest {
             assertThatThrownBy(() -> service.open(principal))
                     .isInstanceOf(BusinessException.class)
                     .extracting("errorCode").isEqualTo(MediaErrorCode.SHARE_CLOSED);
-            then(fileStorageService).should(never()).generatePresignedGetUrl(anyString(), any());
-            then(fileStorageService).should(never()).generatePresignedDownloadUrl(anyString(), anyString(), any());
+            then(fileStorageService).shouldHaveNoInteractions();
         }
     }
 

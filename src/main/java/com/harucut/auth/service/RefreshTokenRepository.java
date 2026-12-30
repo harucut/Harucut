@@ -11,7 +11,7 @@ import java.util.List;
 
 /**
  * 기기 세션별 refresh 토큰. 세션마다 키가 하나고, 사용자별 목록(ZSET, 점수는 마지막 사용 시각)이 전체 회수와 상한을 맡는다.
- * 쓰는 일은 전부 Lua 로 원자적이다 — 회전 중에 전체 로그아웃이 끼어들어 세션이 되살아나지 않게.
+ * 쓰는 일은 전부 Lua 로 원자적이다 — 회전 중에 전체 회수(비밀번호 변경·탈퇴·정지)가 끼어들어 세션이 되살아나지 않게.
  */
 @Repository
 public class RefreshTokenRepository {
@@ -54,18 +54,6 @@ public class RefreshTokenRepository {
     public void delete(String publicId, String sessionId) {
         redisTemplate.delete(sessionKey(publicId, sessionId));
         redisTemplate.opsForZSet().remove(sessionsKey(publicId), sessionId);
-    }
-
-    /**
-     * 이 기기 세션에 지금 걸린 토큰이 이것인가. 회전 직후 유예(GRACE_TTL) 중인 바로 앞 토큰도 살아 있는 것으로 본다 — 재발급
-     * 응답을 놓친 화면이 그 쿠키로 전체 로그아웃을 부를 수 있다(Codex 리뷰 #78). 로그아웃·재사용으로 끊긴 토큰이면 false.
-     */
-    public boolean isCurrent(String publicId, String sessionId, String presented) {
-        String current = redisTemplate.opsForValue().get(sessionKey(publicId, sessionId));
-        if (current == null) {
-            return false;
-        }
-        return presented.equals(current) || Boolean.TRUE.equals(redisTemplate.hasKey(GRACE_PREFIX + presented));
     }
 
     public void deleteAll(String publicId) {

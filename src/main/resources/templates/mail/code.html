@@ -2,7 +2,7 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>이메일 인증</title>
+    <title>{{title}}</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #f5f7f9; font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif;">
 
@@ -17,23 +17,23 @@
                 </span>
             </div>
             <h1 style="margin: 4px 0 0 0; font-size: 22px; font-weight: 700; color: #222222;">
-                이메일 인증 코드
+                {{heading}}
             </h1>
             <p style="margin: 8px 0 0 0; font-size: 13px; color: #777777; line-height: 1.5;">
-                오늘의 순간을 안전하게 기록하기 위해<br>
-                먼저 이메일을 인증해 주세요.
+                {{lead1}}<br>
+                {{lead2}}
             </p>
         </div>
 
         <div style="padding: 28px 32px 24px 32px;">
             <p style="color: #555555; font-size: 14px; line-height: 1.7; margin: 0 0 22px 0;">
-                안녕하세요. Harucut을 이용해 주셔서 감사합니다. <br>
-                아래 인증 코드를 회원가입 화면에 입력하여 인증을 완료해주세요.
+                {{greeting}} <br>
+                {{instruction}}
             </p>
 
             <div style="text-align: center; margin: 24px 0 24px 0;">
                 <p style="margin: 0 0 10px 0; font-size: 12px; color: #888888; letter-spacing: 0.08em; text-transform: uppercase;">
-                    Verification Code
+                    {{label}}
                 </p>
                 <div style="
                     display: inline-block;
@@ -58,9 +58,9 @@
 
             <div style="background-color: #FAFAF7; border-radius: 10px; padding: 14px 16px; border: 1px dashed #dde5e2; margin-bottom: 22px;">
                 <p style="margin: 0; font-size: 12px; color: #666666; line-height: 1.6;">
-                    • 인증 코드는 발송 시점부터 <strong>5분간 유효</strong>합니다.<br>
-                    • 코드가 작동하지 않으면, 앱에서 인증 코드를 다시 요청해 주세요.<br>
-                    • 본인이 요청하지 않은 경우 이 메일을 무시하셔도 됩니다.
+                    • {{codeName}}는 발송 시점부터 <strong>5분간 유효</strong>합니다.<br>
+                    • 코드가 작동하지 않으면, 앱에서 {{codeName}}를 다시 요청해 주세요.<br>
+                    • 본인이 요청하지 않은 경우 이 메일을 {{ifUnrequested}}
                 </p>
             </div>
 

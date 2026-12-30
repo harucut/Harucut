@@ -1,5 +1,12 @@
 package com.harucut.subscription.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static com.harucut.support.ApiAssertions.assertCode;
+import com.harucut.subscription.policy.Retention;
+import com.harucut.subscription.policy.PlanPolicy;
+import com.harucut.subscription.policy.FrameLimit;
+import com.harucut.subscription.exception.SubscriptionErrorCode;
 import com.harucut.support.FixedClockConfig;
 import com.harucut.subscription.entity.UserSubscription;
 import com.harucut.subscription.enums.PlanTier;
@@ -14,7 +21,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.*;
@@ -28,7 +34,6 @@ import static org.mockito.BDDMockito.given;
 class SubscriptionPolicyServiceTest {
 
     private static final Long USER_ID = 1L;
-    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 16, 12, 0);
 
     @Mock
@@ -139,5 +144,45 @@ class SubscriptionPolicyServiceTest {
                     LocalDateTime.of(2026, 8, 1, 0, 0), LocalDateTime.of(2026, 9, 1, 0, 0));
         }
         given(userSubscriptionRepository.findByUserId(USER_ID)).willReturn(Optional.of(subscription));
+    }
+
+    /*
+     * 지금은 모든 요금제가 무제한이라 한도 초과 길은 실제 요금제로는 닿지 않는다. 한도를 다시 켰을 때의 계약(SUBS-002·003, 상한 값, 기준 시각)을
+     * 한도가 있는 요금제를 흉내 내 고정한다 — 서비스가 요금제의 정책을 그대로 따르는지를 본다.
+     */
+    @Nested
+    @DisplayName("한도가 있는 요금제라면")
+    class LimitedPlan {
+
+        @Test
+        @DisplayName("프레임 상한에 닿으면 SUBS-003, 그 아래는 통과 — 상한 값을 그대로 돌려준다")
+        void frameLimit() {
+            givenPolicy(new PlanPolicy(new FrameLimit.Limited(3), new Retention.Unlimited()));
+
+            assertThatCode(() -> policyService.assertFrameRetentionLimit(USER_ID, 2)).doesNotThrowAnyException();
+            assertCode(() -> policyService.assertFrameRetentionLimit(USER_ID, 3), SubscriptionErrorCode.PLAN_FRAME_RETENTION_EXCEEDED);
+            assertThat(policyService.resolveFrameRetentionCap(USER_ID)).isEqualTo(3);
+        }
+
+        @Test
+        @DisplayName("보관 기간 밖의 내역은 SUBS-002, 경계(정확히 기간만큼 전)는 접근 가능 — 기준 시각은 주입한 시계")
+        void historyRetention() {
+            givenPolicy(new PlanPolicy(new FrameLimit.Unlimited(), new Retention.Days(7)));
+
+            assertThat(policyService.resolveHistoryCutoff(USER_ID)).isEqualTo(NOW.minusDays(7));
+            assertThat(policyService.isHistoryAccessible(USER_ID, NOW.minusDays(7))).isTrue();
+            assertThat(policyService.isHistoryAccessible(USER_ID, NOW.minusDays(7).minusSeconds(1))).isFalse();
+            assertThatCode(() -> policyService.assertHistoryAccessible(USER_ID, NOW.minusDays(7))).doesNotThrowAnyException();
+            assertCode(() -> policyService.assertHistoryAccessible(USER_ID, NOW.minusDays(7).minusSeconds(1)),
+                    SubscriptionErrorCode.PLAN_HISTORY_RETENTION_EXCEEDED);
+        }
+
+        private void givenPolicy(PlanPolicy policy) {
+            PlanTier limited = mock(PlanTier.class);
+            given(limited.getPolicy()).willReturn(policy);
+            UserSubscription subscription = mock(UserSubscription.class);
+            given(subscription.effectiveTier(NOW)).willReturn(limited);
+            given(userSubscriptionRepository.findByUserId(USER_ID)).willReturn(Optional.of(subscription));
+        }
     }
 }

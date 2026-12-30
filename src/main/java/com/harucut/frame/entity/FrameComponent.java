@@ -87,8 +87,7 @@ public class FrameComponent extends BaseEntity {
         this.style = style == null ? Map.of() : style;
     }
 
-    // "안 보냈다"(null)의 번역 규칙 — 응답·합성 상한 검사·발행본이 같은 값을 읽는다.
-    // media 의 ComposeSpecAssembler 에도 같은 규칙이 한 벌 더 있다(같이 바꿔야 한다)
+    // "안 보냈다"(null)의 번역 규칙 — 응답·합성 상한 검사·발행본·합성 스펙이 같은 값을 읽는다.
     public double effectiveWidth() {
         return width == null ? 0.0 : width;
     }

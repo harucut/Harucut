@@ -1,5 +1,7 @@
 package com.harucut.subscription.store;
 
+import java.util.Base64;
+import java.nio.charset.StandardCharsets;
 import com.harucut.subscription.store.config.StoreProperties;
 import com.harucut.subscription.store.verifier.AppStoreNotification;
 import com.harucut.subscription.store.verifier.AppleJwsVerifier;
@@ -124,5 +126,118 @@ class AppleJwsVerifierTest {
         StoreProperties properties = new StoreProperties("real", new StoreProperties.Mock(false), Map.of(),
                 new StoreProperties.Apple("com.harucut.app", rootPem, allowSandbox), new StoreProperties.Google("com.harucut.app", ""), 3);
         return new AppleJwsVerifier(properties, JsonMapper.builder().build(), CLOCK);
+    }
+
+    @Test
+    @DisplayName("JWS 가 없거나(null) ES256 이 아니거나 x5c 가 없으면 서명을 보기 전에 거절한다")
+    void rejectsMalformedHeader() {
+        AppleJwsVerifier verifier = verifier(pem("root.pem"), true);
+        String[] good = sign(transaction("2000010", "harucut.plus.monthly", EXPIRES)).split("\\.");
+
+        assertThatThrownBy(() -> verifier.verifyTransaction(null))
+                .isInstanceOf(StoreVerificationException.class).hasMessage("JWS 형식이 아니다");
+        assertThatThrownBy(() -> verifier.verifyTransaction(header("{\"alg\":\"RS256\"}") + "." + good[1] + "." + good[2]))
+                .isInstanceOf(StoreVerificationException.class).hasMessage("ES256 서명이 아니다");
+        assertThatThrownBy(() -> verifier.verifyTransaction(header("{\"alg\":\"ES256\"}") + "." + good[1] + "." + good[2]))
+                .isInstanceOf(StoreVerificationException.class).hasMessage("x5c 체인이 없다");
+        assertThatThrownBy(() -> verifier.verifyTransaction(header("{\"alg\":\"ES256\",\"x5c\":\"leaf\"}") + "." + good[1] + "." + good[2]))
+                .isInstanceOf(StoreVerificationException.class).hasMessage("x5c 체인이 없다");
+        assertThatThrownBy(() -> verifier.verifyTransaction("!!!." + good[1] + "." + good[2]))
+                .isInstanceOf(StoreVerificationException.class).hasMessage("JWS 검증 실패");
+    }
+
+    @Test
+    @DisplayName("체인 순서가 뒤집혀 첫 인증서에 Apple 서명 표시(OID)가 없으면 거절한다")
+    void rejectsChainWithoutLeafMarker() {
+        assertThatThrownBy(() -> verifier(pem("root.pem"), true).verifyTransaction(
+                sign(transaction("2000011", "harucut.plus.monthly", EXPIRES), List.of("intermediate.pem", "leaf.pem"))))
+                .isInstanceOf(StoreVerificationException.class).hasMessageContaining("OID");
+    }
+
+    @Test
+    @DisplayName("원거래 id 나 만료 시각이 없는 거래는 거절한다")
+    void rejectsTransactionWithoutKeyOrExpiry() {
+        Map<String, Object> noKey = transaction("2000012", "harucut.plus.monthly", EXPIRES);
+        noKey.remove("originalTransactionId");
+        Map<String, Object> noExpiry = transaction("2000013", "harucut.plus.monthly", EXPIRES);
+        noExpiry.remove("expiresDate");
+
+        assertThatThrownBy(() -> verifier(pem("root.pem"), true).verifyTransaction(sign(noKey)))
+                .isInstanceOf(StoreVerificationException.class).hasMessage("원거래 id·만료 시각이 없다");
+        assertThatThrownBy(() -> verifier(pem("root.pem"), true).verifyTransaction(sign(noExpiry)))
+                .isInstanceOf(StoreVerificationException.class).hasMessage("원거래 id·만료 시각이 없다");
+    }
+
+    @Test
+    @DisplayName("루트 설정이 null 이면 미설정과 같이 모두 거절하고, PEM 이 깨졌으면 기동 때 실패한다")
+    void rootCertificateConfiguration() {
+        String good = sign(transaction("2000014", "harucut.plus.monthly", EXPIRES));
+
+        assertThatThrownBy(() -> verifier(null, true).verifyTransaction(good))
+                .isInstanceOf(StoreVerificationException.class).hasMessageContaining("루트 인증서가 설정되지 않았다");
+        assertThatThrownBy(() -> verifier("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", true))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("root-certificates");
+    }
+
+    @Test
+    @DisplayName("알림 v2: 거래·갱신 정보가 없는 알림은 transaction·autoRenew 가 null, subtype 을 읽는다 — 번들 id 가 다르면 거절")
+    void notificationWithoutTransaction() {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("bundleId", "com.harucut.app");
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("notificationType", "TEST");
+        payload.put("subtype", "INITIAL_BUY");
+        payload.put("notificationUUID", "n-2");
+        payload.put("signedDate", Instant.parse("2027-01-08T00:00:00Z").toEpochMilli());
+        payload.put("data", data);
+
+        AppStoreNotification notification = verifier(pem("root.pem"), true).verifyNotification(sign(payload));
+
+        assertThat(notification).isEqualTo(new AppStoreNotification("n-2", "TEST", "INITIAL_BUY", null, null));
+
+        data.put("bundleId", "com.evil.app");
+        assertThatThrownBy(() -> verifier(pem("root.pem"), true).verifyNotification(sign(payload)))
+                .isInstanceOf(StoreVerificationException.class).hasMessage("알림의 번들 id 가 다르다");
+    }
+
+    @Test
+    @DisplayName("알림 v2: 갱신 정보가 없으면 거래는 자동갱신 켬으로, 갱신 정보가 켬(1)이면 autoRenew true — data 에 번들 id 가 없어도 거래의 번들로 판정한다")
+    void notificationAutoRenewDefaults() {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("signedTransactionInfo", sign(transaction("2000015", "harucut.plus.monthly", EXPIRES)));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("notificationType", "DID_RENEW");
+        payload.put("notificationUUID", "n-3");
+        payload.put("signedDate", Instant.parse("2027-01-08T00:00:00Z").toEpochMilli());
+        payload.put("data", data);
+
+        AppStoreNotification withoutRenewal = verifier(pem("root.pem"), true).verifyNotification(sign(payload));
+        assertThat(withoutRenewal.autoRenew()).isNull();
+        assertThat(withoutRenewal.subtype()).isNull();
+        assertThat(withoutRenewal.transaction().autoRenew()).isTrue();
+        assertThat(withoutRenewal.transaction().billingRetry()).isFalse();
+        assertThat(withoutRenewal.transaction().revoked()).isFalse();
+
+        data.put("signedRenewalInfo", sign(Map.of("autoRenewStatus", 1)));
+        AppStoreNotification renewing = verifier(pem("root.pem"), true).verifyNotification(sign(payload));
+        assertThat(renewing.autoRenew()).isTrue();
+        assertThat(renewing.transaction().autoRenew()).isTrue();
+
+        // 알림 자체에 서명 시각이 없으면 거래의 이벤트 시각을 정할 수 없다
+        payload.remove("signedDate");
+        assertThatThrownBy(() -> verifier(pem("root.pem"), true).verifyNotification(sign(payload)))
+                .isInstanceOf(StoreVerificationException.class).hasMessage("서명 시각(signedDate)이 없다");
+    }
+
+    private static String header(String json) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    @DisplayName("x5c 에 인증서가 하나뿐이면(중간 인증서 없음) 체인이 없는 것으로 거절한다")
+    void rejectsSingleCertificateChain() {
+        assertThatThrownBy(() -> verifier(pem("root.pem"), true).verifyTransaction(
+                sign(transaction("2000016", "harucut.plus.monthly", EXPIRES), List.of("leaf.pem"))))
+                .isInstanceOf(StoreVerificationException.class).hasMessage("x5c 체인이 없다");
     }
 }

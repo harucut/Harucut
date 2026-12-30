@@ -55,8 +55,9 @@ public class FrameAssetResolver {
         return asset;
     }
 
+    // 빈 목록으로는 부르지 않는다 — 하나뿐인 호출자(scheduleDeletion)가 후보가 없으면 먼저 돌아간다
     public Set<String> assetBackedKeys(Collection<String> keys) {
-        return keys.isEmpty() ? Set.of() : Set.copyOf(assetRepository.findExistingKeys(keys));
+        return Set.copyOf(assetRepository.findExistingKeys(keys));
     }
 
     /** 자산 행이 있는 이미지의 픽셀 합 — 예전 key 만 있는 이미지는 크기를 몰라 세지 않는다 */
@@ -89,7 +90,7 @@ public class FrameAssetResolver {
             return Map.of();
         }
         return assetRepository.findAllById(ids).stream()
-                .collect(Collectors.toMap(Asset::getId, Asset::getPublicId, (a, b) -> a));
+                .collect(Collectors.toMap(Asset::getId, Asset::getPublicId));
     }
 
     // purpose 가 null 이면 용도를 묻지 않는다(초안)

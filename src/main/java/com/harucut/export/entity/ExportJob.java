@@ -5,6 +5,7 @@ import com.harucut.common.entity.BaseEntity;
 import com.harucut.common.utils.PublicIds;
 import com.harucut.export.enums.ExportScope;
 import com.harucut.export.enums.ExportStatus;
+import com.harucut.storage.util.S3Keys;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -81,7 +82,7 @@ public class ExportJob extends BaseEntity {
     }
 
     public static ExportJob pending(Long workspaceId, Long eventId, String eventPublicId, Long requestedByUserId, int photoCount) {
-        return new ExportJob(ExportScope.EVENT, workspaceId, null, eventId, "uploads/events/" + eventPublicId, requestedByUserId, photoCount);
+        return new ExportJob(ExportScope.EVENT, workspaceId, null, eventId, S3Keys.UPLOAD_ROOT + "events/" + eventPublicId, requestedByUserId, photoCount);
     }
 
     /**
@@ -96,6 +97,6 @@ public class ExportJob extends BaseEntity {
     /** 여러 행사 묶음 — key 는 공간 아래(행사 하나에 속하지 않는다) */
     public static ExportJob pendingMulti(ExportScope scope, Long workspaceId, String workspacePublicId, Long projectId,
                                          Long requestedByUserId, int photoCount) {
-        return new ExportJob(scope, workspaceId, projectId, null, "uploads/workspaces/" + workspacePublicId, requestedByUserId, photoCount);
+        return new ExportJob(scope, workspaceId, projectId, null, S3Keys.UPLOAD_ROOT + "workspaces/" + workspacePublicId, requestedByUserId, photoCount);
     }
 }

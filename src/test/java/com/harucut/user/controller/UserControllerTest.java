@@ -205,6 +205,20 @@ class UserControllerTest extends SecurityBeansMockSupport {
             then(userService).shouldHaveNoInteractions();
         }
 
+        @Test
+        @DisplayName("username 필드가 없거나 null 이면 GEN-003이고 서비스가 호출되지 않는다")
+        void missingUsername() {
+            for (String json : new String[]{"{}", "{\"username\":null}"}) {
+                assertThat(patch(json))
+                        .hasStatus(HttpStatus.BAD_REQUEST)
+                        .bodyJson()
+                        .hasPathSatisfying("$.code", c -> assertThat(c).isEqualTo("GEN-003"))
+                        .hasPathSatisfying("$.data[0].field", f -> assertThat(f).isEqualTo("username"));
+            }
+
+            then(userService).shouldHaveNoInteractions();
+        }
+
         private MockMvcTester.MockMvcRequestBuilder patch(String json) {
             return mockMvc.patch().uri(USERNAME_URI)
                     .cookie(accessCookie(PUBLIC_ID))

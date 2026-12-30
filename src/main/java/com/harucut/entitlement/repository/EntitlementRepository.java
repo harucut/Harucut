@@ -18,8 +18,6 @@ public interface EntitlementRepository extends JpaRepository<Entitlement, Long> 
 
     List<Entitlement> findAllByOrderByIdDesc(Pageable pageable);
 
-    List<Entitlement> findAllByContractId(Long contractId);
-
     // 행사에 적용될 후보 — 그 행사 범위이거나 그 공간 범위. 유효기간은 호출자가 본다
     @Query("select e from Entitlement e where e.status = :status and e.workspaceId = :workspaceId "
             + "and (e.eventId = :eventId or e.eventId is null)")
@@ -53,6 +51,11 @@ public interface EntitlementRepository extends JpaRepository<Entitlement, Long> 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update Entitlement e set e.allocatedQuota = e.allocatedQuota - :amount where e.id = :id and e.allocatedQuota >= :amount")
     int deallocate(@Param("id") Long id, @Param("amount") int amount);
+
+    // 부모 회수 — 활성 배분을 모두 회수한 뒤
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update Entitlement e set e.allocatedQuota = 0 where e.id = :id")
+    void clearAllocated(@Param("id") Long id);
 
     // 배분량 바꾸기 — 이미 사용·예약한 양 아래로는 0(ENT-006)
     @Modifying(clearAutomatically = true, flushAutomatically = true)

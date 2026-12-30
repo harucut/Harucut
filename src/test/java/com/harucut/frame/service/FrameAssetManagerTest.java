@@ -11,6 +11,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Duration;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -116,6 +117,16 @@ class FrameAssetManagerTest {
 
             assertThat(assetManager.resolveImageSource(MANAGED_URL)).isEqualTo(PRESIGNED);
         }
+    }
+
+    @Test
+    @DisplayName("deleteLater 는 key 마다 2시간 뒤 삭제로 맡긴다 — 끝나지 않은 합성이 읽을 시간")
+    void holdsInUseKeysForTwoHours() {
+        assetManager.deleteLater(List.of(KEY, "uploads/users/" + OWNER + "/components/photo2.png"));
+
+        then(s3Deleter).should().holdForUpload(KEY, Duration.ofHours(2));
+        then(s3Deleter).should().holdForUpload("uploads/users/" + OWNER + "/components/photo2.png", Duration.ofHours(2));
+        then(s3Deleter).shouldHaveNoMoreInteractions();
     }
 
     // 거르기·발행 검증은 S3DeleterTest로 이사했다 — 여기는 위임만 확인한다

@@ -65,33 +65,23 @@ class TermsAdminServiceTest {
     class CreateTerms {
 
         @Test
-        @DisplayName("약관 생성 시 version 1이 함께 생성된다")
-        void createsVersionOne() {
+        @DisplayName("약관 생성 시 version 1이 함께 생성되고, 포인터는 방금 만든 version 1을 가리킨다")
+        void createsVersionOneAndPointer() {
             given(termsRepository.existsByCode("tos")).willReturn(false);
             given(termsRepository.save(any())).willAnswer(inv -> inv.getArgument(0));
             given(termsVersionRepository.save(any())).willAnswer(inv -> inv.getArgument(0));
 
             termsAdminService.createTerms("tos", "이용약관", true, "본문");
 
-            ArgumentCaptor<TermsVersion> captor = ArgumentCaptor.forClass(TermsVersion.class);
-            then(termsVersionRepository).should().save(captor.capture());
-            assertThat(captor.getValue().getVersion()).isEqualTo(1);
-            assertThat(captor.getValue().getContent()).isEqualTo("본문");
-        }
+            ArgumentCaptor<TermsVersion> version = ArgumentCaptor.forClass(TermsVersion.class);
+            then(termsVersionRepository).should().save(version.capture());
+            assertThat(version.getValue().getVersion()).isEqualTo(1);
+            assertThat(version.getValue().getContent()).isEqualTo("본문");
 
-        @Test
-        @DisplayName("생성된 포인터는 방금 만든 version 1을 가리킨다")
-        void pointerTargetsFirstVersion() {
-            given(termsRepository.existsByCode("tos")).willReturn(false);
-            given(termsRepository.save(any())).willAnswer(inv -> inv.getArgument(0));
-            given(termsVersionRepository.save(any())).willAnswer(inv -> inv.getArgument(0));
-
-            termsAdminService.createTerms("tos", "이용약관", true, "본문");
-
-            ArgumentCaptor<CurrentTermsVersion> captor = ArgumentCaptor.forClass(CurrentTermsVersion.class);
-            then(currentTermsVersionRepository).should().save(captor.capture());
-            assertThat(captor.getValue().getTermsVersion().getVersion()).isEqualTo(1);
-            assertThat(captor.getValue().getTerms().getCode()).isEqualTo("tos");
+            ArgumentCaptor<CurrentTermsVersion> pointer = ArgumentCaptor.forClass(CurrentTermsVersion.class);
+            then(currentTermsVersionRepository).should().save(pointer.capture());
+            assertThat(pointer.getValue().getTermsVersion().getVersion()).isEqualTo(1);
+            assertThat(pointer.getValue().getTerms().getCode()).isEqualTo("tos");
         }
 
         @Test

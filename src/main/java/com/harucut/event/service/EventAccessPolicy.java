@@ -17,11 +17,14 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * 행사 권한 판정의 한 곳 (ADR-0008 §2-4, ADR-0009 §3).
@@ -70,12 +73,35 @@ public class EventAccessPolicy {
     @Transactional(readOnly = true)
     public Access accessOf(Event event, Long userId) {
         WorkspaceRole role = workspaceService.roleOf(event.getWorkspaceId(), userId).orElse(null);
-        // 업체 공간의 멤버는 사진을 보지 않는다 — 행사·프로젝트 권한 행이 있어도 판정에서 뺀다. 멤버가 아닌 고객은 그대로
-        boolean enterpriseMember = role != null && workspaceService.isEnterprise(event.getWorkspaceId());
-        Optional<EventGrant> grant = grantRepository.findByEventIdAndUserId(event.getId(), userId);
-        Optional<ProjectMembership> member = event.getProjectId() == null ? Optional.empty()
-                : projectMembershipRepository.findByProjectIdAndUserId(event.getProjectId(), userId);
+        return judge(role, role != null && workspaceService.isEnterprise(event.getWorkspaceId()),
+                grantRepository.findByEventIdAndUserId(event.getId(), userId),
+                event.getProjectId() == null ? Optional.empty()
+                        : projectMembershipRepository.findByProjectIdAndUserId(event.getProjectId(), userId));
+    }
 
+    /** 여러 행사를 한꺼번에 — 판정은 {@link #accessOf(Event, Long)} 와 같고, 권한 행을 행사마다 읽지 않는다(행사 id → 권한) */
+    @Transactional(readOnly = true)
+    public Map<Long, Access> accessOf(Collection<Event> events, Long userId) {
+        if (events.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, WorkspaceRole> roles = workspaceService.rolesOf(userId);
+        Set<Long> enterprises = workspaceService.enterpriseIds(events.stream().map(Event::getWorkspaceId).collect(Collectors.toSet()));
+        Map<Long, EventGrant> grants = grantRepository.findAllByUserId(userId).stream()
+                .collect(Collectors.toMap(EventGrant::getEventId, Function.identity()));
+        Map<Long, ProjectMembership> members = projectMembershipRepository.findAllByUserId(userId).stream()
+                .collect(Collectors.toMap(ProjectMembership::getProjectId, Function.identity()));
+        return events.stream().collect(Collectors.toMap(Event::getId, event -> {
+            WorkspaceRole role = roles.get(event.getWorkspaceId());
+            return judge(role, role != null && enterprises.contains(event.getWorkspaceId()),
+                    Optional.ofNullable(grants.get(event.getId())),
+                    Optional.ofNullable(event.getProjectId()).map(members::get));
+        }));
+    }
+
+    // enterpriseMember: 업체 공간의 멤버는 사진을 보지 않는다 — 행사·프로젝트 권한 행이 있어도 판정에서 뺀다. 멤버가 아닌 고객은 그대로
+    private static Access judge(WorkspaceRole role, boolean enterpriseMember, Optional<EventGrant> grant,
+                                Optional<ProjectMembership> member) {
         Set<PhotoPermission> eventPhotos = enterpriseMember ? Set.of() : grant.map(EventGrant::getPermissions).orElse(Set.of());
         boolean managing = role == WorkspaceRole.OPERATOR || (role != null && OPERATOR_ROLES.contains(role));
         Set<PhotoPermission> projectPhotos = managing && !enterpriseMember

@@ -6,6 +6,7 @@ import com.harucut.frame.dto.FrameResponse;
 import com.harucut.frame.entity.Frame;
 import com.harucut.frame.enums.FrameType;
 import com.harucut.frame.repository.FrameRepository;
+import com.harucut.support.FrameFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,6 +18,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 
 @ExtendWith(MockitoExtension.class)
@@ -36,13 +39,15 @@ class FrameAdminServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(frameComponentAssembler.toFrameResponses(any())).thenAnswer(invocation -> invocation.<List<Frame>>getArgument(0).stream()
+                .map(frameComponentAssembler::toFrameResponse).toList());
         adminService = new FrameAdminService(frameRepository, frameComponentAssembler);
     }
 
     @Test
     @DisplayName("생성은 요금제 한도 검사 없이 조립·저장된다 — 정책 의존성 자체가 없다")
     void createsWithoutPolicy() {
-        FrameCreateRequest request = request();
+        FrameCreateRequest request = FrameFixtures.classic("기본", "uploads/p.png");
         Frame frame = systemFrame();
         FrameResponse expected = response();
         given(frameComponentAssembler.assembleSystem(request)).willReturn(frame);
@@ -73,11 +78,6 @@ class FrameAdminServiceTest {
         Frame frame = Frame.system("기본", "설명", "uploads/p.png", FrameType.CLASSIC, COLOR);
         ReflectionTestUtils.setField(frame, "id", FRAME_ID);
         return frame;
-    }
-
-    private static FrameCreateRequest request() {
-        return new FrameCreateRequest("기본", null, "uploads/p.png", FrameType.CLASSIC, null, null,
-                COLOR, null, null);
     }
 
     private static FrameResponse response() {

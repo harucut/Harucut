@@ -7,15 +7,12 @@ import com.harucut.media.exception.MediaErrorCode;
 import com.harucut.media.policy.MediaSubscriptionPolicy;
 import com.harucut.media.repository.MediaShareRepository;
 import com.harucut.media.repository.UserMediaRepository;
-import com.harucut.storage.config.StorageProperties;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.user.entity.User;
 import com.harucut.user.enums.UserStatus;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
-import java.time.Duration;
 
 /**
  * 개인 사진 공유 링크(/s/&lt;token&gt;, 사용자 결정 2026-11-16). 링크는 그 사진이 주인 기록에 보이는 동안만 열린다 —
@@ -32,7 +29,6 @@ public class MediaShareService {
     private final MediaShareRepository mediaShareRepository;
     private final MediaSubscriptionPolicy mediaSubscriptionPolicy;
     private final FileStorageService fileStorageService;
-    private final StorageProperties storageProperties;
 
     /** 받는 사람이 연 링크 — 닫힌 이유는 가르지 않는다(MEDIA-002 하나). URL 은 짧게(기본 5분) 연다 */
     @Transactional(readOnly = true)
@@ -41,10 +37,9 @@ public class MediaShareService {
                 .flatMap(share -> userMediaRepository.findById(share.getMediaId()))
                 .filter(this::visibleToOwner)
                 .orElseThrow(() -> new BusinessException(MediaErrorCode.SHARE_CLOSED));
-        Duration ttl = storageProperties.download().getTtl();
         return new SharedMediaResponse(media.getDisplayName(), media.getCreatedAt(),
-                fileStorageService.generatePresignedGetUrl(media.getS3Key(), ttl),
-                fileStorageService.generatePresignedDownloadUrl(media.getS3Key(), media.getDisplayName(), ttl));
+                fileStorageService.shortGetUrl(media.getS3Key()),
+                fileStorageService.shortDownloadUrl(media.getS3Key(), media.getDisplayName()));
     }
 
     // 주인 목록에 지금 보이는가 — 계정을 쓸 수 있고(탈퇴 요청·정지·탈퇴면 아니다) 보관 기간 안이다

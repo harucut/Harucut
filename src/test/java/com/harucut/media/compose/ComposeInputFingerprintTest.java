@@ -23,6 +23,20 @@ class ComposeInputFingerprintTest {
     }
 
     @Test
+    @DisplayName("계약과 spec 의 경계도 흐려지지 않는다 — (1, \"2x\") 와 (12, \"x\") 가 같은 값이 되지 않게")
+    void contractBoundary() {
+        assertThat(ComposeInputFingerprint.of("2x", KEYS, 1)).isNotEqualTo(ComposeInputFingerprint.of("x", KEYS, 12));
+    }
+
+    @Test
+    @DisplayName("계약·spec 이 없는 예전 작업도 값이 나온다 — 문자열 null 로 섞는다(지금 동작)")
+    void nullContractAndSpec() {
+        assertThat(ComposeInputFingerprint.of(null, KEYS, null)).hasSize(64)
+                .isEqualTo(ComposeInputFingerprint.of("null", KEYS, null))
+                .isNotEqualTo(ComposeInputFingerprint.of("null", KEYS, 1));
+    }
+
+    @Test
     @DisplayName("key 경계가 흐려지지 않는다 — [ab,c] 와 [a,bc] 가 같은 값이 되지 않게")
     void keyBoundaries() {
         assertThat(ComposeInputFingerprint.of("x", List.of("ab", "c"), 2))

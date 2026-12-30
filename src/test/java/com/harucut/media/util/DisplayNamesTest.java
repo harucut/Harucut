@@ -54,6 +54,12 @@ class DisplayNamesTest {
         }
 
         @Test
+        @DisplayName("맨 앞이 슬래시인 이름도 슬래시 뒤만 남는다")
+        void leadingSlash() {
+            assertThat(resolve("/사진")).isEqualTo("사진.png");
+        }
+
+        @Test
         @DisplayName("꼬리 슬래시로 끝나는 입력에 슬래시가 남지 않는다")
         void trailingSlash() {
             assertThat(resolve("사진/")).isEqualTo("사진.png");
@@ -101,6 +107,22 @@ class DisplayNamesTest {
         void tooLongExtension() {
             assertThat(DisplayNames.resolve("이름", "uploads/a.verylongext1", BASE_TIME))
                     .isEqualTo("이름");
+        }
+
+        @Test
+        @DisplayName("key 가 없거나 비었거나 점으로 끝나면 확장자 없이 이름만 남는다")
+        void missingOrDotEndedKey() {
+            assertThat(DisplayNames.resolve("이름", null, BASE_TIME)).isEqualTo("이름");
+            assertThat(DisplayNames.resolve("이름", "  ", BASE_TIME)).isEqualTo("이름");
+            assertThat(DisplayNames.resolve("이름", "uploads/a.", BASE_TIME)).isEqualTo("이름");
+        }
+
+        @Test
+        @DisplayName("확장자는 영숫자 1~10자만 인정한다 — 정확히 10자는 붙고, 기호가 섞이면 안 붙는다")
+        void extensionCharset() {
+            assertThat(DisplayNames.resolve("이름", "uploads/a.abcdefghi1", BASE_TIME)).isEqualTo("이름.abcdefghi1");
+            assertThat(DisplayNames.resolve("이름", "uploads/a.p-g", BASE_TIME)).isEqualTo("이름");
+            assertThat(DisplayNames.resolve("이름", "uploads.v2/noext", BASE_TIME)).isEqualTo("이름");
         }
 
         @Test

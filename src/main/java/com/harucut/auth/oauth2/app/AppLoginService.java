@@ -1,11 +1,8 @@
 package com.harucut.auth.oauth2.app;
 
-import com.harucut.auth.cookie.CookieManager;
 import com.harucut.auth.dto.LoginResult;
 import com.harucut.auth.exception.AuthErrorCode;
-import com.harucut.auth.jwt.IssuedToken;
-import com.harucut.auth.service.JwtTokenService;
-import com.harucut.auth.service.RefreshTokenService;
+import com.harucut.auth.service.AuthTokenIssuer;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.utils.OpaqueTokens;
 import com.harucut.user.entity.User;
@@ -29,9 +26,7 @@ public class AppLoginService {
 
     private final AppLoginCodeRepository codeRepository;
     private final UserRepository userRepository;
-    private final JwtTokenService jwtTokenService;
-    private final RefreshTokenService refreshTokenService;
-    private final CookieManager cookieManager;
+    private final AuthTokenIssuer authTokenIssuer;
 
     /** 소셜 로그인 성공 직후 — 코드는 인증 수단이 아니다(교환해야 세션이 된다) */
     public String issue(String userPublicId, String codeChallenge) {
@@ -50,12 +45,8 @@ public class AppLoginService {
         // 60초 사이에 바뀌었을 수 있는 역할·상태는 지금 값으로 — 이메일 로그인과 같은 토큰·쿠키
         User user = userRepository.findByPublicId(grant.userPublicId())
                 .orElseThrow(() -> new BusinessException(AuthErrorCode.APP_LOGIN_CODE_INVALID));
-        IssuedToken accessToken = jwtTokenService.createAccessToken(user.getPublicId(), user.getUserRole(), user.getUserStatus());
-        IssuedToken refreshToken = jwtTokenService.createRefreshToken(user.getPublicId());
-        refreshTokenService.save(user.getPublicId(), refreshToken);
         return new LoginResult(
-                cookieManager.createTokenCookie(CookieManager.ACCESS_TOKEN, accessToken),
-                cookieManager.createTokenCookie(CookieManager.REFRESH_TOKEN, refreshToken),
+                authTokenIssuer.issue(user.getPublicId(), user.getUserRole(), user.getUserStatus()),
                 user.getUserStatus());
     }
 

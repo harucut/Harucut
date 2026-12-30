@@ -6,20 +6,12 @@ import com.harucut.user.enums.UserStatus;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
-import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
-import org.springframework.security.oauth2.core.user.OAuth2User;
-
-import java.util.List;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 @DisplayName("CustomOAuth2User")
 class CustomOAuth2UserTest {
-
-    private static final Map<String, Object> ATTRIBUTES = Map.of("sub", "provider-sub-1");
 
     @Test
     @DisplayName("getName()은 제공자 식별자가 아니라 publicId다")
@@ -28,7 +20,7 @@ class CustomOAuth2UserTest {
     }
 
     /*
-     * 위임체에 일부러 다른 권한을 심어둔다.
+     * 위임체에는 일부러 다른 권한이 심겨 있다(OAuthFixtures).
      * 실수로 delegate.getAuthorities() 를 흘려보내면 ROLE_DELEGATE_ONLY 가 나와 실패한다.
      */
     @Test
@@ -49,7 +41,7 @@ class CustomOAuth2UserTest {
     @Test
     @DisplayName("attributes는 위임체 것을 그대로 넘긴다")
     void attributesAreDelegated() {
-        assertThat(principal(UserStatus.ACTIVE).getAttributes()).isEqualTo(ATTRIBUTES);
+        assertThat(principal(UserStatus.ACTIVE).getAttributes()).isEqualTo(OAuthFixtures.DELEGATE_ATTRIBUTES);
     }
 
     /*
@@ -63,10 +55,6 @@ class CustomOAuth2UserTest {
     }
 
     private CustomOAuth2User principal(UserStatus status) {
-        OAuth2User delegate = new DefaultOAuth2User(
-                List.of(new SimpleGrantedAuthority("ROLE_DELEGATE_ONLY")), ATTRIBUTES, "sub");
-
-        return new CustomOAuth2User(delegate,
-                new AuthenticatedUser("public-id-1", UserRole.ROLE_USER, status));
+        return OAuthFixtures.oAuth2User(new AuthenticatedUser("public-id-1", UserRole.ROLE_USER, status));
     }
 }

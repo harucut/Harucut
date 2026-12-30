@@ -1,5 +1,6 @@
 package com.harucut.auth.email;
 
+import com.harucut.config.RateLimiter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -11,7 +12,6 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import java.time.Duration;
-import com.harucut.config.RateLimiter;
 
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.mockito.BDDMockito.given;
@@ -102,17 +102,8 @@ class EmailRateLimitTest {
         }
     }
 
-    private void givenValueOperations() {
-        given(redisTemplate.opsForValue()).willReturn(valueOperations);
-    }
-
-    private void givenSetIfAbsentReturns(Boolean result) {
-        givenValueOperations();
-        given(valueOperations.setIfAbsent(COOLDOWN_KEY, "1", COOLDOWN_TTL)).willReturn(result);
-    }
-
-    @org.junit.jupiter.api.Test
-    @org.junit.jupiter.api.DisplayName("코드 실패는 소문자 이메일로 10분에 5회까지 — 넘으면 true, 일일 발송 상한은 서비스 전체 한 버킷")
+    @Test
+    @DisplayName("코드 실패는 소문자 이메일로 10분에 5회까지 — 넘으면 true, 일일 발송 상한은 서비스 전체 한 버킷")
     void missesAndDailyLimit() {
         given(rateLimiter.tryAcquire("email-code-miss", "a@b.c", 5, Duration.ofMinutes(10))).willReturn(true, false);
         assertThat(rateLimit.codeAttemptsExceeded("A@B.c")).isFalse();
@@ -121,5 +112,14 @@ class EmailRateLimitTest {
         given(rateLimiter.tryAcquire("mail-daily", "all", 400, Duration.ofDays(1))).willReturn(true, false);
         assertThat(rateLimit.dailySendLimitExceeded()).isFalse();
         assertThat(rateLimit.dailySendLimitExceeded()).isTrue();
+    }
+
+    private void givenValueOperations() {
+        given(redisTemplate.opsForValue()).willReturn(valueOperations);
+    }
+
+    private void givenSetIfAbsentReturns(Boolean result) {
+        givenValueOperations();
+        given(valueOperations.setIfAbsent(COOLDOWN_KEY, "1", COOLDOWN_TTL)).willReturn(result);
     }
 }

@@ -1,7 +1,9 @@
 package com.harucut.frame.service;
 
+import com.harucut.support.FrameFixtures;
 import com.harucut.support.UserFixtures;
 import com.harucut.workspace.entity.Workspace;
+import com.harucut.workspace.enums.WorkspaceRole;
 import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.WorkspaceService;
 import com.harucut.common.exception.BusinessException;
@@ -36,6 +38,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
@@ -43,6 +46,7 @@ import static org.mockito.BDDMockito.inOrder;
 import static org.mockito.BDDMockito.never;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.times;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("FrameService")
@@ -86,6 +90,8 @@ class FrameServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(frameComponentAssembler.toFrameResponses(any())).thenAnswer(invocation -> invocation.<List<Frame>>getArgument(0).stream()
+                .map(frameComponentAssembler::toFrameResponse).toList());
         frameService = new FrameService(frameRepository, workspaceRepository, userRepository,
                 frameComponentAssembler, frameSubscriptionPolicy, workspaceService, frameVersionCleaner, frameDraftCleaner,
                 transactionManager);
@@ -124,8 +130,7 @@ class FrameServiceTest {
         @Test
         @DisplayName("조직 공간 프레임은 개인 요금제 한도를 보지 않고 공간 상한만 본다")
         void organizationFrameSkipsPersonalPlan() {
-            FrameCreateRequest request = new FrameCreateRequest("제목", null, "uploads/p.png", FrameType.CLASSIC,
-                    null, null, COLOR, null, null, null, "WsOrg");
+            FrameCreateRequest request = FrameFixtures.classic("제목", "uploads/p.png", "WsOrg");
             Frame frame = ownedFrame(CREATED);
             Workspace org = Workspace.organization("웨딩팀");
             ReflectionTestUtils.setField(org, "id", 88L);
@@ -430,6 +435,93 @@ class FrameServiceTest {
         }
     }
 
+    @Nested
+    @DisplayName("조직 공간 프레임 — 역할로만 판정하고 개인 요금제는 보지 않는다")
+    class OrganizationFrames {
+
+        private Frame frame;
+        private Workspace org;
+
+        @BeforeEach
+        void organizationFrame() {
+            // 만든 사람은 다른 멤버다 — 조직 공간에서는 소유자가 아니라 역할이 관문이다
+            frame = othersFrame();
+            frame.assignWorkspace(88L);
+            org = Workspace.organization("웨딩팀");
+            ReflectionTestUtils.setField(org, "id", 88L);
+            given(frameRepository.findById(FRAME_ID)).willReturn(Optional.of(frame));
+            given(workspaceService.organization(88L)).willReturn(Optional.of(org));
+        }
+
+        @Test
+        @DisplayName("읽기는 멤버 누구나(ALL) — 보관 기간·소프트 캡 판정 없이 그 프레임을 내준다")
+        void readableByAnyMember() {
+            assertThat(frameService.getReadableFrame(user, FRAME_ID)).isSameAs(frame);
+            assertThat(frameService.getComposableFrame(user, FRAME_ID)).isSameAs(frame);
+
+            then(workspaceService).should(times(2)).requireRole(88L, 1L, WorkspaceRole.ALL);
+            then(frameSubscriptionPolicy).shouldHaveNoInteractions();
+            then(frameRepository).should(never()).countPersonalByUserCreatedAfter(any(), any());
+        }
+
+        @Test
+        @DisplayName("고치기 관문은 편집 역할(DESIGNERS) — 통과하면 그 프레임을 내주고 개인 요금제는 보지 않는다")
+        void editableByDesigners() {
+            assertThat(frameService.getEditableFrame(user, FRAME_ID)).isSameAs(frame);
+
+            then(workspaceService).should().requireRole(88L, 1L, WorkspaceRole.DESIGNERS);
+            then(frameSubscriptionPolicy).shouldHaveNoInteractions();
+        }
+
+        @Test
+        @DisplayName("역할이 모자라면 그 거절(403 GEN-021)이 그대로 나가고 삭제는 일어나지 않는다")
+        void roleRejectionPropagates() {
+            given(userRepository.getByPublicId(PUBLIC_ID)).willReturn(user);
+            given(workspaceService.requireRole(88L, 1L, WorkspaceRole.DESIGNERS))
+                    .willThrow(new BusinessException(GlobalErrorCode.FORBIDDEN));
+
+            assertThatThrownBy(() -> frameService.deleteFrame(PUBLIC_ID, FRAME_ID))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(GlobalErrorCode.FORBIDDEN);
+            then(frameRepository).should(never()).delete(any(Frame.class));
+            then(frameComponentAssembler).shouldHaveNoInteractions();
+        }
+    }
+
+    @Nested
+    @DisplayName("개인 프레임 관문이 내주는 것")
+    class PersonalGates {
+
+        @Test
+        @DisplayName("읽기·고치기 관문을 통과하면 그 프레임 엔티티를 내준다 — 보관 기간 판정에는 그 프레임의 생성 시각을 넘긴다")
+        void gatesReturnTheFrame() {
+            Frame frame = ownedFrame(CREATED);
+            given(frameRepository.findById(FRAME_ID)).willReturn(Optional.of(frame));
+            given(workspaceService.organization(null)).willReturn(Optional.empty());
+            given(frameSubscriptionPolicy.resolveFrameRetentionCap(1L)).willReturn(null);
+
+            assertThat(frameService.getReadableFrame(user, FRAME_ID)).isSameAs(frame);
+            assertThat(frameService.getEditableFrame(user, FRAME_ID)).isSameAs(frame);
+
+            then(frameSubscriptionPolicy).should(times(2)).assertHistoryAccessible(1L, CREATED);
+            then(workspaceService).should(never()).requireRole(any(Long.class), any(), any());
+        }
+
+        @Test
+        @DisplayName("공간을 지정한 생성에서 잠금 조회에 사용자가 없으면 GEN-031 이고 역할 확인·조립까지 가지 않는다")
+        void lockedUserMissing() {
+            given(userRepository.lockByPublicId(PUBLIC_ID)).willReturn(Optional.empty());
+
+            assertThatThrownBy(() -> frameService.createFrame(PUBLIC_ID, FrameFixtures.classic("제목", "uploads/p.png", "WsOrg")))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(GlobalErrorCode.NOT_FOUND);
+
+            then(workspaceRepository).should().lockByPublicId("WsOrg");
+            then(workspaceService).shouldHaveNoInteractions();
+            then(frameComponentAssembler).shouldHaveNoInteractions();
+        }
+    }
+
     // ── fixtures ──────────────────────────────
 
     private Frame ownedFrame(LocalDateTime createdAt) {
@@ -454,8 +546,7 @@ class FrameServiceTest {
     }
 
     private static FrameCreateRequest request() {
-        return new FrameCreateRequest("제목", null, "uploads/p.png", FrameType.CLASSIC, null, null,
-                COLOR, null, null);
+        return FrameFixtures.classic("제목", "uploads/p.png");
     }
 
     private static FrameResponse response(Long frameId) {

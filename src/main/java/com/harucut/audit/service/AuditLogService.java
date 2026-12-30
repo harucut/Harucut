@@ -5,6 +5,7 @@ import com.harucut.audit.entity.AuditLog;
 import com.harucut.audit.repository.AuditLogRepository;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
+import com.harucut.common.utils.Times;
 import com.harucut.event.entity.Event;
 import com.harucut.event.repository.EventRepository;
 import com.harucut.user.entity.User;
@@ -65,7 +66,7 @@ public class AuditLogService {
         List<AuditLog> shown = more ? rows.subList(0, PAGE_SIZE) : rows;
         Map<Long, String> names = userRepository.findAllById(shown.stream().map(AuditLog::getActorUserId)
                         .filter(Objects::nonNull).distinct().toList()).stream()
-                .collect(Collectors.toMap(User::getId, User::getUsername, (a, b) -> a));
+                .collect(Collectors.toMap(User::getId, User::getUsername));
         Map<Long, String> events = eventRepository.findAllById(shown.stream().map(AuditLog::getEventId)
                         .filter(Objects::nonNull).distinct().toList()).stream()
                 .collect(Collectors.toMap(Event::getId, Event::getPublicId));
@@ -74,7 +75,7 @@ public class AuditLogService {
                         row.getActorUserId() == null ? null : names.get(row.getActorUserId()),
                         row.getEventId() == null ? null : events.get(row.getEventId()),
                         row.getTargetType(), row.getTargetId(), row.getDetail(),
-                        row.getCreatedAt().atZone(clock.getZone()).toOffsetDateTime()))
+                        Times.offset(row.getCreatedAt(), clock)))
                 .toList();
         return new AuditLogPage(items, more ? Long.toString(shown.getLast().getId()) : null);
     }

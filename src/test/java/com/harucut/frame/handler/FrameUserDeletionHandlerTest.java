@@ -16,11 +16,15 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import org.springframework.test.util.ReflectionTestUtils;
+import java.util.Optional;
 
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.anyList;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("FrameUserDeletionHandler")
@@ -65,15 +69,15 @@ class FrameUserDeletionHandlerTest {
 
         handler.handleUserDeletion(1L);
 
-        then(frameRepository).should(org.mockito.Mockito.never()).deleteByIdIn(org.mockito.ArgumentMatchers.anyList());
+        then(frameRepository).should(never()).deleteByIdIn(anyList());
     }
 
     @Test
     @DisplayName("개인 공간의 프레임만 지운다 — 컴포넌트를 먼저, 프레임을 나중에(FK)")
     void deletesPersonalFramesComponentsFirst() {
         Workspace personal = Workspace.personal(1L);
-        org.springframework.test.util.ReflectionTestUtils.setField(personal, "id", 10L);
-        given(workspaceRepository.findByPersonalOwnerUserId(1L)).willReturn(java.util.Optional.of(personal));
+        ReflectionTestUtils.setField(personal, "id", 10L);
+        given(workspaceRepository.findByPersonalOwnerUserId(1L)).willReturn(Optional.of(personal));
         Frame frame = mock(Frame.class);
         given(frame.getId()).willReturn(7L);
         given(frameRepository.findPersonalWithComponents(1L, 10L)).willReturn(List.of(frame));

@@ -1,5 +1,12 @@
 package com.harucut.notice.service;
 
+import java.util.List;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.PageImpl;
+import com.harucut.notice.dto.NoticeAdminResponse;
+import com.harucut.common.response.PageResponse;
+import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.support.FixedClockConfig;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.notice.dto.CreateNoticeRequest;
@@ -7,20 +14,17 @@ import com.harucut.notice.dto.UpdateNoticeRequest;
 import com.harucut.notice.entity.Notice;
 import com.harucut.notice.exception.NoticeErrorCode;
 import com.harucut.notice.repository.NoticeRepository;
-import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.BDDMockito;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,7 +37,6 @@ import static org.mockito.Mockito.never;
 @ExtendWith(MockitoExtension.class)
 class NoticeAdminServiceTest {
 
-    private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 4, 15, 30);
     private static final Clock FIXED_CLOCK = FixedClockConfig.at(NOW);
 
@@ -181,6 +184,44 @@ class NoticeAdminServiceTest {
 
             assertThat(notice.isPublished()).isFalse();
             assertThat(notice.getPublishedAt()).isNull();
+        }
+    }
+
+    @Nested
+    @DisplayName("listAllNotice")
+    class ListAllNotice {
+
+        @Test
+        @DisplayName("삭제되지 않은 공지를 요청한 쪽수로 조회해, 초안·게시 여부와 식별자를 실은 관리자 응답으로 바꾼다")
+        void mapsToAdminResponse() {
+            Notice draft = new Notice("초안", "초안 본문", true);
+            ReflectionTestUtils.setField(draft, "id", 5L);
+            Notice published = new Notice("게시됨", "본문", false);
+            ReflectionTestUtils.setField(published, "id", 4L);
+            published.publish(NOW);
+            given(noticeRepository.findByDeletedAtIsNullOrderByCreatedAtDesc(PageRequest.of(1, 2)))
+                    .willReturn(new PageImpl<>(List.of(draft, published), PageRequest.of(1, 2), 4));
+
+            PageResponse<NoticeAdminResponse> page = noticeAdminService.listAllNotice(1, 2);
+
+            assertThat(page.content()).containsExactly(
+                    new NoticeAdminResponse(5L, draft.getPublicId(), "초안", "초안 본문", true, false, null),
+                    new NoticeAdminResponse(4L, published.getPublicId(), "게시됨", "본문", false, true, NOW));
+            assertThat(page.totalElements()).isEqualTo(4);
+            assertThat(page.totalPages()).isEqualTo(2);
+            assertThat(page.number()).isEqualTo(1);
+            assertThat(page.size()).isEqualTo(2);
+        }
+
+        @Test
+        @DisplayName("page 가 음수거나 size 가 1 미만이면 GEN-002 를 던지고 조회하지 않는다")
+        void rejectsBadPaging() {
+            assertThatThrownBy(() -> noticeAdminService.listAllNotice(-1, 10))
+                    .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+            assertThatThrownBy(() -> noticeAdminService.listAllNotice(0, 0))
+                    .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+
+            then(noticeRepository).shouldHaveNoInteractions();
         }
     }
 }

@@ -33,9 +33,6 @@ public class Participant extends BaseEntity {
     @Column(name = "booth_device_id")
     private Long boothDeviceId;
 
-    @Column(name = "linked_user_id")
-    private Long linkedUserId;
-
     private Participant(Long eventId, ParticipantChannel channel, Long boothDeviceId) {
         this.publicId = PublicIds.generate();
         this.eventId = eventId;

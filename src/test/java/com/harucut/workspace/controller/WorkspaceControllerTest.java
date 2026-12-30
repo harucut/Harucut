@@ -16,6 +16,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
@@ -23,6 +24,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
 
 @SecuredWebMvcTest(WorkspaceController.class)
 @DisplayName("WorkspaceController")
@@ -52,6 +54,43 @@ class WorkspaceControllerTest extends SecurityBeansMockSupport {
                 .hasPathSatisfying("$.data[0].type", v -> assertThat(v).isEqualTo("PERSONAL"))
                 .hasPathSatisfying("$.data[0].role", v -> assertThat(v).isEqualTo("OWNER"))
                 .hasPathSatisfying("$.data[0].kind", v -> assertThat(v).isEqualTo("HOST"));
+    }
+
+    @Test
+    @DisplayName("조직 공간 만들기는 201 이고 이름을 넘긴다 — 만든 사람이 OWNER 인 조직 공간이 돌아온다")
+    void createsOrganization() {
+        given(workspaceService.createOrganization(PUBLIC_ID, "하루컷 웨딩팀")).willReturn(
+                new WorkspaceResponse("Ws9zY8xW7vU6", WorkspaceType.ORGANIZATION, "하루컷 웨딩팀", WorkspaceRole.OWNER, WorkspaceKind.HOST));
+
+        assertThat(mockMvc.post().uri("/api/auth/workspaces").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"하루컷 웨딩팀\"}").cookie(cookie()))
+                .hasStatus(HttpStatus.CREATED)
+                .bodyJson()
+                .hasPathSatisfying("$.data.workspaceId", v -> assertThat(v).isEqualTo("Ws9zY8xW7vU6"))
+                .hasPathSatisfying("$.data.type", v -> assertThat(v).isEqualTo("ORGANIZATION"))
+                .hasPathSatisfying("$.data.name", v -> assertThat(v).isEqualTo("하루컷 웨딩팀"))
+                .hasPathSatisfying("$.data.role", v -> assertThat(v).isEqualTo("OWNER"));
+    }
+
+    @Test
+    @DisplayName("공간 이름이 비었거나 100자를 넘으면 400 GEN-003 — 100자까지는 받는다")
+    void organizationNameValidation() {
+        assertThat(mockMvc.post().uri("/api/auth/workspaces").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\" \"}").cookie(cookie()))
+                .hasStatus(HttpStatus.BAD_REQUEST)
+                .bodyJson()
+                .hasPathSatisfying("$.code", v -> assertThat(v).isEqualTo("GEN-003"))
+                .hasPathSatisfying("$.data[0].field", v -> assertThat(v).isEqualTo("name"));
+        assertThat(mockMvc.post().uri("/api/auth/workspaces").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"" + "가".repeat(101) + "\"}").cookie(cookie()))
+                .hasStatus(HttpStatus.BAD_REQUEST);
+        then(workspaceService).shouldHaveNoInteractions();
+
+        given(workspaceService.createOrganization(PUBLIC_ID, "가".repeat(100))).willReturn(
+                new WorkspaceResponse("Ws9zY8xW7vU6", WorkspaceType.ORGANIZATION, "가".repeat(100), WorkspaceRole.OWNER, WorkspaceKind.HOST));
+        assertThat(mockMvc.post().uri("/api/auth/workspaces").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"" + "가".repeat(100) + "\"}").cookie(cookie()))
+                .hasStatus(HttpStatus.CREATED);
     }
 
     @Test

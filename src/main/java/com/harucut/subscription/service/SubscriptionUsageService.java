@@ -1,9 +1,8 @@
 package com.harucut.subscription.service;
 
-import com.harucut.common.exception.BusinessException;
-import com.harucut.common.exception.GlobalErrorCode;
 import com.harucut.frame.repository.FrameRepository;
 import com.harucut.subscription.dto.SubscriptionUsageResponse;
+import com.harucut.subscription.entity.UserSubscription;
 import com.harucut.subscription.enums.PlanTier;
 import com.harucut.subscription.repository.UserSubscriptionRepository;
 import com.harucut.user.entity.User;
@@ -27,12 +26,10 @@ public class SubscriptionUsageService {
     private final Clock clock;
 
     public SubscriptionUsageResponse getUsage(String publicId) {
-        User user = userRepository.findByPublicId(publicId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "User not found."));
+        User user = userRepository.getByPublicId(publicId);
 
-        PlanTier effectiveTier = userSubscriptionRepository.findByUserId(user.getId())
-                .map(subscription -> subscription.effectiveTier(LocalDateTime.now(clock)))
-                .orElse(PlanTier.BASIC);
+        PlanTier effectiveTier = UserSubscription.effectiveTierOf(
+                userSubscriptionRepository.findByUserId(user.getId()), LocalDateTime.now(clock));
 
         int usedCount = (int) frameRepository.countPersonalByUserId(user.getId());
 

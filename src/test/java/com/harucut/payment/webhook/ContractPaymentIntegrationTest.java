@@ -10,6 +10,7 @@ import com.harucut.entitlement.enums.EvidenceKind;
 import com.harucut.entitlement.repository.ContractRepository;
 import com.harucut.entitlement.service.ContractService;
 import com.harucut.payment.controller.ContractPaymentAdminController;
+import com.harucut.support.CommitsRows;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
 import com.harucut.workspace.dto.WorkspaceResponse;
@@ -39,6 +40,7 @@ import static org.mockito.BDDMockito.given;
 /*
  * P2B-7 — 웹훅 수신 기록·결제 확인을 실제 JPA 로 본다(ADR-0008 §8). PortOne 조회만 대역이다(실연동 미확인).
  */
+@CommitsRows
 @SpringBootTest(properties = {"payment.portone.store-id=store-1"})
 @ActiveProfiles("test")
 @Transactional
@@ -140,5 +142,12 @@ class ContractPaymentIntegrationTest {
                 OffsetDateTime.now().minusDays(1), OffsetDateTime.now().plusDays(10),
                 paymentId == null ? null : new EntitlementDtos.Evidence(EvidenceKind.PORTONE, paymentId),
                 new EntitlementDtos.Terms(10, null, null, null, Set.of()));
+    }
+
+    @Test
+    @DisplayName("관리자 재확인: 없는 계약은 GEN-031")
+    void adminVerifyUnknownContract() {
+        assertThatThrownBy(() -> adminController.verifyPayment("no-such-contract"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(GlobalErrorCode.NOT_FOUND));
     }
 }

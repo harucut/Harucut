@@ -15,7 +15,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,7 +28,6 @@ import static org.mockito.BDDMockito.willThrow;
 class SubscriptionExpirationSchedulerTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 18, 2, 30);
-    private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
     private static final LocalDateTime BASE = LocalDate.of(2026, 8, 18).atStartOfDay();
 
     @Mock

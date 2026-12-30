@@ -113,8 +113,6 @@ public class TermsService {
     }
 
     private Long getUserId(String publicId) {
-        return userRepository.findByPublicId(publicId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "User not found."))
-                .getId();
+        return userRepository.getByPublicId(publicId).getId();
     }
 }

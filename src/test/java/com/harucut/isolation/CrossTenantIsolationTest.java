@@ -1,5 +1,6 @@
 package com.harucut.isolation;
 
+import com.harucut.support.EventSetup;
 import com.harucut.support.ComposeFixtures;
 import com.harucut.support.FrameFixtures;
 import com.harucut.support.EventFixtures;
@@ -12,7 +13,6 @@ import com.harucut.booth.service.BoothDeviceService;
 import com.harucut.draft.dto.DraftCreateRequest;
 import com.harucut.draft.dto.DraftResponse;
 import com.harucut.draft.service.FrameDraftService;
-import com.harucut.entitlement.repository.EntitlementRepository;
 import com.harucut.event.dto.EventResponse;
 import com.harucut.event.entity.Event;
 import com.harucut.event.enums.OperationPermission;
@@ -43,15 +43,12 @@ import com.harucut.storage.dto.StoredObject;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.service.S3Deleter;
 import com.harucut.storage.util.S3Keys;
-import com.harucut.support.TestEntitlements;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
 import com.harucut.workspace.dto.MemberDtos;
-import com.harucut.workspace.dto.WorkspaceResponse;
 import com.harucut.workspace.entity.WorkspaceMembership;
 import com.harucut.workspace.enums.WorkspaceRole;
 import com.harucut.workspace.repository.WorkspaceMembershipRepository;
-import com.harucut.workspace.repository.WorkspaceRepository;
 import com.harucut.workspace.service.MembershipService;
 import com.harucut.workspace.service.WorkspaceService;
 import jakarta.persistence.EntityManager;
@@ -73,6 +70,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -105,15 +103,14 @@ class CrossTenantIsolationTest {
     // B 만 아는 값 — 거절 응답에도 나오면 안 된다
     private static final List<String> B_SECRETS = List.of("B사비밀공간", "B사비밀행사", "B사비밀프로젝트", "victim@b.com", "B사비밀프레임");
 
+    @Autowired private EventSetup eventSetup;
     @Autowired private MockMvcTester mvc;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JwtTokenService jwtTokenService;
     @Autowired private UserRepository userRepository;
     @Autowired private WorkspaceService workspaceService;
-    @Autowired private WorkspaceRepository workspaceRepository;
     @Autowired private WorkspaceMembershipRepository membershipRepository;
     @Autowired private MembershipService membershipService;
-    @Autowired private EntitlementRepository entitlementRepository;
     @Autowired private ProjectService projectService;
     @Autowired private EventService eventService;
     @Autowired private EventRepository eventRepository;
@@ -149,23 +146,23 @@ class CrossTenantIsolationTest {
                 .willReturn(new PresignedPut("https://s3/put", Map.of(), Instant.now().plusSeconds(600)));
         given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
         given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/get");
-        given(fileStorageService.generatePresignedDownloadUrl(anyString(), anyString(), any())).willReturn("https://s3/zip");
+        given(fileStorageService.shortGetUrl(anyString())).willReturn("https://s3/get");
+        given(fileStorageService.shortDownloadUrl(anyString(), anyString())).willReturn("https://s3/zip");
+        given(fileStorageService.shortTtl()).willReturn(Duration.ofMinutes(5));
         given(fileStorageService.head(anyString())).willReturn(Optional.of(new StoredObject(100, "image/png")));
 
         // 고객 A — 자기 공간에서는 모든 권한이 있는 OWNER(이용권 포함)
         intruder = userRepository.save(User.localUser("intruder@a.com", "e", "A사 오너"));
-        WorkspaceResponse a = workspaceService.createOrganization(intruder.getPublicId(), "A사");
+        EventSetup.Org a = eventSetup.organization(intruder, "A사");
         intruderWorkspace = a.workspaceId();
-        TestEntitlements.grant(entitlementRepository, workspaceRepository.findByPublicId(a.workspaceId()).orElseThrow().getId());
         intruderEvent = eventService.create(intruder.getPublicId(), a.workspaceId(),
                 EventFixtures.settings("A사 행사", "a-event"));
         intruderProject = projectService.create(intruder.getPublicId(), a.workspaceId(), new ProjectDtos.CreateRequest("A사 프로젝트", null)).projectId();
 
         // 고객 B — 공간·프로젝트·행사·멤버·권한·초대·부스·사진·묶음, 그리고 개인 자원(프레임·초안·미디어·합성·자산)
         victim = userRepository.save(User.localUser("victim@b.com", "e", "B사 오너"));
-        WorkspaceResponse b = workspaceService.createOrganization(victim.getPublicId(), "B사비밀공간");
-        Long bWorkspaceId = workspaceRepository.findByPublicId(b.workspaceId()).orElseThrow().getId();
-        TestEntitlements.grant(entitlementRepository, bWorkspaceId);
+        EventSetup.Org b = eventSetup.organization(victim, "B사비밀공간");
+        Long bWorkspaceId = b.id();
         ProjectDtos.Project project = projectService.create(victim.getPublicId(), b.workspaceId(),
                 new ProjectDtos.CreateRequest("B사비밀프로젝트", null));
         EventResponse created = eventService.create(victim.getPublicId(), b.workspaceId(),
@@ -187,7 +184,7 @@ class CrossTenantIsolationTest {
         int versionNo = frameVersionService.publish(victim.getPublicId(), frameId).versionNo();
         DraftResponse draft = frameDraftService.create(victim.getPublicId(),
                 new DraftCreateRequest(null, null, objectMapper.valueToTree(Map.of("title", "B사비밀프레임", "layers", List.of())), null));
-        UserMedia media = userMediaRepository.save(UserMedia.of(victim, S3Keys.userRoot(victim.getPublicId()) + "media/1.jpg", "B사비밀프레임"));
+        UserMedia media = userMediaRepository.save(UserMedia.of(victim, S3Keys.userRoot(victim.getPublicId()) + "media/1.jpg", null, "B사비밀프레임"));
         ComposeJob personalJob = composeJobRepository.save(ComposeJob.create(victim, frameId, "b-personal", List.of("a", "b", "c", "d"), spec()));
         Asset asset = assetRepository.save(Asset.pendingUpload(Asset.newPublicId(), workspaceService.personalWorkspaceOf(victim.getId()).getId(),
                 AssetPurpose.FRAME_ASSET, S3Keys.userRoot(victim.getPublicId()) + "assets/1.png", "image/png", 100, victim.getId()));
@@ -362,7 +359,7 @@ class CrossTenantIsolationTest {
         Participant participant = participantRepository.save(Participant.byod(event.getId()));
         ComposeJob job = composeJobRepository.save(ComposeJob.forParticipant(participant.getId(), "uploads/events/b/", 1L, "b-photo",
                 List.of("a", "b", "c", "d"), spec(), event.getId(), null, null, 41L));
-        composeJobRepository.markDone(job.getId(), "uploads/events/b/results/1.jpg", ComposeStatus.PENDING, ComposeStatus.DONE);
+        composeJobRepository.markDone(job.getId(), "uploads/events/b/results/1.jpg", null, null, ComposeStatus.PENDING, ComposeStatus.DONE);
         return job;
     }
 

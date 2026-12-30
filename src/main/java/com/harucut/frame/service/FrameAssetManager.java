@@ -7,6 +7,7 @@ import com.harucut.storage.util.S3Keys;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.util.Collection;
 
 // 프레임이 참조하는 S3 자산의 경계 담당: 저장 전 key 정규화, 응답 시 presign, 커밋 후 삭제 예약.
@@ -16,7 +17,7 @@ import java.util.Collection;
 @RequiredArgsConstructor
 public class FrameAssetManager {
 
-    private static final java.time.Duration IN_USE_RETENTION = java.time.Duration.ofHours(2);
+    private static final Duration IN_USE_RETENTION = Duration.ofHours(2);
 
     private final FileStorageService fileStorageService;
     private final S3Deleter s3Deleter;

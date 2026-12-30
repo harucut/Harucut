@@ -85,7 +85,7 @@
    현재 경험 버전의 필수 항목을 모두 같은 version 으로 AGREED 해야 ACTIVE. 선택 항목 거부는 막지 않는다.
 4. `POST /api/participant/events/{eventId}/capture-runs` → `{ captureRunId, experienceVersionId, stateVersion, expiresAt }`.
    ACTIVE 세션만. 서버가 현재 경험 버전을 부여한다(참가자가 고르지 않는다). 회차 기본 30분.
-5. `GET /api/participant/events/{eventId}/frame-versions/{frameVersionId}?captureRunId=` — 그 회차의 경험 버전이 제공한 프레임만.
+5. `GET /api/participant/events/{eventId}/frame-versions/{frameVersionId}?captureRunId=` — 그 회차의 경험 버전이 제공한 프레임만. (FE 가 쓰지 않아 2026-12-30 에 뺐다 — 행사 응답에 담긴 프레임을 쓴다)
 6. `POST /api/participant/events/{eventId}/upload-intents` `{ captureRunId, slotIndex(0~3), contentType(JPEG·PNG), fileSize }`
    → `{ assetId, uploadUrl, method, headers, expiresAt }`. purpose 는 항상 CAPTURE_INPUT. PUT TTL 10분.
    조건부 PUT 스위치(`storage.upload.conditional-put`)를 P1 과 똑같이 따른다 — 꺼지면 headers 에 If-None-Match 가 없다.
@@ -97,7 +97,7 @@
    - 멱등 scope 는 `P:{participantId}`. 같은 키 재요청은 기존 job 을 돌려주고 **새 resultToken 을 하나 더 발급**한다
      (원문을 저장하지 않으므로 이전 것을 다시 보여줄 수 없다. 이전 토큰도 계속 유효).
    - 지문이 다르면 409 `MEDIA-001`.
-9. `GET /api/participant/compose-jobs/{jobId}` — 본인 job 만.
+9. `GET /api/participant/compose-jobs/{jobId}` — 본인 job 만. (FE 가 쓰지 않아 2026-12-30 에 뺐다 — 진행은 결과 토큰으로 본다)
 10. `GET /api/participant/events/{eventId}/results` — BYOD 세션의 이 행사 내 본인 결과 목록. **부스 세션은 403**(공용 기기에 이전 목록 금지).
 11. `GET /api/participant/session` — 새로고침·재방문 때 세션 복원. 무효·만료는 401 `PART-001`.
     → `{ participantId, eventId, eventSlug, channel, status, expiresAt, pendingConsents: [{code, version}], activeCaptureRun?: {captureRunId, stateVersion, expiresAt} }`
@@ -160,6 +160,7 @@ R5 17절 「멱등 scope·User FK의 호환 이관」 순서를 따른다:
 | PART-003 | 409 | 회차가 활성 상태가 아니다(종료·만료·다른 참가자) |
 | PART-004 | 403 | 이 회차에 제공되지 않은 프레임 |
 | PART-005 | 409 | 쓸 수 없는 원본(미검증·다른 회차·이미 다른 job 에 귀속) |
+| PART-009 | 409 | 이 회차에 이미 진행 중이거나 완료된 합성이 있다. `data.jobId`·`data.status` (2026-12-30 추가 — 실패했거나 지워진 작업은 세지 않는다) |
 | PART-006 | 403 | 부스 세션에서 허용되지 않는 동작(결과 목록 등) |
 | BOOTH-001 | 400 | 연결 코드가 틀렸거나 만료 |
 | BOOTH-002 | 410 | 실패 한도로 닫힌 연결 — 운영자 재발급 필요 |
@@ -218,8 +219,8 @@ R5 17절 「멱등 scope·User FK의 호환 이관」 순서를 따른다:
   열린 거래끼리는 lookup 이 겹치지 않게 발급한다. 실패 횟수는 요청이 실패해도 남는다(롤백하지 않는다).
 - `booth_pairing` 은 `code_hash` 대신 `lookup char(4)` + `secret_hash char(64)`.
 - `GET /api/booth/capture-runs/current` 응답에 **resultToken 을 싣지 않는다** — 결과 토큰은 해시로만 저장해 다시 보여 줄 수 없고,
-  폴링마다 발급하면 토큰 행이 쌓인다. 부스는 합성 접수 응답의 resultToken 을 쓴다. 다시 필요하면
-  `POST /api/booth/capture-runs/{id}/result-access { stateVersion }` 로 명시적으로 새로 발급한다.
+  폴링마다 발급하면 토큰 행이 쌓인다. 부스는 합성 접수 응답의 resultToken 을 쓴다. 다시 필요하면 같은 멱등키로 다시 접수한다
+  (`POST /api/booth/capture-runs/{id}/result-access` 는 FE 가 쓰지 않아 2026-12-30 에 뺐다).
 - 활성 회차가 없으면 current 는 200 이고 `data` 가 없다. close 응답은 `{ captureRunId, stateVersion(+1), status }`.
 - 회수는 토큰 삭제·열린 코드 닫기·진행 중 회차 종료·그 기기로 만든 참가자 세션 회수까지 한다. 회수한 기기는 다시 연결하지 않는다.
 - 닫지 않고 시간만 지난 부스 회차는 다음 회차를 시작할 때 EXPIRED 로 비운다.

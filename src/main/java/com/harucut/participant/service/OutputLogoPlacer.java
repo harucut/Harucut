@@ -44,7 +44,7 @@ public class OutputLogoPlacer {
 
     private Optional<Asset> logo(Long experienceVersionId) {
         PageTheme theme = experienceVersionRepository.findById(experienceVersionId)
-                .map(version -> objectMapper.readValue(version.getSettingsJson(), EventExperienceDocument.class).theme())
+                .map(version -> EventExperienceDocument.of(version, objectMapper).theme())
                 .orElse(null);
         if (theme == null || theme.branding() == null || !ORGANIZER_LOGO.equals(theme.branding().outputLogo())
                 || theme.logoAssetId() == null) {
@@ -74,11 +74,15 @@ public class OutputLogoPlacer {
         int w = Math.max(1, (int) Math.round(width));
         int h = Math.max(1, (int) Math.round(height));
         int margin = (int) Math.round(canvasWidth * MARGIN_RATIO);
+        return withTopLayer(spec, logo.getS3Key(), canvasWidth - margin - w, canvasHeight - margin - h, w, h);
+    }
+
+    // 지금 있는 레이어들 위에 이미지 하나 — 준 크기 그대로(scale 1, 회전 없음, 불투명). 자유 문구(ParticipantComposeService)도 이것으로 얹는다
+    static ComposeSpec withTopLayer(ComposeSpec spec, String key, int x, int y, int width, int height) {
         int top = spec.layers().stream().mapToInt(ComposeSpec.Layer::zIndex).max().orElse(0) + 1;
         List<ComposeSpec.Layer> layers = new ArrayList<>(spec.layers());
-        layers.add(new ComposeSpec.Layer(logo.getS3Key(), canvasWidth - margin - w, canvasHeight - margin - h, w, h,
-                1.0, 0, top, 1.0));
-        return new ComposeSpec(canvasWidth, canvasHeight, spec.background(), spec.slots(), spec.cellCutouts(), layers,
+        layers.add(new ComposeSpec.Layer(key, x, y, width, height, 1.0, 0, top, 1.0));
+        return new ComposeSpec(spec.canvasWidth(), spec.canvasHeight(), spec.background(), spec.slots(), spec.cellCutouts(), layers,
                 spec.cells());
     }
 }

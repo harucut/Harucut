@@ -1,5 +1,10 @@
 package com.harucut.payment.service;
 
+import java.util.Map;
+import com.harucut.subscription.exception.SubscriptionErrorCode;
+import com.harucut.subscription.enums.SubscriptionStatus;
+import com.harucut.subscription.enums.SubscriptionSource;
+import com.harucut.support.SubscriptionFixtures;
 import com.harucut.support.FixedClockConfig;
 import com.harucut.common.exception.BusinessException;
 import com.harucut.common.exception.GlobalErrorCode;
@@ -32,10 +37,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Optional;
 
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
@@ -53,7 +56,6 @@ class PaymentServiceTest {
     private static final Long USER_ID = 1L;
     private static final String IDEM_KEY = "idem-1";
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 18, 10, 0);
-    private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
 
     @Mock
     private PaymentGateway paymentGateway;
@@ -129,8 +131,7 @@ class PaymentServiceTest {
         void expiredPaidDoesNotBlock() {
             givenUser();
             givenNoExistingOrder();
-            UserSubscription expired = UserSubscription.createBasic(USER_ID);
-            expired.activatePaid(PlanTier.PLUS, NOW.minusMonths(2), NOW.minusMonths(1));
+            UserSubscription expired = SubscriptionFixtures.paid(USER_ID, PlanTier.PLUS, NOW.minusMonths(2), NOW.minusMonths(1));
             given(userSubscriptionRepository.findByUserId(USER_ID)).willReturn(Optional.of(expired));
             givenIssueSucceeds();
             givenOrderCreated();
@@ -339,8 +340,7 @@ class PaymentServiceTest {
     }
 
     private void givenUser() {
-        User user = UserFixtures.localUser("payer@harucut.com", "encoded");
-        ReflectionTestUtils.setField(user, "id", USER_ID);
+        User user = UserFixtures.withId(UserFixtures.localUser("payer@harucut.com", "encoded"), USER_ID);
         given(userRepository.findByPublicId(PUBLIC_ID)).willReturn(Optional.of(user));
     }
 
@@ -381,9 +381,7 @@ class PaymentServiceTest {
     }
 
     private UserSubscription activePlusSubscription() {
-        UserSubscription subscription = UserSubscription.createBasic(USER_ID);
-        subscription.activatePaid(PlanTier.PLUS, NOW, NOW.plusMonths(1));
-        return subscription;
+        return SubscriptionFixtures.paid(USER_ID, PlanTier.PLUS, NOW, NOW.plusMonths(1));
     }
 
     private PaymentOrder order(Long userId, PlanTier tier) {
@@ -396,5 +394,39 @@ class PaymentServiceTest {
 
     private SubscribeRequest request(PlanTier tier) {
         return new SubscribeRequest(tier, "auth-1", IDEM_KEY);
+    }
+
+    @Test
+    @DisplayName("청구하는 사이 스토어로 구독했으면 결제는 기록된 채 409 SUBS-009(data.source) — 구독 응답을 돌려주지 않는다")
+    void supersededByStoreIsSubs009() {
+        givenUser();
+        givenNoExistingOrder();
+        givenBasicSubscription();
+        givenIssueSucceeds();
+        givenOrderCreated();
+        givenChargeSucceeds();
+        givenApplyReturns(ChargeApplyResult.superseded(SubscriptionFixtures.store(USER_ID, SubscriptionSource.APP_STORE, PlanTier.PLUS,
+                SubscriptionStatus.ACTIVE, NOW, NOW.plusMonths(1), true)));
+
+        assertThatThrownBy(() -> service.subscribe(PUBLIC_ID, request()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo(SubscriptionErrorCode.SUBSCRIBED_ELSEWHERE);
+                    assertThat(e.getData()).isEqualTo(Map.of("source", SubscriptionSource.APP_STORE));
+                });
+    }
+
+    @Test
+    @DisplayName("PAID 키 재전송인데 구독 행이 없으면(탈퇴 등) 404 SUBS-004 — PG 를 부르지 않는다")
+    void paidReplayWithoutSubscriptionRow() {
+        givenUser();
+        PaymentOrder order = order(USER_ID, PlanTier.PLUS);
+        order.markPaid();
+        givenExistingOrder(order);
+        given(userSubscriptionRepository.findByUserId(USER_ID)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.subscribe(PUBLIC_ID, request()))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(SubscriptionErrorCode.NO_ACTIVE_SUBSCRIPTION));
+        then(paymentGateway).shouldHaveNoInteractions();
     }
 }

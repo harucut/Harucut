@@ -1,6 +1,6 @@
 package com.harucut.event.theme;
 
-import com.harucut.support.FrameFixtures;
+import com.harucut.support.EventSetup;
 import com.harucut.support.EventFixtures;
 import com.harucut.asset.entity.Asset;
 import com.harucut.asset.enums.AssetPurpose;
@@ -15,8 +15,6 @@ import com.harucut.event.dto.PublicEventResponse;
 import com.harucut.event.exception.EventErrorCode;
 import com.harucut.event.service.EventService;
 import com.harucut.event.service.PublicEventService;
-import com.harucut.frame.service.FrameService;
-import com.harucut.frame.service.FrameVersionService;
 import com.harucut.storage.service.FileStorageService;
 import com.harucut.storage.util.S3Keys;
 import com.harucut.support.TestEntitlements;
@@ -55,12 +53,11 @@ import static org.mockito.BDDMockito.given;
 @DisplayName("페이지 테마 — 통합")
 class PageThemeIntegrationTest {
 
+    @Autowired private EventSetup eventSetup;
     @Autowired private EventService eventService;
     @Autowired private PublicEventService publicEventService;
     @Autowired private WorkspaceService workspaceService;
     @Autowired private WorkspaceRepository workspaceRepository;
-    @Autowired private FrameService frameService;
-    @Autowired private FrameVersionService frameVersionService;
     @Autowired private AssetRepository assetRepository;
     @Autowired private UserRepository userRepository;
     @Autowired private ObjectMapper objectMapper;
@@ -79,8 +76,7 @@ class PageThemeIntegrationTest {
         org = workspaceService.createOrganization(owner.getPublicId(), "웨딩홀");
         // 디자인 기능만 있고 하루컷 표시 숨김(WHITE_LABEL)은 없는 이용권
         TestEntitlements.grant(entitlementRepository, workspaceId(), 100, EnumSet.of(Feature.CUSTOM_THEME));
-        Long frameId = frameService.createFrame(owner.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
-        frameVersionId = frameVersionService.publish(owner.getPublicId(), frameId).frameVersionId();
+        frameVersionId = eventSetup.publishedFrame(owner, org.workspaceId()).frameVersionId();
     }
 
     @Test
@@ -152,9 +148,7 @@ class PageThemeIntegrationTest {
         WorkspaceResponse plainOrg = workspaceService.createOrganization(plain.getPublicId(), "기본 계약");
         TestEntitlements.grant(entitlementRepository,
                 workspaceRepository.findByPublicId(plainOrg.workspaceId()).orElseThrow().getId(), 100, EnumSet.noneOf(Feature.class));
-        Long plainFrame = frameVersionService.publish(plain.getPublicId(), frameService.createFrame(plain.getPublicId(),
-                FrameFixtures.classic("프레임", S3Keys.userRoot(plain.getPublicId()) + "frames/p.png", plainOrg.workspaceId())).frameId())
-                .frameVersionId();
+        Long plainFrame = eventSetup.publishedFrame(plain, plainOrg.workspaceId()).frameVersionId();
 
         EventResponse designed = publishable(plain, plainOrg, plainFrame, "plain-designed", Map.of("font", "PRETENDARD"));
         assertThatThrownBy(() -> eventService.publish(plain.getPublicId(), designed.eventId()))

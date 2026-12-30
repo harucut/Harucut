@@ -10,6 +10,15 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      # 두지 않으면 Lettuce 기본 60초를 기다린다 — 빈도 제한의 「Redis 가 죽으면 허용」이 60초 뒤에야 성립하고, 그동안 DB 커넥션까지 묶인다
+      connect-timeout: 1s
+      timeout: 1s
+  # 자동 구성된 RestClient.Builder 의 기본 제한 — 카카오 연결 해제·PortOne 조회가 쓴다. 두지 않으면 응답 없는 상대를 끝없이 기다린다.
+  # 자기 요청 팩토리를 끼우는 곳(KakaoEmailVerifier·ExpoPushSender)은 그 값이 이긴다
+  http:
+    clients:
+      connect-timeout: 2s
+      read-timeout: 5s
   mail:
     host: ${MAIL_HOST}
     port: ${MAIL_PORT}

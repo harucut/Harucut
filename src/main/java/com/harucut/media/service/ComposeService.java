@@ -254,10 +254,6 @@ public class ComposeService {
     // 최종 실패(RetriesExhausted)에서만 불린다 — 일시적 실패는 PENDING 으로 남아 재실행된다.
     // 원본도 지운다: 같은 멱등키의 재요청은 이 FAILED Job 을 재생할 뿐 원본을 다시 읽지 않고,
     // 다시 시도하려면 새 키로 원본을 새로 올려야 한다. 남겨 두면 아무도 안 쓰는 4장이 버킷에 쌓인다
-    public boolean failJob(Long jobId, String reason) {
-        return failJob(jobId, reason, ComposeFailureCode.UNKNOWN);
-    }
-
     public boolean failJob(Long jobId, String reason, ComposeFailureCode code) {
         return failJob(jobId, reason, code, null);
     }

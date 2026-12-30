@@ -9,6 +9,7 @@ import com.harucut.frame.entity.FrameComponent;
 import com.harucut.frame.enums.ComponentType;
 import com.harucut.frame.enums.FrameType;
 import com.harucut.storage.util.S3Keys;
+import com.harucut.support.ComposeFixtures;
 import com.harucut.user.entity.User;
 import com.harucut.workspace.entity.Workspace;
 import com.harucut.workspace.service.WorkspaceService;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import com.harucut.frame.layout.FrameLayout;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -51,7 +53,7 @@ class ComposeSpecAssemblerTest {
 
             ComposeSpec spec = assembler.assemble(frame, null);
 
-            assertThat(spec.slots().get(3)).isEqualTo(new com.harucut.frame.layout.FrameLayout.Slot(100, 4000, 1800, 1300));
+            assertThat(spec.slots().get(3)).isEqualTo(new FrameLayout.Slot(100, 4000, 1800, 1300));
             assertThat(spec.cells()).containsExactly(
                     new ComposeSpec.Cell(-4.5, ComposeSpec.CellShape.RECT, 40, 3),
                     new ComposeSpec.Cell(3, ComposeSpec.CellShape.ELLIPSE, 0, 2),
@@ -139,6 +141,26 @@ class ComposeSpecAssemblerTest {
         }
 
         @Test
+        @DisplayName("참조가 비었으면(없거나 공백뿐) 「구운 텍스트 없음」으로 끊는다 — 「S3 에 없는 자산」과 사유가 다르다")
+        void blankReferenceReportedAsUnbaked() {
+            for (FrameComponent blank : List.of(component(ComponentType.TEXT, "안 구운 텍스트", "   "),
+                    component(ComponentType.STICKER, "  ", null), component(ComponentType.PHOTO, null, null))) {
+                Frame frame = colorFrame();
+                frame.addComponent(blank);
+
+                assertThatThrownBy(() -> assembler.assemble(frame, null))
+                        .isInstanceOf(BusinessException.class)
+                        .hasMessageContaining("renderedKey")
+                        .extracting("errorCode").isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE);
+            }
+            Frame external = colorFrame();
+            external.addComponent(component(ComponentType.STICKER, "/static/stickers/heart.png", null));
+            assertThatThrownBy(() -> assembler.assemble(external, null))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessage("S3에 없는 자산은 합성할 수 없다: /static/stickers/heart.png");
+        }
+
+        @Test
         @DisplayName("관리 key가 아닌 스티커(외부 URL)는 GEN-002다")
         void externalStickerRejected() {
             Frame frame = colorFrame();
@@ -155,7 +177,7 @@ class ComposeSpecAssemblerTest {
         @DisplayName("관리 key가 아닌 IMAGE 배경도 GEN-002다")
         void externalBackgroundRejected() {
             Frame frame = Frame.system("기본", "설명", "uploads/p.png", FrameType.CLASSIC,
-                    new BackgroundAttributes.Image("https://cdn.example.com/bg.png", 0.8, null));
+                    ComposeFixtures.imageBackground("https://cdn.example.com/bg.png", 0.8));
 
             assertThatThrownBy(() -> assembler.assemble(frame, null))
                     .isInstanceOf(BusinessException.class)
@@ -167,12 +189,12 @@ class ComposeSpecAssemblerTest {
         @DisplayName("관리 key인 IMAGE 배경은 그대로 통과한다")
         void managedBackgroundPasses() {
             Frame frame = Frame.system("기본", "설명", "uploads/p.png", FrameType.CLASSIC,
-                    new BackgroundAttributes.Image("uploads/users/abc/components/bg.png", 0.8, null));
+                    ComposeFixtures.imageBackground("uploads/users/abc/components/bg.png", 0.8));
 
             ComposeSpec spec = assembler.assemble(frame, null);
 
             assertThat(spec.background()).isEqualTo(
-                    new BackgroundAttributes.Image("uploads/users/abc/components/bg.png", 0.8, null));
+                    ComposeFixtures.imageBackground("uploads/users/abc/components/bg.png", 0.8));
         }
     }
 
@@ -193,7 +215,7 @@ class ComposeSpecAssemblerTest {
         @DisplayName("IMAGE 배경 프레임에 색을 주면 GEN-002다 — 조용한 무시 금지")
         void imageBackgroundWithColorRejected() {
             Frame frame = Frame.system("기본", "설명", "uploads/p.png", FrameType.CLASSIC,
-                    new BackgroundAttributes.Image("uploads/users/abc/components/bg.png", 0.8, null));
+                    ComposeFixtures.imageBackground("uploads/users/abc/components/bg.png", 0.8));
 
             assertThatThrownBy(() -> assembler.assemble(frame, "#112233"))
                     .isInstanceOf(BusinessException.class)
@@ -243,7 +265,7 @@ class ComposeSpecAssemblerTest {
         @DisplayName("남의 배경 이미지도 403 이다")
         void foreignBackgroundForbidden() {
             Frame frame = Frame.owned(owner, "내 프레임", "", mine + "p.png", FrameType.CLASSIC,
-                    new BackgroundAttributes.Image(foreign + "bg.png", 0.8, null));
+                    ComposeFixtures.imageBackground(foreign + "bg.png", 0.8));
 
             assertThatThrownBy(() -> assembler.assemble(frame, null))
                     .isInstanceOf(BusinessException.class)
@@ -266,7 +288,7 @@ class ComposeSpecAssemblerTest {
         @DisplayName("자산 참조는 남의 폴더 key 여도 합성한다 — 저장 때 공간 멤버십까지 봤다")
         void assetReferencesPass() {
             Frame frame = Frame.owned(owner, "내 프레임", "", mine + "p.png", FrameType.CLASSIC,
-                    new BackgroundAttributes.Image(foreign + "bg.png", 0.8, null).withKey(foreign + "bg.png", "AsBg12345678"));
+                    ComposeFixtures.imageBackground(foreign + "bg.png", 0.8).withKey(foreign + "bg.png", "AsBg12345678"));
             frame.addComponent(component(ComponentType.STICKER, foreign + "s.png", null, 11L, null));
             frame.addComponent(component(ComponentType.TEXT, "봄", foreign + "t.png", null, 12L));
 
@@ -277,7 +299,7 @@ class ComposeSpecAssemblerTest {
         @DisplayName("내 자산만 쓰면 통과한다")
         void ownAssetsPass() {
             Frame frame = Frame.owned(owner, "내 프레임", "", mine + "p.png", FrameType.CLASSIC,
-                    new BackgroundAttributes.Image(mine + "bg.png", 0.8, null));
+                    ComposeFixtures.imageBackground(mine + "bg.png", 0.8));
             frame.addComponent(component(ComponentType.PHOTO, mine + "p.png", null));
             frame.addComponent(component(ComponentType.STICKER, mine + "s.png", null));
             frame.addComponent(component(ComponentType.TEXT, "봄", mine + "t.png"));

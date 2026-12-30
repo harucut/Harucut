@@ -55,14 +55,15 @@ public class FrameDraftService {
     public DraftResponse create(String publicId, DraftCreateRequest request) {
         User user = userRepository.getByPublicId(publicId);
         String document = serialize(request.document());
-        if (request.frameId() != null) {
-            frameService.getEditableFrame(user, request.frameId());
-        }
-        Workspace workspace = workspaceOf(user, request.workspaceId());
+        // 프레임의 초안은 그 프레임의 공간에 둔다 — 요청의 공간이 다르거나 빠져도 다른 공간 목록에 섞이지 않게.
+        // 공간이 없는 예전 개인 프레임과 새 프레임은 요청한 공간(생략하면 개인 공간)
+        Long frameWorkspaceId = request.frameId() == null ? null
+                : frameService.getEditableFrame(user, request.frameId()).getWorkspaceId();
+        Long workspaceId = frameWorkspaceId != null ? frameWorkspaceId : workspaceOf(user, request.workspaceId()).getId();
         List<Asset> assets = resolveAssets(request.assetIds(), user.getId());
 
         FrameDraft draft = frameDraftRepository.save(
-                FrameDraft.create(workspace.getId(), user.getId(), request.frameId(), document));
+                FrameDraft.create(workspaceId, user.getId(), request.frameId(), document));
         saveAssetRefs(draft, assets);
         return DraftResponse.full(draft, request.document());
     }

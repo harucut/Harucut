@@ -1,5 +1,6 @@
 package com.harucut.payment.webhook;
 
+import com.harucut.support.PaymentFixtures;
 import com.harucut.payment.config.PaymentProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -83,7 +84,42 @@ class PortOneWebhookVerifierTest {
     }
 
     private static PaymentProperties properties(String secret) {
-        return new PaymentProperties(new PaymentProperties.Gateway("mock"), new PaymentProperties.Mock(false, false), 3,
-                new PaymentProperties.Webhook("portone", 300), new PaymentProperties.PortOne(secret, "api", "store-1", "https://api.portone.io"));
+        return PaymentFixtures.portOneProperties(secret, "api", "store-1");
+    }
+
+    @Test
+    @DisplayName("제공자 이름은 portone(수신 기록의 범위), 비밀은 whsec_ 접두가 없어도 같은 키로 읽는다 — 공백뿐인 비밀로는 기동하지 않는다")
+    void providerAndSecretForms() {
+        assertThat(verifier.provider()).isEqualTo("portone");
+
+        PortOneWebhookVerifier bare = new PortOneWebhookVerifier(properties(Base64.getEncoder().encodeToString(KEY)),
+                Clock.fixed(Instant.ofEpochSecond(NOW), ZoneOffset.UTC));
+        assertThat(bare.verify(BODY, headers("msg_1", NOW, "v1," + sign("msg_1", NOW, BODY)))).isTrue();
+
+        assertThatThrownBy(() -> new PortOneWebhookVerifier(properties("  "), Clock.systemUTC())).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("세 헤더 중 하나라도 없으면 실패, 미래로 5분 넘게 어긋난 시각도 실패(정확히 5분은 통과), 쉼표 없는 서명 조각은 건너뛴다")
+    void headerAndToleranceEdges() {
+        String good = sign("msg_1", NOW, BODY);
+        assertThat(verifier.verify(BODY, Map.of("webhook-timestamp", Long.toString(NOW), "webhook-signature", "v1," + good))).isFalse();
+        assertThat(verifier.verify(BODY, Map.of("webhook-id", "msg_1", "webhook-signature", "v1," + good))).isFalse();
+        assertThat(verifier.verify(BODY, Map.of("webhook-id", "msg_1", "webhook-timestamp", Long.toString(NOW)))).isFalse();
+
+        long future = NOW + 301;
+        assertThat(verifier.verify(BODY, headers("msg_1", future, "v1," + sign("msg_1", future, BODY)))).isFalse();
+        long edge = NOW + 300;
+        assertThat(verifier.verify(BODY, headers("msg_1", edge, "v1," + sign("msg_1", edge, BODY)))).isTrue();
+        long pastEdge = NOW - 300;
+        assertThat(verifier.verify(BODY, headers("msg_1", pastEdge, "v1," + sign("msg_1", pastEdge, BODY)))).isTrue();
+
+        assertThat(verifier.verify(BODY, headers("msg_1", NOW, good))).isFalse();
+        assertThat(verifier.verify(BODY, headers("msg_1", NOW, good + " v1," + good))).isTrue();
+        // 다른 id 로 서명한 것은 맞지 않는다 — id 도 서명 대상이다
+        assertThat(verifier.verify(BODY, headers("msg_2", NOW, "v1," + good))).isFalse();
+        // 시각 앞뒤 공백은 떼고 본다
+        assertThat(verifier.verify(BODY, Map.of("webhook-id", "msg_1", "webhook-timestamp", " " + NOW + " ", "webhook-signature", " v1," + good + " ")))
+                .isTrue();
     }
 }

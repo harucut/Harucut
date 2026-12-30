@@ -7,7 +7,6 @@ import com.harucut.config.ClientIpResolver;
 import com.harucut.common.response.Response;
 import com.harucut.config.openapi.ApiErrors;
 import com.harucut.participant.dto.ParticipantDtos;
-import com.harucut.result.dto.ResultTokenResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -82,16 +81,5 @@ public class BoothController {
                                              @Parameter(description = "회차 public id") @PathVariable String captureRunId,
                                              @RequestBody @Valid BoothDtos.RunStateRequest request) {
         return Response.ok(boothService.close(principal, captureRunId, request.stateVersion()));
-    }
-
-    @Operation(summary = "회차 결과 토큰 다시 발급",
-            description = "명시적으로 부를 때만 새 토큰을 만든다(이전 토큰도 유효). 정상 경로는 합성 접수 응답의 resultToken 이다.")
-    @ApiErrors({"BOOTH-005: stateVersion 불일치", "RESULT-003: 이 회차에 합성 작업이 없다", "GEN-031: 이 기기의 회차가 아니다"})
-    @PostMapping("/api/booth/capture-runs/{captureRunId}/result-access")
-    @ResponseStatus(HttpStatus.CREATED)
-    public Response<ResultTokenResponse> resultAccess(@AuthenticationPrincipal BoothPrincipal principal,
-                                                      @Parameter(description = "회차 public id") @PathVariable String captureRunId,
-                                                      @RequestBody @Valid BoothDtos.RunStateRequest request) {
-        return Response.ok(boothService.resultAccess(principal, captureRunId, request.stateVersion()));
     }
 }

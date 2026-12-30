@@ -2,6 +2,17 @@
 
 각 항목은 **코드에서 확인한 실제 상태**를 근거로 한다. 추측이 아니다.
 
+| 항목 | 지금 (2026-12-30 코드 대조) |
+|---|---|
+| #1 합성 | ✅ 닫힘. 아래는 재현과 수정의 기록이다 |
+| #2 세션 | 남음 — 인가 요청 상태가 여전히 `HttpSession` 에 있다 |
+| #3 커넥션 | 측정 안 함 |
+| #4 프레임 목록 | 남음 |
+| #5 UserMedia | 남음 — `(user_id, created_at)` 인덱스가 없다 |
+| #6 배치 | 일부 남음 — 스케줄러 스레드는 4개로 늘렸고, 건별 순차 청구는 그대로다 |
+| #7 쿠폰 | 뺐다 — 쿠폰 도메인을 2026-12-04 에 지웠다(`docs/decisions.md`). 번호는 비워 둔다 |
+| #8 메일 | 남음 — 동기 발송 |
+
 ---
 
 ## 분류 — 절반은 부하가 필요 없다
@@ -17,27 +28,26 @@
 | #1 합성 | 큐 상한 낮추기 | **5** (아래 참조) |
 | #3 커넥션 | — | 30~50 |
 | #8 메일 | 느린 SMTP | 50~200 |
-| #7 쿠폰 | 쿠폰 1개 | 500~1000 |
 
 **#4·#5·#6은 "데이터 양" 문제**고, **#2는 "환경" 문제**다. 부하 도구가 필요 없다.
-진짜 동시성이 필요한 건 #3·#7·#8뿐이고, 그것도 동시 1000 안쪽이다.
+진짜 동시성이 필요한 건 #3·#8뿐이고, 그것도 동시 200 안쪽이다.
 
 ---
 
 ## #1 네컷 합성 — 큐 오버플로우로 Job이 영구 PENDING
 
-### 코드 상태
+### 코드 상태 (2026-08-19 당시 — `AsyncConfig` 와 이 풀은 2026-08-21 에 없어졌다)
 
-[`AsyncConfig.java:19`](../src/main/java/com/harucut/config/AsyncConfig.java) — `core=max=2, queue=100`.
+`AsyncConfig` — `core=max=2, queue=100`.
 
 동시 103건이 들어오면 103번째는 `RejectedExecutionException`으로 거부된다.
 문제는 **터지는 위치**다. `AFTER_COMMIT` 리스너 안에서 터지므로
-[`ComposeWorker.java:24`](../src/main/java/com/harucut/media/compose/ComposeWorker.java)
+`ComposeWorker`
 **요청은 이미 200 응답을 받고 나갔다.**
 
 사용자는 jobId를 받아 폴링을 시작하는데, 그 Job은 **영원히 PENDING으로 남는다.**
 
-> `AsyncConfig.java:13` 주석에 "기다림이 유실이 되지는 않는다"고 적혀 있다.
+> `AsyncConfig` 주석에 "기다림이 유실이 되지는 않는다"고 적혀 있다.
 > **큐 100을 넘으면 유실된다. 주석이 틀렸다.**
 
 ### 재현 방법 — 상한을 낮춰서 싸게
@@ -95,7 +105,7 @@ curl -s --parallel --parallel-immediate --parallel-max 30 --config burst.conf
 > conf 파일에서 요청마다 `next` 로 끊지 않으면 `header`·`data` 가 **누적되어**
 > 한 덩어리로 합쳐진다 — Tomcat 이 400 을 뱉는다.
 
-#3·#7·#8 도 같은 함정에 빠질 수 있다. **"동시"라고 생각한 게 동시인지 먼저 확인할 것.**
+#3·#8 도 같은 함정에 빠질 수 있다. **"동시"라고 생각한 게 동시인지 먼저 확인할 것.**
 
 #### 배운 것 2 — 이 순간은 Grafana 에 안 잡힌다
 
@@ -164,16 +174,13 @@ min_over_time(executor_queue_remaining_tasks{name="composeTaskExecutor"}[5m]) = 
 > 최종 상태가 전부 `FAILED` 인 것은 원본 key 가 S3 에 없기 때문이고 의도된 것이다.
 > **이 항목이 보는 것은 성공 여부가 아니라 "시도되었는가" 다.**
 
-#### 남은 숙제
+#### 남은 숙제 (2026-12-30 갱신)
 
 - **graceful shutdown 을 실측하지 못했다.** 없는 key 로는 작업이 30ms 만에 끝나 `docker stop`
   시점에 큐가 이미 비어 있다. 검증하려면 진짜 이미지로 수 초짜리 합성이 필요하다.
   다만 재실행 스케줄러가 생긴 뒤로는 **못 비운 것도 결국 주워지므로** 중요도가 내려갔다.
-- `ComposeRerunScheduler` 테스트 없음. 검증 가치가 있는 건 **큐가 차면 `break` 로 멈추는 부분** 하나다.
-- 재시도 횟수 상한 없음 — 의도적. 실패는 `FAILED` 가 되어 조회 대상에서 빠지므로 대부분의
-  무한 루프가 저절로 끊긴다. 실제로 반복되는 게 보이면 그때 `retry_count` 를 넣는다.
-- **거부 횟수 메트릭 없음.** 지금은 거부가 나도 조용히 복구될 뿐이라 운영자가 "풀을 키워야
-  하나"를 판단할 근거가 없다. Micrometer 카운터 하나면 된다.
+- 나머지는 해소됐다: 재시도는 `ComposeRetryPolicy`(4회 · 90분)로 끝나고, 접수 실패·재실행 수는
+  `ComposeMetrics` 가 낸다. 재실행 스케줄러 시험은 `ComposeRerunSchedulerTest` 다.
 
 ---
 
@@ -181,8 +188,8 @@ min_over_time(executor_queue_remaining_tasks{name="composeTaskExecutor"}[5m]) = 
 
 ### 코드 상태
 
-OAuth2 인가 요청 상태가 `HttpSession`에 저장된다(Spring Security 기본
-`HttpSessionOAuth2AuthorizationRequestRepository`). 콜백이 다른 서버로 가면
+OAuth2 인가 요청 상태가 `HttpSession`에 저장된다(`RememberingAuthorizationRequestRepository` 가
+Spring Security 기본 `HttpSessionOAuth2AuthorizationRequestRepository` 를 감싼다). 콜백이 다른 서버로 가면
 그 서버 세션에는 그 상태가 없어 실패한다.
 
 ### 재현 방법
@@ -194,9 +201,8 @@ OAuth2 인가 요청 상태가 `HttpSession`에 저장된다(Spring Security 기
 ### 같이 확인할 것 — 배치 중복 실행
 
 서버를 2대로 늘리면 **`@Scheduled` 배치가 두 서버에서 동시에 돈다.**
-결제가 두 번 나갈 수 있다. Spring Batch의 JobRepository가 같은 JobParameters면
-중복을 막아주지만(`JobInstanceAlreadyCompleteException`), 두 인스턴스가 정확히
-같은 순간에 시작하면 경합이 생긴다. **#2를 테스트할 때 반드시 같이 본다.**
+한 인스턴스만 돌게 하는 잠금이 없다(Spring Batch 의 JobRepository 도 2026-11-03 에 없어졌다).
+갱신은 결제가 걸려 있으므로 **#2를 테스트할 때 반드시 같이 본다.**
 
 ### 수정 방향 (참고)
 
@@ -239,7 +245,7 @@ Redis가 이미 떠 있다. `spring-session-data-redis` 또는 쿠키 기반 rep
 
 ### 코드 상태 — 진단이 처음 생각과 다르다
 
-[`FrameRepository.java:17`](../src/main/java/com/harucut/frame/repository/FrameRepository.java)이
+[`FrameRepository`](../src/main/java/com/harucut/frame/repository/FrameRepository.java)가
 `left join fetch f.components`다.
 
 **컬렉션 fetch join에는 페이징을 붙일 수 없다.** 붙이면 Hibernate가 전부 메모리로
@@ -250,7 +256,7 @@ Redis가 이미 떠 있다. `spring-session-data-redis` 또는 쿠키 기반 rep
 
 ### 부하로 볼 것은 따로 있다
 
-[`FrameService.java:47`](../src/main/java/com/harucut/frame/service/FrameService.java) —
+[`FrameService.getMyFrames`](../src/main/java/com/harucut/frame/service/FrameService.java) —
 **내 프레임 전부 + 시스템 프레임 전부**를 concat한다.
 시스템 프레임이 500개면 **모든 사용자가 매 호출마다 500개를 받는다.**
 
@@ -265,7 +271,7 @@ Redis가 이미 떠 있다. `spring-session-data-redis` 또는 쿠키 기반 rep
 
 ### 코드 상태
 
-`user_id`는 [`UserMedia.java:20`](../src/main/java/com/harucut/media/entity/UserMedia.java)의
+`user_id`는 [`UserMedia`](../src/main/java/com/harucut/media/entity/UserMedia.java)의
 `@JoinColumn` FK다. **MySQL InnoDB는 FK를 만들면 인덱스를 자동으로 만든다.**
 그러니 인덱스는 있다.
 
@@ -280,7 +286,7 @@ Redis가 이미 떠 있다. `spring-session-data-redis` 또는 쿠키 기반 rep
 1. **count 쿼리** — `Page`를 반환하므로 매 요청마다 count가 같이 나간다
    ([`UserMediaRepository.java`](../src/main/java/com/harucut/media/repository/UserMediaRepository.java))
 2. **presigned URL 3개/건** —
-   [`UserMediaService.java:90`](../src/main/java/com/harucut/media/service/UserMediaService.java)
+   [`UserMediaService`](../src/main/java/com/harucut/media/service/UserMediaService.java) 의
    `toResponse`가 썸네일·조회·다운로드 URL을 각각 만든다.
    페이지 20개면 **요청당 서명 60번**. 네트워크는 안 타지만(HMAC 계산) CPU를 쓴다
 
@@ -292,33 +298,29 @@ Redis가 이미 떠 있다. `spring-session-data-redis` 또는 쿠키 기반 rep
 
 ---
 
-## #6 정기결제 배치 — 두 겹이다
+## #6 정기결제 배치
 
-### 첫 겹: chunk(1) + 건별 동기 PG 호출
+### 건별 동기 PG 호출
 
-[`SubscriptionRenewalJobConfig.java:53`](../src/main/java/com/harucut/payment/batch/SubscriptionRenewalJobConfig.java)
-이 `chunk(1)`이다. **건당 트랜잭션.**
-그리고 청구 스텝은 건별로 **PG를 동기 호출**한다
-([`RenewalChargeService.java:24`](../src/main/java/com/harucut/payment/batch/RenewalChargeService.java)).
+[`SubscriptionRenewalScheduler`](../src/main/java/com/harucut/payment/batch/SubscriptionRenewalScheduler.java)
+가 대상을 하나씩 돌며 **PG를 동기 호출**한다
+([`RenewalChargeService`](../src/main/java/com/harucut/payment/batch/RenewalChargeService.java)).
 
 PG 응답이 200ms면 10만 건은 **5시간 반**이다. 새벽 2시 시작 → 아침 7시 반 종료.
 
-### 둘째 겹: 스케줄러 스레드가 1개 ← 이게 더 크다
+### 배치끼리 밀리는가
 
-[`SchedulingConfig.java`](../src/main/java/com/harucut/config/SchedulingConfig.java)에
-`@EnableScheduling`만 있고 `TaskScheduler` 빈이 없다.
-**Spring 기본 스케줄러는 스레드가 1개다.**
-
-배치가 셋인데 한 스레드에서 순서대로 돈다.
+스케줄러 스레드가 1개였을 때는 갱신이 길어지면 만료 배치까지 밀렸다. 지금은
+`spring.task.scheduling.pool.size: 4`(`application.yaml`)라 갱신 하나가 다른 배치를 세우지 않는다.
+다만 만료(02:30)는 갱신(02:00)이 끝났는지 보지 않고 시작한다.
 
 | 배치 | cron |
 |---|---|
 | 회원 탈퇴 | `0 0 1 * * *` |
 | 구독 갱신 | `0 0 2 * * *` |
 | 구독 만료 | `0 30 2 * * *` |
-
-**2:00 갱신이 5시간 걸리면 2:30 만료 배치는 7시에 시작한다.**
-조금 밀리는 게 아니라 그날 일정이 통째로 어긋난다.
+| 미참조 자산 정리 | `0 0 3 * * *` |
+| 행사 보관 기한 | `0 0 4 * * *` |
 
 ### 재현 방법
 
@@ -332,46 +334,11 @@ PG 응답이 200ms면 10만 건은 **5시간 반**이다. 새벽 2시 시작 →
 
 ---
 
-## #7 쿠폰 선착순 — 락의 정체를 정확히 알고 갈 것
-
-### 코드 상태
-
-**명시적 락이 없다.** `@Lock`도 비관적 락도 안 쓴다.
-
-[`CouponRepository.java:22`](../src/main/java/com/harucut/coupon/repository/CouponRepository.java)의
-`tryIncrementRedeemedCount`가 **조건부 UPDATE**다. 원자적이라 **상한은 안 깨진다.**
-`UserCoupon`에 UNIQUE 제약도 걸려 있어 중복 발급도 DB가 막는다. **잘 짠 부분이다.**
-
-### 그럼 무엇이 문제인가
-
-**그 UPDATE가 InnoDB 행 락을 잡고, 락은 커밋까지 유지된다.**
-
-[`CouponService.java:63`](../src/main/java/com/harucut/coupon/service/CouponService.java)에서
-UPDATE한 뒤에도 subscription 조회 → 없으면 저장 → 예약/즉시적용 분기가 이어진다.
-**그 시간 내내 락을 쥐고 있다.**
-
-선착순이면 전부 **같은 쿠폰 행**을 노리므로 완전히 직렬화된다.
-**락 보유 시간 = UPDATE 이후 커밋까지의 모든 작업 시간.**
-
-### 재현 방법
-
-쿠폰 1개(상한 100), 동시 1000명 클레임.
-
-### 확인할 것
-
-1. **발급 수가 정확히 100인가** — 정합성
-2. **p99 응답시간** — 뒤에 선 사람이 얼마나 기다리나
-3. **락 대기 타임아웃**(InnoDB 기본 50초) 초과 에러가 있나
-
-**정합성과 성능을 한 번에 볼 수 있는 유일한 항목이다.**
-
----
-
 ## #8 이메일 발송이 요청 스레드를 붙잡는다
 
 ### 코드 상태
 
-[`MailService.java:37`](../src/main/java/com/harucut/common/mail/MailService.java) —
+[`MailService`](../src/main/java/com/harucut/common/mail/MailService.java) —
 `@Async`가 없다. **동기 호출이다.**
 
 [`application.yaml`](../src/main/resources/application.yaml)의 타임아웃이
@@ -405,19 +372,17 @@ Mailpit을 내려서 연결 타임아웃을 유도하거나, 지연 주입 프�
 
 #2에서 같이 확인. 위에 적었다.
 
-## (d) S3 삭제와 DB 삭제의 원자성
+## (d) S3 삭제와 DB 삭제의 원자성 — 해소
 
-회원 탈퇴 시 S3 키를 모아 지우는데, S3 삭제가 실패하면 DB는 지워지고 S3엔 파일이 남는다.
-트래픽 문제는 아니지만 대량 탈퇴에서 드러난다.
+삭제할 key 를 같은 트랜잭션에서 `s3_deletion` 에 적고 커밋 뒤에 지운다. 실패하면 `S3DeletionRetrier` 가 다시 지운다.
 
 ## (e) `ddl-auto: update` — 부하 테스트 환경에서 위험
 
-[`application-local.yaml:9`](../src/main/resources/application-local.yaml).
+[`application-local.yaml`](../src/main/resources/application-local.yaml).
 대량 데이터가 들어간 상태에서 스키마가 바뀌면 **기동 시 ALTER TABLE이 몇 분간 걸린다.**
 부하 테스트 프로파일에서는 `validate`로 둔다. → [02-environment.md](02-environment.md)
 
 ## (f) 잘 되어 있는 부분
 
 - `open-in-view: false` — 커넥션 수명이 짧다
-- 쿠폰의 조건부 UPDATE + UNIQUE 제약 — 정합성이 DB에서 보장된다
-- 합성이 `@Async` + `AFTER_COMMIT` — 요청 스레드를 즉시 놓아준다 (큐 상한만 문제)
+- 합성 접수가 `AFTER_COMMIT` + 전용 스레드 — 요청 스레드를 즉시 놓아준다

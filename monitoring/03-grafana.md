@@ -57,7 +57,7 @@ Grafana → **Dashboards → New → Import** → ID 입력 → Load.
 
 **얻는 것**: 5분 만에 그럴듯한 화면이 나온다. JVM·커넥션은 이걸로 충분하다.
 
-**잃는 것**: **우리가 진짜 보려는 게 안 나온다.** 합성 접수 지연(#1), 배치 스텝 시간(#6),
+**잃는 것**: **우리가 진짜 보려는 게 안 나온다.** 합성 접수 지연(#1),
 엔드포인트별 p99 — 남이 만든 대시보드가 우리 문제를 알 리 없다.
 그리고 패널이 수십 개라 정작 볼 것을 찾기 어렵다.
 
@@ -169,7 +169,7 @@ executor_active_threads{name="composeTaskExecutor"}        ✗ 없다
 | 패널 | 쿼리 | 보는 법 |
 |---|---|---|
 | 접수 지연 | `histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{uri="/api/auth/user/media/compose"}[1m])))` | **50ms 언저리여야 한다.** 예전엔 8초였다 — 이 숫자가 비동기 전환의 성과다 |
-| 소비자 스레드 | `jvm_threads_live_threads` | `compose-result` 스레드 하나가 상시 떠 있다. 전체 수가 계단식으로 늘면 소비자가 재시작을 반복하는 것 |
+| 소비자 스레드 | `jvm_threads_live_threads` | `compose-result` 스레드가 상시 떠 있다(기본 2개). 전체 수가 계단식으로 늘면 소비자가 재시작을 반복하는 것 |
 | 커넥션 대기 | `hikaricp_connections_pending` | 통지 처리도 DB 를 쓴다. 배치와 겹치면 여기가 먼저 아프다 |
 
 #### CloudWatch 를 Grafana 로 끌어올 수는 있다
@@ -183,22 +183,22 @@ Grafana 에 **CloudWatch 데이터소스**가 기본 내장이라 SQS·Lambda �
 
 지금은 **급하지 않다.** 필요해지는 시점은 "큐가 밀리는지 앱에서 알 수 없어 답답할 때"다.
 
-#### 없는 것 — 소비자 지표
+#### 합성 전용 지표 (`ComposeMetrics`)
 
-`ComposeResultConsumer` 는 **로그만 남긴다.** Micrometer 카운터가 하나도 없어서
-`condition` 별 통지 수(Success / RetriesExhausted / 그 밖)를 그래프로 못 본다.
-
-`Counter` 셋만 붙이면 **"일시적 실패로 판정해 PENDING 으로 둔 건수"** 가 보이는데,
-그게 지금은 로그를 grep 해야만 알 수 있다. 다음에 이 항목을 다시 볼 때 첫 후보다.
+| 패널 | 쿼리 | 보는 법 |
+|---|---|---|
+| 접수 | `sum by (outcome) (rate(harucut_compose_requests_total[5m]))` | `accepted` 새 Job, `replayed` 멱등키 재요청 |
+| Lambda 접수 | `sum by (result) (rate(harucut_compose_dispatch_total[5m]))` | `failed` 가 오르면 Lambda 호출이 안 되는 것 |
+| 완료 통지 | `sum by (condition) (rate(harucut_compose_notifications_total[5m]))` | `transient` 는 일시적 실패로 보고 `PENDING` 으로 둔 것 |
+| 재실행 | `sum by (result) (rate(harucut_compose_rerun_total[5m]))` | `exhausted` 는 재시도를 다 쓰고 실패로 끝낸 것 |
+| 밀린 Job | `harucut_compose_pending` | 30초마다 갱신. 아직 못 잰 동안은 `-1` |
+| S3 삭제 | `harucut_s3_deletion_pending`, `harucut_s3_deletion_abandoned` | `abandoned` 가 0이 아니면 사람이 봐야 한다 |
 
 ### #6 배치
 
-| 패널 | 쿼리 |
-|---|---|
-| 스텝 소요시간 | `spring_batch_step_seconds_max` |
-| 잡 소요시간 | `spring_batch_job_seconds_max` |
+배치 전용 지표는 없다(Spring Batch 를 2026-11-03 에 걷어 `spring_batch_*` 도 없어졌다). 갱신이 끝난 시각과 건수는 `[갱신 배치]` 로그에 남는다.
 
-**같은 화면에 `hikaricp_connections_active` 를 같이 띄운다.**
+**`hikaricp_connections_active` 를 띄워 둔다.**
 배치가 커넥션을 먹는 동안 일반 요청이 굶는 걸 봐야 이 항목의 요지가 드러난다.
 
 ### #8 메일

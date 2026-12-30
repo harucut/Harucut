@@ -14,6 +14,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -75,12 +76,30 @@ class NaverUniqueIdDecryptorTest {
     }
 
     @Test
-    @DisplayName("필드가 하나라도 없으면 AUTH-091로 터진다")
+    @DisplayName("필드가 하나라도 없으면 AUTH-091로 터진다 — 어느 필드든")
     void rejectsMissingField() throws Exception {
         String encrypted = encrypt("naver-user-123");
+        String signature = sign(encrypted);
+
+        for (NaverUnlinkRequest request : List.of(
+                new NaverUnlinkRequest(null, encrypted, TIMESTAMP, signature),
+                new NaverUnlinkRequest(CLIENT_ID, null, TIMESTAMP, signature),
+                new NaverUnlinkRequest(CLIENT_ID, encrypted, null, signature),
+                new NaverUnlinkRequest(CLIENT_ID, encrypted, TIMESTAMP, null))) {
+            assertThatThrownBy(() -> decryptor.verifyAndDecrypt(request))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode").isEqualTo(AuthErrorCode.OAUTH2_UNLINK_FAILED);
+        }
+    }
+
+    @Test
+    @DisplayName("서명은 맞지만 암호문이 블록 길이에 맞지 않으면(복호화 실패) AUTH-091로 터진다")
+    void rejectsUndecryptableCiphertext() throws Exception {
+        // base64 로는 읽히지만 IV 뒤가 AES 블록(16바이트)의 배수가 아니다
+        String truncated = Base64.getUrlEncoder().withoutPadding().encodeToString(new byte[21]);
 
         assertThatThrownBy(() -> decryptor.verifyAndDecrypt(
-                new NaverUnlinkRequest(CLIENT_ID, encrypted, TIMESTAMP, null)))
+                new NaverUnlinkRequest(CLIENT_ID, truncated, TIMESTAMP, signRaw(CLIENT_ID + truncated + TIMESTAMP))))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(AuthErrorCode.OAUTH2_UNLINK_FAILED);
     }

@@ -1,31 +1,21 @@
 package com.harucut.participant;
 
-import com.harucut.support.Images;
+import com.harucut.support.EventSetup;
+import com.harucut.support.UploadStubs;
+import com.harucut.support.ParticipantClient;
 import static com.harucut.support.Images.png;
-import com.harucut.support.FrameFixtures;
 import com.harucut.support.EventFixtures;
 import static com.harucut.support.ApiAssertions.assertCode;
 import static com.harucut.support.ApiAssertions.body;
 import static com.harucut.support.ApiAssertions.data;
 import com.harucut.config.RateLimiter;
-import com.harucut.entitlement.repository.EntitlementRepository;
-import com.harucut.event.dto.EventPatchRequest;
-import com.harucut.event.dto.EventResponse;
 import com.harucut.event.service.EventService;
-import com.harucut.frame.service.FrameService;
-import com.harucut.frame.service.FrameVersionService;
-import com.harucut.storage.dto.PresignedPut;
 import com.harucut.storage.service.FileStorageService;
-import com.harucut.storage.util.S3Keys;
-import com.harucut.support.TestEntitlements;
 import com.harucut.user.entity.User;
 import com.harucut.user.repository.UserRepository;
-import com.harucut.workspace.dto.WorkspaceResponse;
 import com.harucut.workspace.entity.WorkspaceMembership;
 import com.harucut.workspace.enums.WorkspaceRole;
 import com.harucut.workspace.repository.WorkspaceMembershipRepository;
-import com.harucut.workspace.repository.WorkspaceRepository;
-import com.harucut.workspace.service.WorkspaceService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -33,7 +23,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
@@ -43,18 +32,14 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
-import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 
@@ -69,17 +54,13 @@ import static org.mockito.BDDMockito.given;
 @DisplayName("정지 → 참여 중지 — 통합")
 class ParticipationSuspensionIntegrationTest {
 
-    private static final String PARTICIPANT = "X-Participant-Token";
+    private static final String PARTICIPANT = ParticipantClient.TOKEN_HEADER;
 
+    @Autowired private EventSetup eventSetup;
     @Autowired private MockMvcTester mvc;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private EventService eventService;
-    @Autowired private WorkspaceService workspaceService;
-    @Autowired private FrameService frameService;
-    @Autowired private FrameVersionService frameVersionService;
     @Autowired private UserRepository userRepository;
-    @Autowired private EntitlementRepository entitlementRepository;
-    @Autowired private WorkspaceRepository workspaceRepository;
     @Autowired private WorkspaceMembershipRepository membershipRepository;
     @Autowired private EntityManager entityManager;
 
@@ -92,35 +73,22 @@ class ParticipationSuspensionIntegrationTest {
     private String slug;
     private Long frameVersionId;
     private byte[] png;
+    private ParticipantClient participant;
 
     @BeforeEach
     void liveEvent() throws IOException {
         png = png();
         given(rateLimiter.tryAcquire(anyString(), anyString(), anyInt(), any())).willReturn(true);
-        given(fileStorageService.presignPut(anyString(), anyString(), anyLong(), any(), anyBoolean()))
-                .willReturn(new PresignedPut("https://s3/put", Map.of(), Instant.now().plusSeconds(600)));
-        given(fileStorageService.generatePresignedGetUrl(anyString())).willReturn("https://s3/get");
-        given(fileStorageService.generatePresignedGetUrl(anyString(), any())).willReturn("https://s3/get-short");
-        Images.stubStored(fileStorageService, png);
+        UploadStubs.participantUploads(fileStorageService, png);
+        participant = new ParticipantClient(mvc, objectMapper, png.length);
 
         owner = userRepository.save(User.localUser("owner@harucut.com", "encoded", "주최자"));
-        WorkspaceResponse org = workspaceService.createOrganization(owner.getPublicId(), "웨딩팀");
-        workspaceId = workspaceRepository.findByPublicId(org.workspaceId()).orElseThrow().getId();
-        TestEntitlements.grant(entitlementRepository, workspaceId);
-        Long frameId = frameService.createFrame(owner.getPublicId(), FrameFixtures.classic("프레임", S3Keys.userRoot(owner.getPublicId()) + "frames/p.png", org.workspaceId())).frameId();
-        frameVersionId = frameVersionService.publish(owner.getPublicId(), frameId).frameVersionId();
+        EventSetup.Org org = eventSetup.organization(owner, "웨딩팀");
+        workspaceId = org.id();
+        frameVersionId = eventSetup.publishedFrame(owner, org.workspaceId()).frameVersionId();
         slug = "susp-" + UUID.randomUUID().toString().substring(0, 8);
-        EventResponse created = eventService.create(owner.getPublicId(), org.workspaceId(),
-                EventFixtures.settings("민지 ♥ 준호", slug));
-        eventService.patch(owner.getPublicId(), created.eventId(), new EventPatchRequest(created.settingsVersion(),
-                objectMapper.valueToTree(Map.of(
-                        "byodEnabled", true,
-                        "allowedLayouts", List.of("CLASSIC"),
-                        "frames", List.of(Map.of("frameVersionId", frameVersionId, "layoutType", "CLASSIC", "isDefault", true)),
-                        "consentItems", List.of(Map.of("code", "photo", "version", 1,
-                                "title", "사진 동의", "required", true, "body", "본문"))))));
-        eventService.publish(owner.getPublicId(), created.eventId());
-        eventId = created.eventId();
+        eventId = eventSetup.publishedEvent(owner, org.workspaceId(), EventFixtures.settings("민지 ♥ 준호", slug),
+                EventSetup.with(EventFixtures.publishable(frameVersionId, "photo", "사진 동의", "본문"), "byodEnabled", true)).eventId();
     }
 
     @Test
@@ -180,33 +148,19 @@ class ParticipationSuspensionIntegrationTest {
     }
 
     private MvcTestResult requestSession() {
-        return mvc.post().uri("/api/public/events/{slug}/sessions", slug)
-                .contentType(MediaType.APPLICATION_JSON).content("{\"channel\":\"BYOD\"}").exchange();
+        return participant.requestByodSession(slug);
     }
 
     private String session() {
-        String guest = data(requestSession(), 201)
-                .path("participantToken").asString();
-        data(post("/api/participant/events/" + eventId + "/consents", guest,
-                Map.of("items", List.of(Map.of("code", "photo", "version", 1, "decision", "AGREED")))), 200);
-        return guest;
+        return participant.activeByodSession(slug, eventId, "photo");
     }
 
     private String startRun(String guest) {
-        return data(mvc.post().uri("/api/participant/events/{id}/capture-runs", eventId).header(PARTICIPANT, guest).exchange(), 201)
-                .path("captureRunId").asString();
+        return participant.startRun(guest, eventId);
     }
 
     private List<String> uploadFour(String guest, String runId) {
-        List<String> assetIds = new ArrayList<>();
-        for (int slot = 0; slot < 4; slot++) {
-            String assetId = data(post("/api/participant/events/" + eventId + "/upload-intents", guest,
-                    Map.of("captureRunId", runId, "slotIndex", slot, "contentType", "PNG", "fileSize", png.length)), 201)
-                    .path("assetId").asString();
-            data(mvc.post().uri("/api/participant/assets/{id}/complete", assetId).header(PARTICIPANT, guest).exchange(), 200);
-            assetIds.add(assetId);
-        }
-        return assetIds;
+        return participant.uploadFour(guest, eventId, runId);
     }
 
     private String compose(String guest, String runId, List<String> assetIds) {
@@ -216,7 +170,6 @@ class ParticipationSuspensionIntegrationTest {
     }
 
     private MvcTestResult post(String uri, String token, Object body) {
-        return mvc.post().uri(uri).header(PARTICIPANT, token)
-                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)).exchange();
+        return participant.post(uri, token, body);
     }
 }

@@ -16,7 +16,7 @@ import java.util.List;
 
 /**
  * V42~V46 을 적용하기 전에 막는 행(중복·고아)을 찾아, 있으면 어떤 행인지 적고 멈춘다. MySQL 은 DDL 을 되돌리지 못해 도중에 실패하면
- * 스키마가 반만 바뀌고 실패 이력이 남는다(flyway repair 필요) — 먼저 멈추면 DB 는 그대로라 이전 이미지로 바로 되돌릴 수 있다.
+ * 스키마가 반만 바뀌고 실패 이력이 남는다(flyway repair 필요) — 먼저 멈추면 V41 그대로라 V41 이미지로 바로 되돌릴 수 있다.
  * 확인 SQL 은 배포 전에 사람이 돌리는 파일과 같은 것이다.
  */
 @Component
@@ -30,10 +30,14 @@ public class MigrationPrecheck implements FlywayMigrationStrategy {
     @Override
     public void migrate(Flyway flyway) {
         MigrationInfo current = flyway.info().current();
-        if (current != null && current.getVersion().isAtLeast(FROM.getVersion()) && !current.getVersion().isAtLeast(DONE.getVersion())) {
+        if (current != null && !current.getVersion().isAtLeast(DONE.getVersion())) {
+            if (!current.getVersion().isAtLeast(FROM.getVersion())) {
+                // 더 옛 DB 는 V41 까지만 먼저 올린다 — 확인 없이 V42 로 이어지면 도중에 멈춘다
+                Flyway.configure().configuration(flyway.getConfiguration()).target(FROM).load().migrate();
+            }
             List<String> blocking = blockingRows(new JdbcTemplate(flyway.getConfiguration().getDataSource()));
             if (!blocking.isEmpty()) {
-                throw new IllegalStateException("V42~V46 을 막는 행이 있어 스키마를 바꾸지 않고 멈춘다. " + CHECKS + " 로 확인하고 고친 뒤 다시 띄운다:\n"
+                throw new IllegalStateException("V42~V46 을 막는 행이 있어 V41 에서 멈춘다. " + CHECKS + " 로 확인하고 고친 뒤 다시 띄운다:\n"
                         + String.join("\n", blocking));
             }
         }

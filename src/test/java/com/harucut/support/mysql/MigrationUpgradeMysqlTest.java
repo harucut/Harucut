@@ -137,6 +137,26 @@ class MigrationUpgradeMysqlTest {
         assertThat(flyway.info().pending()).isEmpty();
     }
 
+    @Test
+    @DisplayName("V40 이하의 DB 도 V41 까지 올린 뒤 확인한다 — 막는 행이 있으면 V41 에서 멈추고, 고치면 끝까지 올라간다")
+    void olderDatabaseIsCheckedToo() {
+        flyway.clean();
+        Flyway.configure().configuration(flyway.getConfiguration()).target("40").load().migrate();
+        user(1, "ACTIVE");
+        billingKey(1, 1);
+        billingKey(21, 901);
+
+        assertThatThrownBy(() -> new MigrationPrecheck().migrate(flyway)).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("billing_key 의 회원이 없다: id 21 (user_id=901)");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("41");
+
+        jdbc.update("DELETE FROM billing_key WHERE billing_key_id = 21");
+        new MigrationPrecheck().migrate(flyway);
+
+        assertThat(flyway.info().pending()).isEmpty();
+        assertThat(count("billing_key")).isEqualTo(1);
+    }
+
     // ── helpers ──────────────────────────────
 
     private void user(int id, String status) {

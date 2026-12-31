@@ -1,0 +1,110 @@
+# 새 버전이 나오면 develop 으로 PR 을 연다. Dependabot 은 기본 브랜치(main)에 있는 이 파일만 읽는다.
+#
+# Spring Boot 가 버전을 정하는 라이브러리는 build.gradle 에 버전을 적지 않는다 — 적힌 것만 올리므로 따로 PR 이 생기지 않는다.
+# ext['mysql.version'] 처럼 Boot 의 버전을 덮는 줄은 Dependabot 이 못 본다. Boot 를 올릴 때 사람이 확인한다.
+version: 2
+updates:
+  - package-ecosystem: "gradle"
+    # settings.gradle 을 따라 compose-core·compose-lambda 까지 본다
+    directory: "/"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Seoul"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      # 세 모듈의 Boot 버전은 늘 같아야 하고(잭슨 직렬화), springdoc 은 Boot 버전에 맞춰 나온다
+      spring-boot:
+        patterns:
+          - "org.springframework.boot*"
+          - "io.spring.dependency-management*"
+          - "org.springdoc:*"
+      # 서버와 Lambda 가 같은 SDK 를 쓴다
+      aws:
+        patterns:
+          - "software.amazon.awssdk:*"
+          - "com.amazonaws:*"
+      test-tooling:
+        patterns:
+          - "org.pitest*"
+          - "info.solidsoft.pitest*"
+    ignore:
+      # 26.x 는 MySQL 서버 8.4 이상만 지원한다. 운영 DB 는 8.0 이다. 서버를 8.4 로 올리면 지운다
+      - dependency-name: "com.mysql:mysql-connector-j"
+        versions: ["[26,)"]
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:30"
+      timezone: "Asia/Seoul"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+
+  # Dockerfile, Dockerfile.local
+  - package-ecosystem: "docker"
+    directory: "/"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:30"
+      timezone: "Asia/Seoul"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      docker:
+        patterns: ["*"]
+    ignore:
+      # 실행 이미지는 Java 21 에 둔다 — 빌드(toolchain 21)와 Lambda 런타임(java21)을 함께 옮겨야 한다
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+
+  - package-ecosystem: "docker-compose"
+    directories:
+      - "/"
+      - "/deploy/prod"
+      - "/monitoring"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:30"
+      timezone: "Asia/Seoul"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      # 운영·로컬·측정 compose 의 버전이 갈라지지 않게 한 PR 로 올린다
+      compose:
+        patterns: ["*"]
+    ignore:
+      # 운영 데이터가 든 엔진이다. 패치만 자동으로 받고, 그 위는 백업·이행 계획을 세워 사람이 올린다
+      - dependency-name: "mysql"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "redis"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    commit-message:
+      prefix: "chore"
+      include: "scope"

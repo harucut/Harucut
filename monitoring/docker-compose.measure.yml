@@ -33,7 +33,7 @@ services:
       retries: 20
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine
     container_name: harucut-measure-redis
     restart: unless-stopped
     ports:

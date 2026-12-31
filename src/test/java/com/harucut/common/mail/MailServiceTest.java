@@ -41,6 +41,19 @@ class MailServiceTest {
     }
 
     @Test
+    @DisplayName("평문은 text/plain 으로 나가고 태그를 글자 그대로 둔다")
+    void sendsText() throws Exception {
+        given(mailSender.createMimeMessage()).willReturn(new MimeMessage((Session) null));
+
+        mailService.sendText("user@harucut.com", "문의", "<img src=x>");
+
+        ArgumentCaptor<MimeMessage> sent = ArgumentCaptor.forClass(MimeMessage.class);
+        then(mailSender).should().send(sent.capture());
+        assertThat(sent.getValue().getContent()).isEqualTo("<img src=x>");
+        assertThat(sent.getValue().getDataHandler().getContentType()).startsWith("text/plain").containsIgnoringCase("UTF-8");
+    }
+
+    @Test
     @DisplayName("주소가 깨져 본문을 구성하지 못하면 MailPreparationException 이고 보내지 않는다")
     void preparationFailure() {
         given(mailSender.createMimeMessage()).willReturn(new MimeMessage((Session) null));

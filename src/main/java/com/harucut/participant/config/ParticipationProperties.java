@@ -11,8 +11,10 @@ public record ParticipationProperties(
         @DefaultValue("12h") Duration byodSessionTtl,
         @DefaultValue("30m") Duration boothSessionTtl,
         @DefaultValue("30m") Duration captureRunTtl,
-        // 같은 IP 의 세션 발급·부스 연결 교환·잘못된 결과 토큰 — 분당
+        // 같은 IP 의 부스 연결 교환·잘못된 결과 토큰 — 분당. 토큰·코드 추측을 막는 값이라 손님 수에 맞춰 올리지 않는다
         @DefaultValue("30") int publicRequestsPerMinute,
+        // 같은 IP 의 참가 세션 발급 — 분당. 행사장 Wi-Fi 는 손님 전원이 한 IP 라 넉넉히 두고, 로그인 없이 행을 만드는 폭주만 막는다
+        @DefaultValue("1000") int sessionsPerMinute,
         // 부스 연결 코드 유효 시간과 실패 한도(넘으면 그 연결 거래를 닫는다)
         @DefaultValue("10m") Duration pairingCodeTtl,
         @DefaultValue("5") int pairingMaxAttempts,

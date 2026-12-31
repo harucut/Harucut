@@ -122,7 +122,7 @@ class ParticipantRulesIntegrationTest {
     @Test
     @DisplayName("세션 발급: 같은 IP 의 요청이 분당 상한을 넘으면 429 GEN-061 — 참가자를 만들지 않는다")
     void sessionRateLimit() {
-        given(rateLimiter.tryAcquire(eq("participant-session"), anyString(), eq(30), eq(Duration.ofMinutes(1)))).willReturn(false);
+        given(rateLimiter.tryAcquire(eq("participant-session"), anyString(), eq(1000), eq(Duration.ofMinutes(1)))).willReturn(false);
 
         assertCode(participant.requestByodSession(slug), 429, "GEN-061");
 

@@ -6,15 +6,19 @@
 # 서버(1905MB)에서 Gradle 을 돌리면 메모리가 모자라고, 테스트를 통과한 그 이미지가 배포된다는 보장도 사라진다.
 #
 # 메모리 배분 (서버 t3.small 1905MB — 2026-11-24 t3.micro 908MB 에서 키움):
-#   상한 app 900MB / mysql 350MB / redis 100MB — 합 1350MB 가 실메모리 안에 든다. 나머지는 OS·nginx 몫이다.
+#   상한 app 900MB / mysql 450MB / redis 100MB — 합 1450MB 가 실메모리 안에 든다. 나머지는 OS·nginx 몫이다.
+#   mysql 은 평소 180~280MB 다. 9.7 에서 덤프를 뜨면 350MB 를 넘어 강제 종료된다(2026-12-31 실측, 450MB 에서 최고 354MB).
 #   앱이 상한에 닿으면 cgroup 이 앱을 스왑으로 밀어 API 가 느려진다(600MB 상한 때 RSS 387MB + 스왑 192MB 실측).
 #   상한에 자주 닿거나 호스트가 스왑을 상시 쓰면 상한·인스턴스를 키울 때다.
 name: harucut
 
 services:
   mysql:
-    image: mysql:8.0
+    # LTS 다. 계열(9.7)을 바꾸려면 데이터 폴더를 차례로 올려야 한다 — docs/mysql-9.7-upgrade.md. 배포는 계열이 다르면 멈춘다(deploy.yml)
+    image: mysql:9.7.4
     restart: unless-stopped
+    # 쓰던 것을 다 내리고 끄게 한다 — 기본 10초를 넘기면 강제 종료되고, 그 상태로는 새 버전으로 열지 않는 것이 좋다
+    stop_grace_period: 120s
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: ${MYSQL_DATABASE}
@@ -28,6 +32,8 @@ services:
       - --innodb-buffer-pool-size=128M
       # 켜두면 이것만으로 수백 MB 를 먹는다. Kotlin 서버의 MySQL 이 죽은 원인 후보
       - --performance-schema=OFF
+      # 8.4 부터 기본값이 64MB 로 커졌다. 8.0 때 값으로 두면 메모리를 48MB 덜 쓴다(2026-12-31 실측, 상한 350MB)
+      - --innodb-log-buffer-size=16M
     volumes:
       - mysql-data:/var/lib/mysql
     # 호스트의 127.0.0.1 에만 연다 — 보안 그룹과 별개로 바깥에선 아예 안 보인다.
@@ -44,7 +50,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 350m
+          memory: 450m
 
   redis:
     # 패치까지 고정한다 — 떠다니는 태그(7-alpine)는 서버가 전에 받아 둔 이미지를 계속 써서 보안 패치가 안 들어온다

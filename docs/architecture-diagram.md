@@ -30,7 +30,7 @@ flowchart TB
             subgraph DOCKER["Docker Compose 네트워크"]
                 direction LR
                 APP["harucut-app<br/>Spring Boot 4.2 / Java 21<br/>API :8080<br/>관리 :8081 (미공개)"]
-                MYSQL[("harucut-mysql<br/>MySQL 8.0 :3306")]
+                MYSQL[("harucut-mysql<br/>MySQL 9.7 :3306")]
                 REDIS[("harucut-redis<br/>Redis 7 :6379")]
             end
         end
@@ -123,7 +123,7 @@ flowchart TB
         subgraph NET["docker network (bridge)"]
             direction TB
             A["harucut-app :8080<br/>TZ=Asia/Seoul<br/>graceful shutdown 20s<br/>stop_grace_period 60s<br/>127.0.0.1 에만 공개 · 메모리 900m"]
-            M[("mysql:8.0 :3306<br/>volume: mysql-data<br/>utf8mb4")]
+            M[("mysql:9.7 :3306<br/>volume: mysql-data<br/>utf8mb4")]
             R[("redis:7.4 :6379<br/>리프레시 토큰 · 이메일 인증<br/>발송 레이트리밋")]
         end
 

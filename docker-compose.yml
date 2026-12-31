@@ -1,6 +1,6 @@
 services:
   mysql:
-    image: mysql:8.0
+    image: mysql:9.7.4
     container_name: harucut-mysql
     restart: unless-stopped
     ports:
@@ -13,7 +13,8 @@ services:
       TZ: Asia/Seoul
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     volumes:
-      - harucut-mysql-data:/var/lib/mysql
+      # 8.0 데이터(옛 볼륨 harucut-mysql-data)는 9.7 이 바로 못 연다 — 새 볼륨으로 시작하고 옛 볼륨은 남겨 둔다. 옮기는 법은 docs/mysql-9.7-upgrade.md
+      - harucut-mysql97-data:/var/lib/mysql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
       interval: 5s
@@ -124,7 +125,7 @@ services:
       - prometheus
 
 volumes:
-  harucut-mysql-data:
+  harucut-mysql97-data:
   # 이 둘이 없으면 컨테이너를 지울 때마다 측정 이력과 대시보드가 날아간다.
   harucut-prometheus-data:
   harucut-grafana-data:

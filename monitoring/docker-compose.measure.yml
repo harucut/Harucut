@@ -12,7 +12,7 @@ name: harucut-measure
 
 services:
   mysql:
-    image: mysql:8.0
+    image: mysql:9.7.4
     container_name: harucut-measure-mysql
     restart: unless-stopped
     ports:
@@ -25,7 +25,7 @@ services:
       TZ: Asia/Seoul
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     volumes:
-      - measure-mysql-data:/var/lib/mysql
+      - measure-mysql97-data:/var/lib/mysql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
       interval: 5s
@@ -91,7 +91,7 @@ services:
           memory: 2g
 
 volumes:
-  measure-mysql-data:
+  measure-mysql97-data:
 
 networks:
   default:

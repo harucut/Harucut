@@ -19,7 +19,7 @@
    파일 머리에 "운영 SHOW CREATE TABLE 대조 전"이라고 적었다. BATCH_* 는 Spring Batch 스크립트가 만들던 것이라 뺐다(2026-11-03 Spring Batch 를 걷어 내며 V38 이 남은 테이블을 지운다).
 3. **이후의 스키마 변경은 모두 V2+ migration 으로 쓴다.** 엔티티만 바꾸는 PR 을 받지 않는다.
    flyway 가 꺼진 동안에는 update 가 같은 변경을 만들지만, migration 이 원본이다.
-4. **실제 MySQL 로 검증한다** — `./gradlew mysqlTest` 가 Testcontainers MySQL 8.0 에 모든 migration 을
+4. **실제 MySQL 로 검증한다** — `./gradlew mysqlTest` 가 Testcontainers MySQL(운영 compose 와 같은 버전)에 모든 migration 을
    적용하고 `ddl-auto=validate` 로 엔티티와 대조한다. 기본 `test` 에서는 빠진다(Docker 필요).
    migration 을 추가하는 PR 은 이 결과를 본문에 적는다.
 5. **자동 baseline 을 쓰지 않는다** — `baseline-on-migrate: false`. 잘못된 DB 를 조용히 기준선으로 삼는다.

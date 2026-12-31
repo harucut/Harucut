@@ -22,6 +22,15 @@ public class MailService {
     }
 
     public void sendHtml(String to, String subject, String html) {
+        send(to, subject, html, true);
+    }
+
+    /** 평문 메일. 외부에서 받은 글이 섞이는 본문은 이쪽을 쓴다 — 태그가 태그로 해석되지 않는다 */
+    public void sendText(String to, String subject, String text) {
+        send(to, subject, text, false);
+    }
+
+    private void send(String to, String subject, String body, boolean html) {
         MimeMessage message = mailSender.createMimeMessage();
 
         try {
@@ -29,7 +38,7 @@ public class MailService {
             helper.setFrom(from);
             helper.setTo(to);
             helper.setSubject(subject);
-            helper.setText(html, true);
+            helper.setText(body, html);
         } catch (MessagingException e) {
             throw new MailPreparationException("메일 본문 구성 실패", e);
         }

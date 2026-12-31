@@ -128,6 +128,10 @@ mail:
   # 서비스 전체의 하루 발송 상한 — 넘으면 429. 기본은 Gmail SMTP 한도(500/일) 아래. 메일 서비스를 바꾸면 올린다
   daily-limit: ${MAIL_DAILY_LIMIT:400}
 
+inquiry:
+  # 새 행사 문의를 알릴 운영자 메일 주소. 비우면 보내지 않는다. 하루 50통까지이고 위 상한과 따로 센다(InquiryNotifier)
+  notify-email: ${INQUIRY_NOTIFY_EMAIL:}
+
 frontend:
   url: ${FRONTEND_URL:http://localhost:5173}
 

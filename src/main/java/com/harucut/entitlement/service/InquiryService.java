@@ -9,6 +9,7 @@ import com.harucut.entitlement.entity.Inquiry;
 import com.harucut.entitlement.repository.InquiryRepository;
 import com.harucut.common.utils.Times;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +29,7 @@ public class InquiryService {
 
     private final InquiryRepository inquiryRepository;
     private final RateLimiter rateLimiter;
+    private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     public EntitlementDtos.InquiryCreated create(EntitlementDtos.InquiryRequest request, String clientIp) {
@@ -38,6 +40,7 @@ public class InquiryService {
         Inquiry inquiry = inquiryRepository.save(new Inquiry(request.contactName().strip(), request.email().strip(),
                 Texts.blankToNull(request.phone()), request.organizerType(), channels, request.expectedDate(),
                 request.expectedCount(), request.message().strip()));
+        eventPublisher.publishEvent(new InquiryReceivedEvent(inquiry.getPublicId()));   // 커밋 뒤 InquiryNotifier 가 메일로 알린다
         return new EntitlementDtos.InquiryCreated(inquiry.getPublicId());
     }
 

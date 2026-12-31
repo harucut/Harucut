@@ -148,6 +148,7 @@ P3 로 넘기는 것: 프로젝트·상시 캠페인·기업 총량과 행사 �
 - 문의 `inquiry`: 접수 `POST /api/public/inquiries`(로그인 없이, IP 분당 5회) `{ contactName, email, phone?, organizerType: PERSONAL|BUSINESS,
   channels: [BYOD, BOOTH], expectedDate?, expectedCount?, message }` → 201 `{ inquiryId }`.
   ADMIN: 목록·상세·`PATCH { status: NEW|CONTACTED|QUOTED|WON|LOST, assigneeNote }`.
+  접수가 커밋되면 `inquiry.notify-email`(`INQUIRY_NOTIFY_EMAIL`) 로 알림 메일을 한 번 보낸다(2026-12-31). 비면 보내지 않고, 실패해도 접수는 그대로다.
 - 계약 `contract`: `{ workspaceId, contractorName, scope: WORKSPACE|EVENT, eventIds?, amount, currency, startsAt, endsAt,
   paymentEvidence: { kind: PORTONE|BANK_TRANSFER|OTHER, reference }, status: DRAFT|ACTIVE|ENDED|CANCELLED }`.
   ACTIVE 로 바꿀 때 이용권을 만든다. CANCELLED·ENDED 는 이용권을 끝낸다(진행 중 예약은 그대로 확정·반환된다).
@@ -234,7 +235,7 @@ P3 로 넘기는 것: 프로젝트·상시 캠페인·기업 총량과 행사 �
 ## 10. 설정값
 
 초대 7일, 사진함 limit 30/100, 썸네일·다운로드 GET 5분, ZIP 최대 2,000장·DONE 후 24시간·동시 1개,
-문의 IP 분당 5회, 보관 종료 배치 04:00, ARCHIVED 후 30일 부가 행 정리, 촬영 입력 행은 확정 후 30일(재생 기간) 뒤 삭제.
+문의 IP 분당 5회, 문의 알림 메일 하루 50통(회원 인증 메일 상한과 따로), 보관 종료 배치 04:00, ARCHIVED 후 30일 부가 행 정리, 촬영 입력 행은 확정 후 30일(재생 기간) 뒤 삭제.
 
 ## 11. 하지 않는 것
 

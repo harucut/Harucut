@@ -86,7 +86,7 @@ class BoothServiceTest {
     @Mock private Event event;
 
     private final ParticipationProperties properties = new ParticipationProperties(Duration.ofHours(12), Duration.ofMinutes(30),
-            Duration.ofMinutes(30), 30, Duration.ofMinutes(10), 5, 20, true, 10, 60, 16);
+            Duration.ofMinutes(30), 30, 1000, Duration.ofMinutes(10), 5, 20, true, 10, 60, 16);
     private final BoothPrincipal principal = new BoothPrincipal(DEVICE_ID);
     private BoothService service;
     private BoothDevice device;

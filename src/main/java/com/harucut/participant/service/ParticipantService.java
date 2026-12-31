@@ -96,7 +96,7 @@ public class ParticipantService {
     // ── 세션 ──────────────────────
 
     public ParticipantDtos.SessionResponse createByodSession(String slug, String clientIp) {
-        if (!rateLimiter.tryAcquire("participant-session", clientIp, properties.publicRequestsPerMinute(), RATE_WINDOW)) {
+        if (!rateLimiter.tryAcquire("participant-session", clientIp, properties.sessionsPerMinute(), RATE_WINDOW)) {
             throw new BusinessException(GlobalErrorCode.TOO_MANY_REQUESTS);
         }
         Event event = eventRepository.findBySlug(slug)

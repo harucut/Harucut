@@ -8,7 +8,7 @@ WORKDIR /app
 # settings.gradle 이 compose-core/compose-lambda 를 include 하므로 두 모듈의 빌드 파일도 필요하다.
 COPY gradlew .
 COPY gradle gradle
-COPY build.gradle settings.gradle ./
+COPY build.gradle settings.gradle gradle.properties ./
 COPY compose-core/build.gradle compose-core/build.gradle
 COPY compose-lambda/build.gradle compose-lambda/build.gradle
 RUN chmod +x gradlew && ./gradlew dependencies --no-daemon -q

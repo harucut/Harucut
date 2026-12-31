@@ -16,6 +16,8 @@ EC2 에 접속해 새 이미지로 갈아 끼운다. **EC2 는 받아서 띄우�
 
 ## 1. 전체 흐름 (`.github/workflows/deploy.yml`)
 
+> 배포는 서버에서 도는 MySQL 의 버전 계열이 저장소와 다르면 파일을 바꾸기 전에 멈춘다. DB 버전은 [`mysql-9.7-upgrade.md`](mysql-9.7-upgrade.md) 순서로 사람이 올린다.
+
 ```
 [사람]   PR 머지 → main                              ← 사람이 하는 일은 여기까지
    │

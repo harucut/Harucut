@@ -17,15 +17,10 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Clock;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -37,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 class RefreshSessionRedisTest {
 
-    private static final GenericContainer<?> REDIS = new GenericContainer<>(productionImage()).withExposedPorts(6379);
+    private static final GenericContainer<?> REDIS = new GenericContainer<>(ProductionImages.of("redis")).withExposedPorts(6379);
     private static final Duration TTL = Duration.ofDays(14);
     private static final String USER = "user-1";
 
@@ -46,16 +41,6 @@ class RefreshSessionRedisTest {
 
     private final AtomicLong millis = new AtomicLong(Instant.parse("2026-11-02T00:00:00Z").toEpochMilli());
     private RefreshTokenRepository repository;
-
-    /** 운영 compose 의 이미지 그대로 — Redis 를 올리는 PR 이 새 버전으로 시험받게 한다 */
-    private static String productionImage() {
-        try (Stream<String> lines = Files.lines(Path.of("deploy/prod/compose.yml"))) {
-            return lines.map(String::strip).filter(line -> line.startsWith("image: redis:"))
-                    .findFirst().orElseThrow().substring("image: ".length());
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-    }
 
     @BeforeAll
     static void start() {

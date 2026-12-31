@@ -33,7 +33,7 @@ updates:
           - "org.pitest*"
           - "info.solidsoft.pitest*"
     ignore:
-      # 26.x 는 MySQL 서버 8.4 이상만 지원한다. 운영 DB 는 8.0 이다. 서버를 8.4 로 올리면 지운다
+      # 26.x 는 MySQL 서버 8.4 이상만 지원한다. 8.0 으로 되돌릴 길을 남겨 두는 동안 막는다. 운영이 9.7 로 자리 잡으면 build.gradle 의 묶음과 함께 지운다
       - dependency-name: "com.mysql:mysql-connector-j"
         versions: ["[26,)"]
     commit-message:
@@ -100,7 +100,7 @@ updates:
       compose:
         patterns: ["*"]
     ignore:
-      # 운영 데이터가 든 엔진이다. 패치만 자동으로 받고, 그 위는 백업·이행 계획을 세워 사람이 올린다
+      # 운영 데이터가 든 엔진이다. 패치만 자동으로 받고, 그 위는 사람이 올린다(docs/mysql-9.7-upgrade.md)
       - dependency-name: "mysql"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "redis"
